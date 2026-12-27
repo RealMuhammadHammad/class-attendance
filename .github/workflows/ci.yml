@@ -73,7 +73,7 @@ jobs:
       # signed install and must never be distributed as a release.
       # Signing keys never enter CI.
       - name: Upload unsigned APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: class-attendance-unsigned-apk
           path: dist/*.apk
