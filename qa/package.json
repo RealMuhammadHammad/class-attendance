@@ -1,0 +1,14 @@
+{
+  "name": "class-attendance-qa",
+  "private": true,
+  "description": "Adversarial QA harness for the bundled web asset. Synthetic data generated in memory; no data files.",
+  "scripts": {
+    "test": "node run-checks.js",
+    "final": "node final-v299.js",
+    "viewer": "node viewer-regressions.js"
+  },
+  "dependencies": {
+    "acorn": "^8.0.0",
+    "jsdom": "^31.3.0"
+  }
+}

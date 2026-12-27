@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.spark.crattendance"
+    android:versionCode="80"
+    android:versionName="2.9.9-beta">
+
+    <!-- Fully offline by design: NO INTERNET permission, no accounts,
+         no analytics, no sync. Data stays on this device. -->
+
+
+    <uses-sdk
+        android:minSdkVersion="21"
+        android:targetSdkVersion="34" />
+
+    <application
+        android:label="Class Attendance"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Explicit-component chooser callback (Android 14+ rejects
+             mutable PendingIntents wrapping implicit intents). -->
+        <receiver
+            android:name=".ShareChosenReceiver"
+            android:exported="false" />
+
+        <!-- exported=false: no other app may query/open these URIs on
+             its own. The share target gets temporary read access only
+             via FLAG_GRANT_READ_URI_PERMISSION on the share intent. -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="com.spark.crattendance.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+    </application>
+</manifest>

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon foreground (API 26+): white clipboard-check glyph
+     on the black ic_launcher_background. Vector source only — no
+     binary launcher PNGs are kept in the repo. Pre-API-26 mipmap
+     PNGs are generated into the build directory by build.sh
+     (pure-stdlib PNG writer, same glyph/squircle geometry).
+     Geometry matches assets/icon/class-attendance-icon.svg
+     (108x108 canvas): clipboard outline, clip, check. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clipboard outline -->
+    <path
+        android:pathData="M42,30 L66,30 A4,4 0 0 1 70,34 L70,74 A4,4 0 0 1 66,78 L42,78 A4,4 0 0 1 38,74 L38,34 A4,4 0 0 1 42,30 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Clipboard clip -->
+    <path
+        android:pathData="M47,23 L61,23 A3,3 0 0 1 64,26 L64,31 A3,3 0 0 1 61,34 L47,34 A3,3 0 0 1 44,31 L44,26 A3,3 0 0 1 47,23 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- Check -->
+    <path
+        android:pathData="M46,56 L52,62 L64,49"
+        android:fillColor="#00000000"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
