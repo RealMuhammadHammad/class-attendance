@@ -1,0 +1,53 @@
+# Signing material — never commit
+signing/
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+signing.env
+*.env
+.env
+.env.*
+
+# Build output
+build/
+dist/
+
+# Generated launcher PNGs (build.sh renders them into build/gen-res;
+# the repo carries vector/adaptive icon XML only, no binaries)
+app/src/main/res/mipmap-*/ic_launcher.png
+app/src/main/res/mipmap-*/ic_launcher_round.png
+app/src/main/res/drawable-*/ic_launcher_foreground.png
+*.apk
+*.aab
+*.dex
+*.class
+
+# Dependencies / caches
+node_modules/
+__pycache__/
+*.pyc
+
+# Local data — backups and exports contain student records
+*.cabackup
+*Backup*.json
+*backup*.json
+*.xlsx
+local-data/
+exports/
+
+# Media / screenshots / QA dumps
+screenshots/
+media/
+qa/results*.txt
+qa/final-results*.txt
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# CI verification output
+badging.txt
