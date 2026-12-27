@@ -1,0 +1,111 @@
+name: Bug report
+description: Report a defect with synthetic/dummy data only
+title: "[Category][Severity] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fastest path: in the app, About -> Report a bug. Selectors
+        classify the report and open this form prefilled. Never
+        attach real student records, .cabackup backups, Excel
+        exports, PIN/security answer, or screenshots containing
+        real names/rolls (redact first). Reproduce with dummy data.
+        Security or data-loss problems: private advisory, see
+        SECURITY.md instead. There is no support email.
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - Marking
+        - Lectures/Edit
+        - Excel
+        - Backup/Restore
+        - Warnings/Stats
+        - Subjects/Students
+        - Display/Layout
+        - Crash/Data loss
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: screen
+    attributes:
+      label: Screen
+      options:
+        - Today
+        - Students
+        - Subjects
+        - Lectures
+        - More
+        - Export
+        - Backup/Restore
+        - About
+        - Other
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - Blocks marking
+        - Wrong record/Excel
+        - Annoying
+        - Minor
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: From the About screen, e.g. 2.9.9-beta
+      placeholder: 2.9.9-beta
+    validations:
+      required: true
+  - type: input
+    id: android-version
+    attributes:
+      label: Android version and device
+      placeholder: Android 14, device model
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact taps/actions, starting from a known screen.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include whether records were lost, altered, or only displayed wrong.
+    validations:
+      required: true
+  - type: dropdown
+    id: data-risk
+    attributes:
+      label: Data risk
+      options:
+        - Display only, records correct
+        - Records wrong but recoverable (undo/backup)
+        - Records lost or silently changed
+        - Unsure
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I reproduced this with dummy data only
+          required: true
+        - label: No real student data, backup, or secret is attached
+          required: true
