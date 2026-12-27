@@ -1,0 +1,87 @@
+name: Feature request
+description: Propose a change that keeps the app offline and record-honest
+title: "[Feature][Need] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fastest path: in the app, About -> Suggest a feature.
+        Selectors classify need and workflow and open this form
+        prefilled. Class Attendance is in release freeze:
+        reliability, record safety, and polish outrank new features.
+        Requests that need accounts, sync, or hidden record
+        overrides will be declined by design. The post-release
+        roadmap (opt-in updater, opt-in notifications,
+        Calendar/Sheet view, manual anonymous usage snapshot,
+        easter eggs) is not in v2.9.9-beta; roadmap-adjacent
+        requests should say which item they extend.
+  - type: dropdown
+    id: need
+    attributes:
+      label: Need
+      options:
+        - Save time
+        - Excel/report
+        - Warnings/forecast
+        - Backup/share
+        - Lectures/schedule
+        - Accessibility
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: Workflow
+      options:
+        - Before lecture
+        - During marking
+        - After lecture
+        - End of week
+        - Semester setup
+        - Backup/transfer
+        - Other
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What goes wrong or takes too long today, in a real lecture-hall moment?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: Exact screens, taps, and what happens to records/Excel.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including doing nothing, or removing something instead.
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - Marking speed / Today flow
+        - Records safety / backup / restore
+        - Excel export
+        - Stats / warnings
+        - UI polish / accessibility
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Design constraints
+      options:
+        - label: Works fully offline with zero permissions
+          required: true
+        - label: Excel would still match records exactly
+          required: true
+        - label: No real student data is included in this request
+          required: true
