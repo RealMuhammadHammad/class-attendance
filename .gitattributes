@@ -1,0 +1,15 @@
+# Text sources LF; launcher PNGs are binary.
+* text=auto eol=lf
+*.sh text eol=lf
+*.md text diff=markdown
+*.html text
+*.java text
+*.py text
+*.js text
+*.json text
+*.yml text
+*.yaml text
+*.xml text
+*.svg text
+*.png binary
+*.cabackup text
