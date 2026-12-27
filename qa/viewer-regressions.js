@@ -488,6 +488,7 @@ async function waitFor(fn,timeout=4000){
   w.viewerFrom='2026-08-01'; w.renderAttendanceViewer();
   t('date Clear shown only when date-filtered',
     d.querySelector('#viewerClearDates').hidden===false);
+  await tick(350); /* let the main-tab swipe click-suppression window expire */
   d.querySelector('#viewerClearDates').click();
   const datesCleared=await waitFor(()=>
     w.viewerFrom===''&&w.viewerTo===''&&
