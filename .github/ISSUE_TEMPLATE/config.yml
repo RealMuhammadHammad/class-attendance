@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Support and common answers
+    url: https://github.com/RealMuhammadHammad/class-attendance/blob/main/SUPPORT.md
+    about: In-app selectors prefill classified reports. GitHub support only, no email; dummy data only.
+  - name: Security policy
+    url: https://github.com/RealMuhammadHammad/class-attendance/blob/main/SECURITY.md
+    about: Report security or data-loss problems privately, never with real records or secrets.
+  - name: General contact (LinkedIn)
+    url: https://www.linkedin.com/in/mhammadpk
+    about: General contact only. Bugs/features/security belong on GitHub; never send student data.
