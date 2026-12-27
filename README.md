@@ -1,6 +1,10 @@
-# Class Attendance
+<p align="center">
+  <img src="assets/icon/class-attendance-icon.svg" alt="Class Attendance logo" width="120">
+</p>
 
-**Mark. See. Export. Defend the record.**
+<h1 align="center">Class Attendance</h1>
+
+<p align="center"><strong>Mark. See. Export. Defend the record.</strong></p>
 
 Class Attendance is an Android app for a class representative who marks lecture attendance, needs to view the record later, and must produce instructor-ready Excel sheets.
 
