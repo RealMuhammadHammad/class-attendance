@@ -488,10 +488,13 @@ async function waitFor(fn,timeout=4000){
   w.viewerFrom='2026-08-01'; w.renderAttendanceViewer();
   t('date Clear shown only when date-filtered',
     d.querySelector('#viewerClearDates').hidden===false);
-  d.querySelector('#viewerClearDates').click(); await tick(40);
-  t('date Clear resets range and hides',
+  d.querySelector('#viewerClearDates').click();
+  const datesCleared=await waitFor(()=>
     w.viewerFrom===''&&w.viewerTo===''&&
     d.querySelector('#viewerClearDates').hidden===true);
+  t('date Clear resets range and hides',datesCleared,
+    'from='+w.viewerFrom+' to='+w.viewerTo+
+    ' hidden='+d.querySelector('#viewerClearDates').hidden);
   w.setAttendanceView('sheet',{keepScroll:true}); await tick(40);
   t('Sheet sort/filter in Options sheet, not permanent rows (37)',
     !!d.querySelector('#sheetOptionsSheet #sheetSort')&&
