@@ -1319,7 +1319,7 @@ function rangePlan(){
 function rangeFieldsHTML(){
   var d=rangeDraft(), digits=rollDigits();
   /* Defect 118: examples obey Preferences roll format (numeric part only; prefix is added by the app). */
-  return '<div class="range-field range-pair">'+
+  return '<div class="range-group">'+'<div class="range-field range-pair">'+
     '<div class="field"><label for="rangeFrom">From</label>'+
     '<input type="text" id="rangeFrom" inputmode="numeric" '+
     'autocomplete="off" value="'+esc(d.from)+'" placeholder="'+padRollNumber(1,digits)+'"></div>'+
@@ -1329,13 +1329,13 @@ function rangeFieldsHTML(){
     '</div>'+
     '<div class="range-field range-pair">'+
     '<div class="field"><label for="rangeOutsiders">Extra rolls</label>'+
-    '<p class="field-helper" id="rangeOutsidersHelp">Outside range · one per line</p>'+
+    '<p class="field-helper" id="rangeOutsidersHelp">Outside · one per line</p>'+
     '<textarea id="rangeOutsiders" class="range-rolls-box" rows="2" '+
     'aria-describedby="rangeOutsidersHelp" inputmode="numeric" '+
     'autocomplete="off" spellcheck="false" placeholder="'+padRollNumber(61,digits)+'">'+
     esc(d.outsiders)+'</textarea></div>'+
     '<div class="field"><label for="rangeExcluded">Skip these rolls</label>'+
-    '<p class="field-helper" id="rangeExcludedHelp">Inside range · do not add</p>'+
+    '<p class="field-helper" id="rangeExcludedHelp">Inside · do not add</p>'+
     '<textarea id="rangeExcluded" class="range-rolls-box" rows="2" '+
     'aria-describedby="rangeExcludedHelp" inputmode="numeric" '+
     'autocomplete="off" spellcheck="false" placeholder="'+padRollNumber(7,digits)+'">'+
@@ -1345,7 +1345,7 @@ function rangeFieldsHTML(){
     '<textarea id="rangeNames" class="range-names-box" rows="5" '+
     'aria-describedby="rangeNamesHelp" autocomplete="off" '+
     'spellcheck="false" placeholder="First name\nSecond name">'+
-    esc(d.names)+'</textarea></div>'+
+    esc(d.names)+'</textarea></div></div>'+
     '<p class="form-footer" id="rangeLive" aria-live="polite"></p>'+
     '<p class="form-footer" id="rangeError" role="alert" '+
     'style="color:var(--absent);font-weight:600"></p>'+

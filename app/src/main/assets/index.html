@@ -21,7 +21,7 @@ catch(e){ document.documentElement.classList.add('embedded'); }
    together with the APK filename version so they always match.
    Terms render this version dynamically; packaging updates the
    effective date only when the Terms text itself changes. */
-window.APP_VERSION='3.0.10';
+window.APP_VERSION='3.0.11';
 window.TERMS_EFFECTIVE_DATE='27 December 2026';
 /* Native may push updater state before the updater module loads. */
 window.__pendingUpdateState=null;window.__pendingOpenUpdates=false;
@@ -9723,6 +9723,68 @@ body input::placeholder,body textarea::placeholder{
 input.pref-prefix{text-align:left!important;direction:ltr;
   unicode-bidi:plaintext}
 input.pref-prefix::placeholder{text-align:left}
+
+/* Defect 155 (Spark 1 Jan 2027, code106 phone): Roll range
+   escaped the grouped form — five separate grey outlined
+   boxes, labels above boxes, Names label lighter, helpers
+   wrapping unevenly. Apple grouped form: one white card on
+   the grouped sheet, columns split by hairlines, writing
+   areas transparent inside the card (visible by card fill +
+   label/placeholder, defect 125), no outlines, one label
+   weight, helpers one quiet line. Function/order unchanged;
+   One by one and frozen search untouched. */
+body .modal.add-students-sheet .range-group{
+  background:var(--surface)!important;border:0!important;
+  outline:none!important;box-shadow:none!important;
+  border-radius:14px;padding:2px 16px;margin:0 0 14px}
+body .modal.add-students-sheet .range-group .range-field{
+  margin:0}
+body .modal.add-students-sheet .range-group .range-pair{
+  display:grid;grid-template-columns:1fr 1fr;gap:0}
+body .modal.add-students-sheet .range-group .range-pair+
+  .range-pair,body .modal.add-students-sheet .range-group>
+  .range-field:last-child{
+  border-top:.5px solid var(--hairline,rgba(60,60,67,.18))}
+body .modal.add-students-sheet .range-group .range-pair .field{
+  min-width:0;margin:0;padding:10px 16px 10px 0}
+body .modal.add-students-sheet .range-group .range-pair
+  .field+.field{padding:10px 0 10px 16px;
+  border-left:.5px solid var(--hairline,rgba(60,60,67,.18))}
+body .modal.add-students-sheet .range-group label{
+  display:block;margin:0;font-size:15px;font-weight:600;
+  line-height:1.3;color:var(--ink)}
+body .modal.add-students-sheet .range-group .field-helper{
+  margin:2px 0 4px;font-size:13px;line-height:1.35;
+  color:var(--muted);min-height:1.35em;white-space:normal}
+body .modal.add-students-sheet .range-group input[type=text],
+body .modal.add-students-sheet .range-group textarea{
+  width:100%;background:transparent!important;
+  background-color:transparent!important;border:0!important;
+  outline:none!important;box-shadow:none!important;
+  border-radius:0!important;color:var(--ink)!important;
+  font-size:17px;padding:6px 0}
+body .modal.add-students-sheet .range-group input[type=text]{
+  min-height:44px;height:44px}
+body .modal.add-students-sheet .range-group
+  textarea.range-rolls-box{height:54px;min-height:54px!important;
+  max-height:88px;line-height:1.4;overflow:auto}
+body .modal.add-students-sheet .range-group>.range-field{
+  padding:10px 0 12px}
+body .modal.add-students-sheet .range-group
+  textarea.range-names-box{height:132px;
+  min-height:132px!important;max-height:200px;line-height:1.45;
+  overflow:auto}
+body .modal.add-students-sheet .range-group input:focus,
+body .modal.add-students-sheet .range-group textarea:focus{
+  background:transparent!important;
+  background-color:transparent!important;
+  box-shadow:none!important;outline:none!important}
+@media(max-width:340px){
+  body .modal.add-students-sheet .range-group .range-pair{
+    grid-template-columns:1fr}
+  body .modal.add-students-sheet .range-group .range-pair
+    .field+.field{padding:10px 0;border-left:0;
+    border-top:.5px solid var(--hairline,rgba(60,60,67,.18))}}
 </style>
 </head>
 <body>
@@ -10064,7 +10126,7 @@ input.pref-prefix::placeholder{text-align:left}
       <button class="menu-row" type="button" data-popup="recently-deleted" aria-haspopup="dialog"><span class="menu-ic" aria-hidden="true"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 15h10l1-15"/><path d="M10 11v6M14 11v6"/></svg></span><span class="grow"><span class="menu-title">Recently deleted</span><span class="menu-sub" id="recentlyDeletedSub">None</span></span><span class="menu-chev" aria-hidden="true">›</span></button>
       <button class="menu-row" type="button" data-popup="preferences" aria-haspopup="dialog"><span class="menu-ic" aria-hidden="true"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/></svg></span><span class="grow"><span class="menu-title">Preferences</span></span><span class="menu-chev" aria-hidden="true">›</span></button>
       <button class="menu-row" type="button" data-popup="utilities" aria-haspopup="dialog"><span class="menu-ic" aria-hidden="true"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/></svg></span><span class="grow"><span class="menu-title">Utilities</span></span><span class="menu-chev" aria-hidden="true">›</span></button>
-      <button class="menu-row" type="button" data-popup="updates" aria-haspopup="dialog"><span class="menu-ic" aria-hidden="true"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg></span><span class="grow"><span class="menu-title">Updates</span><span class="menu-sub" id="updatesSub">Version 3.0.10</span></span><span class="update-dot" id="updatesDot" hidden aria-hidden="true"></span><span class="menu-chev" aria-hidden="true">›</span></button>
+      <button class="menu-row" type="button" data-popup="updates" aria-haspopup="dialog"><span class="menu-ic" aria-hidden="true"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg></span><span class="grow"><span class="menu-title">Updates</span><span class="menu-sub" id="updatesSub">Version 3.0.11</span></span><span class="update-dot" id="updatesDot" hidden aria-hidden="true"></span><span class="menu-chev" aria-hidden="true">›</span></button>
       <button class="menu-row" type="button" data-popup="about" aria-haspopup="dialog"><span class="menu-ic" aria-hidden="true"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg></span><span class="grow"><span class="menu-title">About</span></span><span class="menu-chev" aria-hidden="true">›</span></button>
     </div>
     </div>
@@ -24208,7 +24270,7 @@ function rangePlan(){
 function rangeFieldsHTML(){
   var d=rangeDraft(), digits=rollDigits();
   /* Defect 118: examples obey Preferences roll format (numeric part only; prefix is added by the app). */
-  return '<div class="range-field range-pair">'+
+  return '<div class="range-group">'+'<div class="range-field range-pair">'+
     '<div class="field"><label for="rangeFrom">From</label>'+
     '<input type="text" id="rangeFrom" inputmode="numeric" '+
     'autocomplete="off" value="'+esc(d.from)+'" placeholder="'+padRollNumber(1,digits)+'"></div>'+
@@ -24218,13 +24280,13 @@ function rangeFieldsHTML(){
     '</div>'+
     '<div class="range-field range-pair">'+
     '<div class="field"><label for="rangeOutsiders">Extra rolls</label>'+
-    '<p class="field-helper" id="rangeOutsidersHelp">Outside range · one per line</p>'+
+    '<p class="field-helper" id="rangeOutsidersHelp">Outside · one per line</p>'+
     '<textarea id="rangeOutsiders" class="range-rolls-box" rows="2" '+
     'aria-describedby="rangeOutsidersHelp" inputmode="numeric" '+
     'autocomplete="off" spellcheck="false" placeholder="'+padRollNumber(61,digits)+'">'+
     esc(d.outsiders)+'</textarea></div>'+
     '<div class="field"><label for="rangeExcluded">Skip these rolls</label>'+
-    '<p class="field-helper" id="rangeExcludedHelp">Inside range · do not add</p>'+
+    '<p class="field-helper" id="rangeExcludedHelp">Inside · do not add</p>'+
     '<textarea id="rangeExcluded" class="range-rolls-box" rows="2" '+
     'aria-describedby="rangeExcludedHelp" inputmode="numeric" '+
     'autocomplete="off" spellcheck="false" placeholder="'+padRollNumber(7,digits)+'">'+
@@ -24234,7 +24296,7 @@ function rangeFieldsHTML(){
     '<textarea id="rangeNames" class="range-names-box" rows="5" '+
     'aria-describedby="rangeNamesHelp" autocomplete="off" '+
     'spellcheck="false" placeholder="First name\nSecond name">'+
-    esc(d.names)+'</textarea></div>'+
+    esc(d.names)+'</textarea></div></div>'+
     '<p class="form-footer" id="rangeLive" aria-live="polite"></p>'+
     '<p class="form-footer" id="rangeError" role="alert" '+
     'style="color:var(--absent);font-weight:600"></p>'+
@@ -35748,7 +35810,7 @@ $('hapticsToggle').addEventListener('click',function(){
 });
 
 /* ---------- UPDATER (native state; page cannot network) ---------- */
-var updateState={currentVersion:window.APP_VERSION||'3.0.10',
+var updateState={currentVersion:window.APP_VERSION||'3.0.11',
   currentVersionCode:81,status:'idle',error:'',lastCheckedAt:0,
   firstStartDone:true,normalAlerts:true,allowMobileDownload:false,
   laterUntil:0,alertVisible:false,dotVisible:false,blocked:false,

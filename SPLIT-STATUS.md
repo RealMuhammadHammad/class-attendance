@@ -216,5 +216,20 @@ same package/stamp as code105, five permissions,
 minSdk 21/target 34, packaged asset equals assembled
 asset, gate 183 passed / 0 failed / 1 warning (phone
 baseline pending). Rendered screenshots unavailable
-(Chromium startup policy). Unpublished, not pushed.
-Pending Spark phone verdict; nothing phone-passed/frozen.
+(Chromium startup policy). Unpublished; source pushed to
+public next-stable (commit 37d99f8). Pending Spark phone
+verdict; nothing phone-passed/frozen.
+
+## Defect 155 Roll range grouped (1 Jan 2027, one fix one build)
+Spark code106 screenshot: Roll range five separate grey
+outlined boxes escaping the grouped form. v3.0.11
+versionCode 107: one grouped card, hairline columns,
+Names inside card, no outlines, one label weight, helpers
+one quiet line; function unchanged, One by one/search
+untouched, defect154 still pending phone. Cascade check
+155 fails code106 asset, passes code107. APK 591701 bytes,
+SHA-256
+`c2583a3cc9d54ce4cabeff30e01236d34e4b9088f8b9bf72e57bc192937d73a3`,
+same stamp/permissions, asset equals assembled source.
+Unpublished; source pushed to public next-stable as one
+saved step. Pending Spark phone verdict.

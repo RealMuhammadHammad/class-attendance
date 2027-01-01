@@ -152,7 +152,7 @@ const manifest=fs.readFileSync(base+'app/src/main/AndroidManifest.xml','utf8');
 const java=fs.readFileSync(base+'app/src/main/java/com/spark/crattendance/MainActivity.java','utf8');
 const prov=fs.readFileSync(base+'app/src/main/java/com/spark/crattendance/ShareProvider.java','utf8');
 t('manifest v57 zero perm allowBackup false singleTask no alias exported provider false',
-  manifest.includes('versionCode="106"')&&manifest.includes('versionName="3.0.10"')
+  manifest.includes('versionCode="107"')&&manifest.includes('versionName="3.0.11"')
   &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')&&manifest.includes('android:allowBackup="false"')
   &&manifest.includes('android:launchMode="singleTask"')&&!manifest.includes('activity-alias')
   &&manifest.includes('android:name=".ShareProvider"')&&manifest.includes('android:exported="false"')
@@ -337,8 +337,8 @@ t('student stats page + export shortcut + ellipsis manage static',
   &&!html.includes('data-student-sort')
   &&!html.includes('Lowest %')
   &&html.includes('View stats for'));
-t('APP_VERSION stamp 3.0.10 in shipped asset',
-  html.includes("window.APP_VERSION='3.0.10'"));
+t('APP_VERSION stamp 3.0.11 in shipped asset',
+  html.includes("window.APP_VERSION='3.0.11'"));
 /* Palette: every CSS hex is near-neutral or green/red/amber hue. */
 (function(){
   const css=[...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n');
@@ -457,8 +457,8 @@ t('137 popup head soft edge supersedes solid head',
 t('v2.8.15 today row names wrap fully',
   html.includes('One subject name, displayed in full')
   &&html.includes('.today-row{align-items:flex-start}'));
-t('v3.0.10 version stamp + dummy seed stripped',
-  html.includes("window.APP_VERSION='3.0.10'")
+t('v3.0.11 version stamp + dummy seed stripped',
+  html.includes("window.APP_VERSION='3.0.11'")
   && !html.includes('previewSeed')
   && !html.includes("name:'Student '+n"));
 
@@ -1132,8 +1132,8 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   t('v2.8.24 brand tagline About/share + version stamp',
     html.includes('<div class="about-tagline">Mark. Export. Defend the record.</div>')
     &&(html.match(/Mark\. Export\. Defend the record\./g)||[]).length>=2
-    &&html.includes("window.APP_VERSION='3.0.10'")
-    &&manifest.includes('versionCode="106"')&&manifest.includes('versionName="3.0.10"'));
+    &&html.includes("window.APP_VERSION='3.0.11'")
+    &&manifest.includes('versionCode="107"')&&manifest.includes('versionName="3.0.11"'));
 }
 
 /* ---- v2.8.23 declutter: guidance purge inventory, Help sheets,
@@ -1261,7 +1261,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   const fns=['ttWeekdayRelation','ttISODate','ttDateForWeekday','ttOccurrenceAction','supportDiagnostics','supportScrubText','supportSummary','supportIssueUrl','buildBugReport','buildFeatureReport']
     .map(n=>fn2[n]||'').join('\n');
   const savedState=global.state;
-  global.window={APP_VERSION:'3.0.10'};
+  global.window={APP_VERSION:'3.0.11'};
   const sandbox={};
   eval(consts+'\nvar state=global.state;\nfunction isReadOnly(){return false;}\n'+
     'function subjectNameText(s){return s.name;}\n'+
@@ -1353,7 +1353,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&bugUrl.origin+bugUrl.pathname==='https://github.com/RealMuhammadHammad/class-attendance/issues/new'
     &&bugUrl.searchParams.get('template')==='bug_report.yml'
     &&bugUrl.searchParams.get('title')===bug.title
-    &&bugUrl.searchParams.get('app-version')==='3.0.10'
+    &&bugUrl.searchParams.get('app-version')==='3.0.11'
     &&/Category: Excel/.test(bugUrl.searchParams.get('steps'))
     &&/Severity: Blocks marking/.test(bugUrl.searchParams.get('steps'))
     &&bug.copyText.includes('Never attach a .cabackup'));
@@ -1378,9 +1378,9 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&html.includes('Private advisory link only — no prefilled details.')
     &&!bug.copyText.includes('2026-SE-')&&!feat.copyText.includes('2026-SE-'));
   t('v3.0 manifest/version/updater-permission source',
-    manifest.includes('versionCode="106"')&&manifest.includes('versionName="3.0.10"')
+    manifest.includes('versionCode="107"')&&manifest.includes('versionName="3.0.11"')
     &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')
-    &&html.includes("window.APP_VERSION='3.0.10'"));
+    &&html.includes("window.APP_VERSION='3.0.11'"));
   global.state=savedState;
 }
 
@@ -1421,7 +1421,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     html.includes('sha256x10000:')&&html.includes('function sha256Hex')
     &&html.includes('hash method:'));
   t('v3.0 dataExtractionRules + updater permissions + vc95',
-    manifest.includes('dataExtractionRules')&&manifest.includes('versionCode="106"')
+    manifest.includes('dataExtractionRules')&&manifest.includes('versionCode="107"')
     &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
   t('v2.8.25 share metadata opaque, no EXTRA_SUBJECT roll/name',
     !java.includes('putExtra(Intent.EXTRA_SUBJECT')&&prov2.includes('DISPLAY_NAMES')
@@ -1601,10 +1601,10 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&possible2.total===possible1.total+1,
     JSON.stringify({p1:possible1,p2:possible2}));
   t('v3.0 manifest vc95 updater permissions, asset stamp',
-    manifest.includes('versionCode="106"')
-    &&manifest.includes('versionName="3.0.10"')
+    manifest.includes('versionCode="107"')
+    &&manifest.includes('versionName="3.0.11"')
     &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')
-    &&html.includes("window.APP_VERSION='3.0.10'"));
+    &&html.includes("window.APP_VERSION='3.0.11'"));
 }
 
 
@@ -1754,10 +1754,10 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&!html.includes("form.screen||'Not specified']")
     &&!html.includes("form.workflow||'Not specified']"));
   t('v3.0 manifest vc95 updater permissions, asset stamp, time travel kept',
-    manifest.includes('versionCode="106"')
-    &&manifest.includes('versionName="3.0.10"')
+    manifest.includes('versionCode="107"')
+    &&manifest.includes('versionName="3.0.11"')
     &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')
-    &&html.includes("window.APP_VERSION='3.0.10'")
+    &&html.includes("window.APP_VERSION='3.0.11'")
     &&html.includes("We don't believe in time travel."));
 }
 

@@ -1556,4 +1556,66 @@ body input::placeholder,body textarea::placeholder{
 input.pref-prefix{text-align:left!important;direction:ltr;
   unicode-bidi:plaintext}
 input.pref-prefix::placeholder{text-align:left}
+
+/* Defect 155 (Spark 1 Jan 2027, code106 phone): Roll range
+   escaped the grouped form — five separate grey outlined
+   boxes, labels above boxes, Names label lighter, helpers
+   wrapping unevenly. Apple grouped form: one white card on
+   the grouped sheet, columns split by hairlines, writing
+   areas transparent inside the card (visible by card fill +
+   label/placeholder, defect 125), no outlines, one label
+   weight, helpers one quiet line. Function/order unchanged;
+   One by one and frozen search untouched. */
+body .modal.add-students-sheet .range-group{
+  background:var(--surface)!important;border:0!important;
+  outline:none!important;box-shadow:none!important;
+  border-radius:14px;padding:2px 16px;margin:0 0 14px}
+body .modal.add-students-sheet .range-group .range-field{
+  margin:0}
+body .modal.add-students-sheet .range-group .range-pair{
+  display:grid;grid-template-columns:1fr 1fr;gap:0}
+body .modal.add-students-sheet .range-group .range-pair+
+  .range-pair,body .modal.add-students-sheet .range-group>
+  .range-field:last-child{
+  border-top:.5px solid var(--hairline,rgba(60,60,67,.18))}
+body .modal.add-students-sheet .range-group .range-pair .field{
+  min-width:0;margin:0;padding:10px 16px 10px 0}
+body .modal.add-students-sheet .range-group .range-pair
+  .field+.field{padding:10px 0 10px 16px;
+  border-left:.5px solid var(--hairline,rgba(60,60,67,.18))}
+body .modal.add-students-sheet .range-group label{
+  display:block;margin:0;font-size:15px;font-weight:600;
+  line-height:1.3;color:var(--ink)}
+body .modal.add-students-sheet .range-group .field-helper{
+  margin:2px 0 4px;font-size:13px;line-height:1.35;
+  color:var(--muted);min-height:1.35em;white-space:normal}
+body .modal.add-students-sheet .range-group input[type=text],
+body .modal.add-students-sheet .range-group textarea{
+  width:100%;background:transparent!important;
+  background-color:transparent!important;border:0!important;
+  outline:none!important;box-shadow:none!important;
+  border-radius:0!important;color:var(--ink)!important;
+  font-size:17px;padding:6px 0}
+body .modal.add-students-sheet .range-group input[type=text]{
+  min-height:44px;height:44px}
+body .modal.add-students-sheet .range-group
+  textarea.range-rolls-box{height:54px;min-height:54px!important;
+  max-height:88px;line-height:1.4;overflow:auto}
+body .modal.add-students-sheet .range-group>.range-field{
+  padding:10px 0 12px}
+body .modal.add-students-sheet .range-group
+  textarea.range-names-box{height:132px;
+  min-height:132px!important;max-height:200px;line-height:1.45;
+  overflow:auto}
+body .modal.add-students-sheet .range-group input:focus,
+body .modal.add-students-sheet .range-group textarea:focus{
+  background:transparent!important;
+  background-color:transparent!important;
+  box-shadow:none!important;outline:none!important}
+@media(max-width:340px){
+  body .modal.add-students-sheet .range-group .range-pair{
+    grid-template-columns:1fr}
+  body .modal.add-students-sheet .range-group .range-pair
+    .field+.field{padding:10px 0;border-left:0;
+    border-top:.5px solid var(--hairline,rgba(60,60,67,.18))}}
 </style>

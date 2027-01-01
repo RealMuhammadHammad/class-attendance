@@ -24,8 +24,8 @@ function t(name,cond,detail){
 const has=s=>html.includes(s);
 const idx=s=>html.indexOf(s);
 
-t('version stamp v3.0.10',
-  has("window.APP_VERSION='3.0.10'"));
+t('version stamp v3.0.11',
+  has("window.APP_VERSION='3.0.11'"));
 t('scope freeze: no older-reason/archive-prompt/minor expansion',
   !has('correctionReason')&&!has('requireCorrectionGate')&&
   !has('4 teaching days')&&!has('Correction reason')&&

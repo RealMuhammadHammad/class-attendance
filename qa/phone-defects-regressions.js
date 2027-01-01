@@ -591,9 +591,9 @@ t('92/93 range layout order extra skip names preview read-only',(()=>{
     'id="rangeSave"'].map(id=>fields.indexOf(id));
   return order.every((v,i)=>v>=0&&(i===0||v>order[i-1]))&&
     fields.includes('>Extra rolls</label>')&&
-    fields.includes('Outside range · one per line')&&
+    fields.includes('Outside · one per line')&&
     fields.includes('>Skip these rolls</label>')&&
-    fields.includes('Inside range · do not add')&&
+    fields.includes('Inside · do not add')&&
     fields.includes('One per line, final-roll order. Extra rolls last.')&&
     !fields.includes('Out of range')&&!fields.includes('Excluded from range')&&
     (fields.match(/inputmode="numeric"/g)||[]).length===4&&
@@ -724,18 +724,18 @@ t('102 nav label one word no mid-word break large text',(()=>{
     !block.includes('overflow-wrap:anywhere')&&
     has('<span class="nav-label">Attendance</span>');
 })());
-t('version agreement 3.0.10 code106 manifest asset update.json',(()=>{
+t('version agreement 3.0.11 code107 manifest asset update.json',(()=>{
   const manifest=fs.readFileSync(path.join(__dirname,'..',
     'app','src','main','AndroidManifest.xml'),'utf8');
   const updatePath=path.join(__dirname,'..','release','update.json');
   const update=fs.existsSync(updatePath)
     ?JSON.parse(fs.readFileSync(updatePath,'utf8')):null;
-  return manifest.includes('android:versionCode="106"')&&
-    manifest.includes('android:versionName="3.0.10"')&&
-    has("window.APP_VERSION='3.0.10'")&&
-    (!update||(update.versionName==='3.0.10'&&
-      update.versionCode===106&&
-      update.apk==='Class-Attendance-v3.0.10.apk'))&&
+  return manifest.includes('android:versionCode="107"')&&
+    manifest.includes('android:versionName="3.0.11"')&&
+    has("window.APP_VERSION='3.0.11'")&&
+    (!update||(update.versionName==='3.0.11'&&
+      update.versionCode===107&&
+      update.apk==='Class-Attendance-v3.0.11.apk'))&&
     !has("window.APP_VERSION='3.0.0'");
 })());
 t('99 recovery count grammar singular plural',
@@ -1087,7 +1087,7 @@ t('114 roll range pairs compact names height helpers one line',
   has('height:56px;min-height:56px!important')&&
   has('height:152px;min-height:152px!important')&&
   !has('<label>Roll range</label>')&&
-  has('Outside range · one per line'));
+  has('Outside · one per line'));
 t('115 archive delete separate pin snapshot audit undo',
   has("data-subject-action=\"archive\"")&&
   has("data-subject-action=\"delete\"")&&
@@ -1615,6 +1615,105 @@ t('154 editable placeholder caret left value column',(()=>{
   ];
   return cases.every(([chain,ph])=>winner(chain,ph)==='left')&&
     html.includes('unicode-bidi:plaintext');
+})());
+
+
+t('155 roll range grouped card no outlines one label weight',(()=>{
+  /* Winning-rule proof, not presence: compute cascade winners
+     for box-shadow/background on range writing areas and
+     font-weight on From vs Names labels. Code106 fails: no
+     range-group, field-edge ring wins, Names weight differs. */
+  const fields=html.slice(html.indexOf('function rangeFieldsHTML()'),
+    html.indexOf('function renderRangePreview'));
+  if(!fields.includes('class="range-group"'))return false;
+  if(!fields.includes('Outside · one per line')||
+     !fields.includes('Inside · do not add'))return false;
+  const css=[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
+    .map(m=>m[1]).join('\n').replace(/\/\*[\s\S]*?\*\//g,'');
+  const rules=[]; let order=0;
+  for(const m of css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)){
+    const decls={};
+    for(const d of m[2].split(';')){
+      const i=d.indexOf(':'); if(i<0)continue;
+      decls[d.slice(0,i).trim()]=d.slice(i+1).trim();
+    }
+    for(const sel of m[1].split(','))
+      if(sel.trim())rules.push({order:order++,sel:sel.trim(),decls});
+  }
+  const spec=sel=>[
+    (sel.match(/#[\w-]+/g)||[]).length,
+    (sel.match(/\.[\w-]+/g)||[]).length+
+      (sel.match(/\[[^\]]+\]/g)||[]).length+
+      (sel.match(/(?<!:):(?!:)[\w-]+/g)||[]).length,
+    (sel.match(/(?:^|[\s>+~])[a-zA-Z][\w-]*/g)||[]).length+
+      (sel.match(/::[\w-]+/g)||[]).length];
+  const compound=(comp,el)=>{
+    comp=comp.split('::')[0];
+    if(/(?<!:):(?!:)[\w-]+/.test(comp))return false;
+    const tm=comp.match(/^([a-zA-Z][\w-]*|\*)/);
+    if(tm&&tm[1]!=='*'&&tm[1].toLowerCase()!==el.tag)return false;
+    for(const c of comp.matchAll(/\.([\w-]+)/g))
+      if(!el.cls.includes(c[1]))return false;
+    for(const i of comp.matchAll(/#([\w-]+)/g))
+      if(i[1]!==el.id)return false;
+    for(const a of comp.matchAll(/\[([\w-]+)(?:\s*=\s*"?([\w-]+)"?)?\]/g)){
+      if(!(a[1] in el.attrs))return false;
+      if(a[2]&&el.attrs[a[1]]!==a[2])return false;
+    }
+    return true;
+  };
+  const matches=(sel,chain)=>{
+    if(sel.includes('::'))return false;
+    const parts=sel.trim().split(/\s*(>|\+|~)\s*|\s+/).filter(Boolean);
+    const seq=[]; let comb=' ';
+    for(const part of parts){
+      if(['>','+','~'].includes(part))comb=part;
+      else{seq.push([comb,part]);comb=' ';}
+    }
+    let idx=chain.length-1;
+    if(!compound(seq[seq.length-1][1],chain[idx]))return false;
+    for(let k=seq.length-2;k>=0;k--){
+      const [c,comp]=seq[k];
+      if(c==='>'||c==='+'||c==='~'){
+        if(--idx<0||!compound(comp,chain[idx]))return false;
+      }else{
+        let found=false;
+        while(idx>0){if(compound(comp,chain[--idx])){found=true;break;}}
+        if(!found)return false;
+      }
+    }
+    return true;
+  };
+  const winner=(chain,prop)=>{
+    const cand=[];
+    for(const r of rules){
+      let v=r.decls[prop];
+      if(v===undefined&&prop==='background-color')v=r.decls.background;
+      if(v===undefined||!matches(r.sel,chain))continue;
+      cand.push({imp:/!important\s*$/.test(v)?1:0,spec:spec(r.sel),
+        order:r.order,val:v.replace('!important','').trim()});
+    }
+    cand.sort((a,b)=>a.imp-b.imp||a.spec[0]-b.spec[0]||
+      a.spec[1]-b.spec[1]||a.spec[2]-b.spec[2]||a.order-b.order);
+    return cand.length?cand[cand.length-1].val:null;
+  };
+  const E=(tag,cls=[],attrs={})=>({tag,cls,attrs,id:null});
+  const base=[E('body'),E('div',['modal','add-students-sheet']),
+    E('div',['range-group'])];
+  const pairField=[...base,E('div',['range-field','range-pair']),
+    E('div',['field'])];
+  const fromInput=[...pairField,E('input',[],{type:'text'})];
+  const rollsBox=[...pairField,E('textarea',['range-rolls-box'])];
+  const namesBox=[...base,E('div',['range-field']),
+    E('textarea',['range-names-box'])];
+  const fromLabel=[...pairField,E('label')];
+  const namesLabel=[...base,E('div',['range-field']),E('label')];
+  return [fromInput,rollsBox,namesBox].every(chain=>
+      winner(chain,'box-shadow')==='none'&&
+      winner(chain,'background-color')==='transparent')&&
+    winner(base,'background-color')==='var(--surface)'&&
+    winner(fromLabel,'font-weight')==='600'&&
+    winner(namesLabel,'font-weight')==='600';
 })());
 
 console.log('\n=== PHONE DEFECTS '+pass+' passed, '+fail+' failed ===');
