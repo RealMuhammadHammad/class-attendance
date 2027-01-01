@@ -1,1 +1,18 @@
-{"apk": "Class-Attendance-v3.0.11.apk", "app": "cr-attendance", "changes": ["Roll range is one calm grouped card."], "channel": "stable", "crucial": false, "minSdk": 21, "notes": "Unpublished test candidate: defect 155 Roll range grouped redesign (one fix, one build), separated-files branch; not published. Spark phone verdict pending.", "package": "com.spark.crattendance", "releaseUrl": "https://github.com/RealMuhammadHammad/class-attendance/releases/tag/v3.0.11", "sha256": "c2583a3cc9d54ce4cabeff30e01236d34e4b9088f8b9bf72e57bc192937d73a3", "sizeBytes": 591701, "targetSdk": 34, "versionCode": 107, "versionName": "3.0.11"}
+{
+  "apk": "Class-Attendance-v3.0.12.apk",
+  "app": "cr-attendance",
+  "changes": [
+    "Bulk Undo is a brief message only \u2014 no banner that stays."
+  ],
+  "channel": "stable",
+  "crucial": false,
+  "minSdk": 21,
+  "notes": "Unpublished test candidate: defect 156 bulk undo toast only, no persistent banner (one fix, one build), separated-files branch; not published. Spark phone verdict pending.",
+  "package": "com.spark.crattendance",
+  "releaseUrl": "https://github.com/RealMuhammadHammad/class-attendance/releases/tag/v3.0.12",
+  "sha256": "ed733c7a724cd560bbca00953474ab81373fc58b7e4a23f8a3d909f836763e46",
+  "sizeBytes": 591701,
+  "targetSdk": 34,
+  "versionCode": 108,
+  "versionName": "3.0.12"
+}

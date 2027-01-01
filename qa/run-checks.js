@@ -715,8 +715,8 @@ t('v2.2 native: audit fixes (explicit receiver, verbatim backup, write-first)',
     return manifest.includes('ShareChosenReceiver') && receiver.length>0
       && java.includes('__getBackupJson') && java.includes('isUsableBackupJson')
       && java.includes('awaitTermination')
-      && manifest.includes('android:versionCode="107"')
-      && manifest.includes('android:versionName="3.0.11"')
+      && manifest.includes('android:versionCode="108"')
+      && manifest.includes('android:versionName="3.0.12"')
       && manifest.includes('android:allowBackup="false"')
       && (manifest.match(/<uses-permission/g)||[]).length===5
       && manifest.includes('android.permission.INTERNET')
@@ -951,7 +951,7 @@ t('v2.8.1 hero timetable: today unresolved only Now/Missed/Next',
 t('v2.5.3 About: icon/name/version/maker/links/offline/build like other apps',
   html.includes('about-icon') && html.includes('about-name">Class Attendance')
   && html.includes('Version <span id="aboutVersion">')
-  && scripts.includes("window.APP_VERSION='3.0.11'")
+  && scripts.includes("window.APP_VERSION='3.0.12'")
   && html.includes('Made by Muhammad Hammad')
   && html.includes('Core works without internet')
   && html.includes('class="about-hero"'));
@@ -1153,11 +1153,11 @@ t('v2.7.2 swipe perf: shadows/backdrop paint effects off while swiping',
   && html.includes('box-shadow:none}')
   && html.includes('-webkit-backdrop-filter:none;backdrop-filter:none}')
   && html.includes('body.swipe-active .topbar .help-btn{box-shadow:none}'));
-t('v3.0 native/version: code107, singleTask, updater permissions, no alias',
+t('v3.0 native/version: code108, singleTask, updater permissions, no alias',
   (()=>{ try {
     const manifest=fs.readFileSync(require('path').join(__dirname,'..') + '/app/src/main/AndroidManifest.xml','utf8');
-    return manifest.includes('android:versionCode="107"')
-      && manifest.includes('android:versionName="3.0.11"')
+    return manifest.includes('android:versionCode="108"')
+      && manifest.includes('android:versionName="3.0.12"')
       && manifest.includes('android:launchMode="singleTask"')
       && manifest.includes('android:allowBackup="false"')
       && (manifest.match(/<uses-permission/g)||[]).length===5
@@ -1316,7 +1316,7 @@ t('v2.8.3 source fixes: backfill time custom wheel + orphan unique-name, no nati
   && !html.includes('type="time"') && !html.includes('type="date"')
   && !/<select[\s>]/.test(html));
 t('v2.8.13 version stamp 2.8.13, no stale stamp',
-  scripts.includes("window.APP_VERSION='3.0.11'")
+  scripts.includes("window.APP_VERSION='3.0.12'")
   && !scripts.includes("window.APP_VERSION='2.8.13'")
   && !scripts.includes("window.APP_VERSION='2.8.0'"));
 
@@ -1595,7 +1595,7 @@ t('v2.8.7 storage breakdown records KB + snapshot bytes diagnostics',
   html.includes('fmtBytes(bytes)') && html.includes('>Storage</span>') && html.includes('Safety snapshots: ')
   && html.includes('function storageBytes()'));
 t('v2.8.13 version stamp + no seed/native controls/pink/emoji/Not marked',
-  html.includes("window.APP_VERSION='3.0.11'")
+  html.includes("window.APP_VERSION='3.0.12'")
   && !html.includes('previewSeed') && !html.includes('<select ') && !html.includes('<select>')
   && !html.includes('type="date"') && !html.includes('type="time"')
   && !html.includes('Not marked'));
@@ -1843,7 +1843,7 @@ t('v2.8.12 Delete marking unmark flow strings (confirm/undo/distinguish cancel)'
   && scripts.includes('function deleteLectureWithUndo')
   && scripts.includes('Delete marking</button>'));
 t('v2.8.13 version stamp + dummy seed stripped',
-  html.includes("window.APP_VERSION='3.0.11'")
+  html.includes("window.APP_VERSION='3.0.12'")
   && !html.includes('previewSeed')
   && !html.includes("name:'Student '+n"));
 
@@ -1916,7 +1916,7 @@ t('v2.8.14 semester subtitle Today only, selection contextual',
   && scripts.includes("currentView==='mark'")
   && scripts.includes('sub.hidden=true;'));
 t('v2.8.24 version stamp 2.8.25-beta code66',
-  scripts.includes("window.APP_VERSION='3.0.11'"));
+  scripts.includes("window.APP_VERSION='3.0.12'"));
 
 
 

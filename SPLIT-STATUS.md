@@ -233,3 +233,15 @@ SHA-256
 same stamp/permissions, asset equals assembled source.
 Unpublished; source pushed to public next-stable as one
 saved step. Pending Spark phone verdict.
+
+## Defect 156 bulk undo toast only (1 Jan 2027, one fix one build)
+Spark code107 screenshot: persistent "deleted in bulk / Undo"
+card on Students never goes; he chose Undo toast only, no
+banner. v3.0.12 versionCode 108 removes banner markup/render/
+dead CSS; brief 8s Undo toast at bulk archive/delete remains
+(tap/swipe dismiss), stored bulk undo ops render nothing,
+records/journal not purged, function unchanged. Day-off
+persistent Undo on Today untouched (settled). DOM check 156
+fails code107 asset, passes code108. APK 591701 bytes, SHA-256
+`ed733c7a724cd560bbca00953474ab81373fc58b7e4a23f8a3d909f836763e46`, same stamp/permissions, asset equals assembled source. Unpublished; source pushed to public next-stable as one
+saved step. Pending Spark phone verdict.

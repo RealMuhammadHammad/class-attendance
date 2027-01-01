@@ -24,7 +24,7 @@ function t(name,cond,detail){
 const tick=ms=>new Promise(r=>setTimeout(r,ms));
 function baseState(over){
   return Object.assign({
-    currentVersion:'3.0.11',currentVersionCode:101,status:'up-to-date',error:'',
+    currentVersion:'3.0.12',currentVersionCode:101,status:'up-to-date',error:'',
     lastCheckedAt:Date.now(),firstStartDone:true,normalAlerts:true,
     allowMobileDownload:false,laterUntil:0,alertVisible:false,dotVisible:false,
     blocked:false,backupVerified:false,
@@ -92,8 +92,8 @@ function boot(initialState,opts){
   /* Source/native contract. */
   const perms=[...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)]
     .map(m=>m[1]).sort();
-  t('manifest stable 3.0.11 code107 install-over',manifest.includes('android:versionCode="107"')&&
-    manifest.includes('android:versionName="3.0.11"'));
+  t('manifest stable 3.0.12 code108 install-over',manifest.includes('android:versionCode="108"')&&
+    manifest.includes('android:versionName="3.0.12"'));
   t('manifest permission allowlist exact',JSON.stringify(perms)===JSON.stringify([
     'android.permission.ACCESS_NETWORK_STATE',
     'android.permission.INTERNET',
@@ -128,8 +128,8 @@ function boot(initialState,opts){
   const a=boot(baseState()); await tick(800);
   const w=a.window,d=w.document;
   t('boot no errors',a.errors.length===0,a.errors.slice(0,3).join(' | '));
-  t('version 3.0.11 everywhere basic',w.APP_VERSION==='3.0.11'&&
-    d.querySelector('#updatesSub').textContent.includes('3.0.11'));
+  t('version 3.0.12 everywhere basic',w.APP_VERSION==='3.0.12'&&
+    d.querySelector('#updatesSub').textContent.includes('3.0.12'));
   t('up-to-date no banner/dots',d.querySelector('#updateBanner').hidden&&
     d.querySelector('#updatesDot').hidden&&d.querySelector('#moreUpdateDot').hidden);
   w.openPopup('updates',null); await tick(60);
@@ -431,7 +431,7 @@ function boot(initialState,opts){
     !b3.window.document.querySelector('#modalBackdrop').classList.contains('open'));
 
   /* What's new after update. */
-  const c=boot(baseState({whatsNewVersion:'3.0.11',
+  const c=boot(baseState({whatsNewVersion:'3.0.12',
     whatsNewNotes:['Stable <b>updates</b> are here']}));
   await tick(1500);
   const cd=c.window.document;

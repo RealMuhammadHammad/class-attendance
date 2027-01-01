@@ -19,7 +19,7 @@
 #   ANDROID_SDK_ROOT    Android SDK (or ANDROID_HOME; default ~/Android/Sdk)
 #   ANDROID_PLATFORM    default android-34
 #   BUILD_TOOLS_VERSION default 34.0.0
-#   OUTPUT_APK          default dist/Class-Attendance-v3.0.11.apk
+#   OUTPUT_APK          default dist/Class-Attendance-v3.0.12.apk
 #   KEYSTORE_PATH, KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD
 #                       set all four to sign; unset = unsigned APK.
 #                       Never commit a keystore or passwords.
@@ -32,7 +32,7 @@ ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-34}"
 BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-34.0.0}"
 ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/$ANDROID_PLATFORM/android.jar"
 BT="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS_VERSION"
-OUT_APK="${OUTPUT_APK:-$PROJECT/dist/Class-Attendance-v3.0.11.apk}"
+OUT_APK="${OUTPUT_APK:-$PROJECT/dist/Class-Attendance-v3.0.12.apk}"
 BUILD="$PROJECT/build"
 
 if [ -n "${JAVA_HOME:-}" ]; then

@@ -336,7 +336,7 @@ appear below; the gate fails on any unregistered name.
 - `101 landscape counter bar single lift no double raise`
 - `101 landscape no all-present button in counter bar`
 - `102 nav label one word no mid-word break large text`
-- `version agreement 3.0.11 code107 manifest asset update.json`
+- `version agreement 3.0.12 code108 manifest asset update.json`
 - `135 dark hierarchy hero nav toast no tertiary slabs`
 - `136 apple search height fill no outline icon clear cancel`
 - `136 loupe hold typed only empty drag no preview`
@@ -442,3 +442,4 @@ read-only unless a planned item in the directory touches them.
 - `153 grouped form label column value column`
 - `154 editable placeholder caret left value column`
 - `155 roll range grouped card no outlines one label weight`
+- `156 bulk undo toast only no persistent banner`

@@ -724,18 +724,18 @@ t('102 nav label one word no mid-word break large text',(()=>{
     !block.includes('overflow-wrap:anywhere')&&
     has('<span class="nav-label">Attendance</span>');
 })());
-t('version agreement 3.0.11 code107 manifest asset update.json',(()=>{
+t('version agreement 3.0.12 code108 manifest asset update.json',(()=>{
   const manifest=fs.readFileSync(path.join(__dirname,'..',
     'app','src','main','AndroidManifest.xml'),'utf8');
   const updatePath=path.join(__dirname,'..','release','update.json');
   const update=fs.existsSync(updatePath)
     ?JSON.parse(fs.readFileSync(updatePath,'utf8')):null;
-  return manifest.includes('android:versionCode="107"')&&
-    manifest.includes('android:versionName="3.0.11"')&&
-    has("window.APP_VERSION='3.0.11'")&&
-    (!update||(update.versionName==='3.0.11'&&
-      update.versionCode===107&&
-      update.apk==='Class-Attendance-v3.0.11.apk'))&&
+  return manifest.includes('android:versionCode="108"')&&
+    manifest.includes('android:versionName="3.0.12"')&&
+    has("window.APP_VERSION='3.0.12'")&&
+    (!update||(update.versionName==='3.0.12'&&
+      update.versionCode===108&&
+      update.apk==='Class-Attendance-v3.0.12.apk'))&&
     !has("window.APP_VERSION='3.0.0'");
 })());
 t('99 recovery count grammar singular plural',
@@ -1715,6 +1715,28 @@ t('155 roll range grouped card no outlines one label weight',(()=>{
     winner(fromLabel,'font-weight')==='600'&&
     winner(namesLabel,'font-weight')==='600';
 })());
+
+t('156 bulk undo toast only no persistent banner',(()=>{
+  /* DOM proof: parse the shipped page; the banner element and
+     its styles must not exist at all, so a stored bulkStudents
+     undo op from an older build renders nothing. Undo lives
+     only in the brief toast fired by bulkCommit. Code107
+     fails: #bulkUndoRow is in the DOM. */
+  const {JSDOM}=require('jsdom');
+  const dom=new JSDOM(html);
+  const d=dom.window.document;
+  const renderSrc=fnMap.renderStudents||'';
+  const commitSrc=fnMap.bulkCommit||'';
+  const toastSrc=fnMap.toastUndo||'';
+  return !d.querySelector('#bulkUndoRow')&&
+    !d.querySelector('.bulk-undo-row')&&
+    !html.includes('bulkUndoRow')&&!html.includes('bur-text')&&
+    !renderSrc.includes('bulkStudents')&&
+    commitSrc.includes('toastUndo(')&&
+    toastSrc.includes('armToast(8000)')&&
+    html.includes('function dismissToast()');
+})());
+
 
 console.log('\n=== PHONE DEFECTS '+pass+' passed, '+fail+' failed ===');
 if(failures.length)console.log('FAILURES:\n- '+failures.join('\n- '));

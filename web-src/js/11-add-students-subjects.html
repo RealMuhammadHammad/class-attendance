@@ -263,7 +263,8 @@ function renderRollPrefix(){
    permanently deleted from here, so archived history is never
    silently erased. History deletes need typed DELETE, a safety
    snapshot first, the edit PIN when finished lectures are touched,
-   an audit entry with count + rolls, and a persistent undo. */
+   an audit entry with count + rolls, and a brief Undo toast
+   only (defect 156: no persistent banner that never goes). */
 var studentSelectMode=false, studentSelected={};
 /* History sentinel: entering selection mode pushes one entry, so
    the Android back gesture / browser Back pops it and closes
@@ -778,24 +779,6 @@ function paintStudentSelect(){
   $('studentArchiveSelected').disabled=!count;
   $('studentDeleteSelected').disabled=!count;
   $('studentSelectClear').disabled=!count;
-  /* Persistent bulk undo: newest bulk action in this semester. */
-  var ops=undoOpsList(), latest=null;
-  for(var i=ops.length-1;i>=0;i--){
-    if(ops[i].kind==='bulkStudents'&&
-       ops[i].semesterId===state.selectedSemesterId){ latest=ops[i]; break; }
-  }
-  var row=$('bulkUndoRow');
-  if(latest&&!isReadOnly()&&!studentSelectMode){
-    row.hidden=false;
-    row.innerHTML='<span class="bur-text">'+
-      plural(latest.count||0,'student')+' '+
-      (latest.action==='archive'?'archived':'deleted')+
-      ' in bulk</span>'+
-      '<button class="link-btn" type="button" id="bulkUndoBtn">Undo</button>';
-    $('bulkUndoBtn').onclick=function(){ performUndo(latest.id); };
-  }else{
-    row.hidden=true; row.innerHTML='';
-  }
 }
 function enterStudentSelect(id){
   if(isReadOnly()||!semesterStudents().length) return false;
