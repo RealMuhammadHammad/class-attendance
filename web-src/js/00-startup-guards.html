@@ -1,0 +1,221 @@
+<script>
+/* ================================================================
+   Startup: error ring buffer + old-WebView feature check.
+   Runs before the app scripts. If a capability the app truly
+   needs is missing, show one clear unsupported screen instead of
+   a half-broken UI — records are not read, written or touched.
+   Optional features (CompressionStream, backdrop-filter,
+   scroll-snap) are NOT checked here; they fall back quietly.
+   ================================================================ */
+(function(){
+'use strict';
+/* Recent in-app errors, last 20, for Copy diagnostics. Messages
+   and trimmed stacks only — roll-shaped strings are scrubbed, and
+   the app's own error messages never carry names or marks. */
+var ERR_KEY='cr-attendance-errors-v1';
+function scrub(text,max){
+  return String(text==null?'':text)
+    .replace(/\b\d{4}-[A-Za-z]{1,4}-\d{2,4}\b/g,'[roll]')
+    .replace(/\s+/g,' ').trim().slice(0,max);
+}
+function recordError(message,stack){
+  try{
+    var list=[];
+    try{ list=JSON.parse(localStorage.getItem(ERR_KEY)||'[]'); }catch(e){}
+    if(!Array.isArray(list)) list=[];
+    list.push({t:new Date().toISOString(),
+      m:scrub(message,200),s:scrub(stack,400)});
+    if(list.length>20) list=list.slice(list.length-20);
+    localStorage.setItem(ERR_KEY,JSON.stringify(list));
+  }catch(e){ /* diagnostics must never break the app */ }
+}
+window.__recentErrors=function(){
+  try{
+    var list=JSON.parse(localStorage.getItem(ERR_KEY)||'[]');
+    return Array.isArray(list)?list:[];
+  }catch(e){ return []; }
+};
+window.addEventListener('error',function(e){
+  if(window.__crUnsupported) return;
+  recordError(e.message||'Script error',
+    e.error&&e.error.stack?e.error.stack:
+    (e.filename?e.filename+':'+e.lineno:''));
+});
+window.addEventListener('unhandledrejection',function(e){
+  if(window.__crUnsupported) return;
+  var r=e.reason;
+  recordError(r&&r.message?r.message:String(r||'Unhandled rejection'),
+    r&&r.stack?r.stack:'');
+});
+
+function cssSupports(prop,value){
+  try{
+    return !!(window.CSS&&CSS.supports&&CSS.supports(prop,value));
+  }catch(e){ return false; }
+}
+/* CSS variables: ANY one positive signal is enough. The old probe
+   (detached element, strict string equality on the stored value)
+   false-positived in a modern Brave preview and blocked the whole
+   app behind this screen. Engines may serialise a custom property
+   with surrounding whitespace, and a detached node never resolves
+   var() into a computed value — so: CSS.supports first, then an
+   appended probe whose color comes from var(--cr-probe), read back
+   through getComputedStyle, with the trimmed stored value as a
+   third signal. Only an engine failing all three is unsupported. */
+function cssVariablesWork(){
+  if(cssSupports('color','var(--cr-probe)')) return true;
+  var d=null;
+  try{
+    d=document.createElement('div');
+    d.setAttribute('aria-hidden','true');
+    d.style.cssText='position:absolute;left:-9999px;top:0;'+
+      'width:1px;height:1px;pointer-events:none';
+    d.style.setProperty('--cr-probe','rgb(1, 2, 3)');
+    d.style.color='var(--cr-probe)';
+    (document.body||document.documentElement).appendChild(d);
+    var computed='';
+    try{ computed=window.getComputedStyle(d).color||''; }catch(e){}
+    var stored='';
+    try{ stored=d.style.getPropertyValue('--cr-probe')||''; }catch(e){}
+    if(d.parentNode) d.parentNode.removeChild(d);
+    return computed.replace(/\s+/g,'')==='rgb(1,2,3)'||
+      stored.replace(/^\s+|\s+$/g,'')==='rgb(1, 2, 3)';
+  }catch(e){
+    try{ if(d&&d.parentNode) d.parentNode.removeChild(d); }catch(e2){}
+    return false;
+  }
+}
+/* Flex, same rule: CSS.supports is one signal, not the verdict —
+   an engine without the supports API can still lay out flex, so
+   fall back to an appended probe's computed display. */
+function flexWorks(){
+  if(cssSupports('display','flex')) return true;
+  var d=null;
+  try{
+    d=document.createElement('div');
+    d.setAttribute('aria-hidden','true');
+    d.style.cssText='position:absolute;left:-9999px;top:0;'+
+      'display:flex;pointer-events:none';
+    (document.body||document.documentElement).appendChild(d);
+    var display='';
+    try{ display=window.getComputedStyle(d).display||''; }catch(e){}
+    if(d.parentNode) d.parentNode.removeChild(d);
+    return display==='flex'||display==='-webkit-flex';
+  }catch(e){
+    try{ if(d&&d.parentNode) d.parentNode.removeChild(d); }catch(e2){}
+    return false;
+  }
+}
+function localStorageWorks(){
+  try{
+    var s=window.localStorage;
+    if(!s) return false;
+    var k='__cr_feature_probe__';
+    s.setItem(k,'1');
+    var ok=s.getItem(k)==='1';
+    s.removeItem(k);
+    return ok;
+  }catch(e){ return false; }
+}
+/* Embedded preview (Muse/Brave iframe): the host may sandbox
+   storage so even reading window.localStorage throws. That must
+   never block rendering — the preview runs on a throwaway
+   in-memory store for the session. The APK and the standalone
+   web build keep the hard requirement below: there, records are
+   real and silently losing them would be far worse than this
+   screen. */
+function installMemoryStorage(){
+  var data={};
+  var shim={
+    getItem:function(k){ k=String(k);
+      return Object.prototype.hasOwnProperty.call(data,k)?data[k]:null; },
+    setItem:function(k,v){ data[String(k)]=String(v); },
+    removeItem:function(k){ delete data[String(k)]; },
+    clear:function(){ data={}; },
+    key:function(i){ var ks=Object.keys(data);
+      return i>=0&&i<ks.length?ks[i]:null; }
+  };
+  try{ Object.defineProperty(shim,'length',
+    {get:function(){ return Object.keys(data).length; }}); }catch(e){}
+  try{
+    Object.defineProperty(window,'localStorage',
+      {value:shim,configurable:true,writable:true});
+    return window.localStorage===shim;
+  }catch(e){
+    try{ window.localStorage=shim;
+      return window.localStorage===shim; }catch(e2){ return false; }
+  }
+}
+var inApk=false,embedded=false;
+try{ inApk=!!window.AndroidBridge; }catch(e){}
+try{ embedded=window.self!==window.top; }catch(e){ embedded=true; }
+
+var missing=[];
+if(!localStorageWorks()){
+  if(embedded&&!inApk&&installMemoryStorage())
+    window.__crStorageEphemeral=true;
+  else missing.push('local storage');
+}
+if(typeof Promise!=='function'||!Promise.all||!Promise.resolve)
+  missing.push('Promise');
+/* Blob/URL/FileReader power Excel export and backup restore —
+   core, not optional — but existence alone can lie on old
+   WebViews, so construct/read for real where that is cheap. */
+var blobWorks=false;
+try{
+  blobWorks=typeof Blob!=='undefined'&&!!window.URL&&
+    typeof URL.createObjectURL==='function'&&
+    typeof URL.revokeObjectURL==='function';
+  if(blobWorks){
+    var probeUrl=URL.createObjectURL(new Blob(['x']));
+    blobWorks=!!probeUrl;
+    if(probeUrl) URL.revokeObjectURL(probeUrl);
+  }
+}catch(e){ blobWorks=false; }
+if(!blobWorks) missing.push('file download');
+var fileReaderWorks=false;
+try{ fileReaderWorks=typeof FileReader!=='undefined'&&
+  typeof FileReader.prototype.readAsText==='function'; }
+catch(e){ fileReaderWorks=false; }
+if(!fileReaderWorks) missing.push('file reading');
+var matchMediaWorks=false;
+try{
+  matchMediaWorks=typeof window.matchMedia==='function'&&
+    typeof window.matchMedia('(min-width: 1px)').matches==='boolean';
+}catch(e){ matchMediaWorks=false; }
+if(!matchMediaWorks) missing.push('media queries');
+/* TextEncoder is polyfilled by the app script and grid layout has
+   an @supports flex/block fallback, so neither blocks startup —
+   listing them here only manufactured false positives. */
+if(!cssVariablesWork()) missing.push('CSS variables');
+if(!flexWorks()) missing.push('flex layout');
+
+var preview=window.location&&location.hash==='#unsupported-preview';
+if(!missing.length&&!preview) return;
+if(preview&&!missing.length) missing=['(preview)'];
+
+window.__crUnsupported=missing;
+document.body.className='unsupported-body';
+document.body.innerHTML=
+  '<main class="unsupported" role="alert">'+
+  '<div class="unsupported-icon" aria-hidden="true">'+
+  '<svg width="52" height="52" viewBox="0 0 24 24" fill="none" '+
+  'stroke="currentColor" stroke-width="1.9" stroke-linecap="round" '+
+  'stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" '+
+  'rx="2.5"/><path d="M9 4.5V3h6v1.5"/><path d="m8.8 13.2 2.3 2.3 '+
+  '4.2-4.6"/></svg></div>'+
+  '<h1>Class Attendance needs a newer WebView</h1>'+
+  '<p>Update <strong>Android System WebView</strong> or '+
+  '<strong>Chrome</strong> from the Play Store, then open the app '+
+  'again. Android 8 or newer is recommended.</p>'+
+  '<p class="unsupported-safe">Your records have not been touched.</p>'+
+  '<p class="unsupported-missing">Missing: '+
+  missing.join(', ').replace(/</g,'&lt;')+'</p>'+
+  '</main>';
+/* The app scripts below each check __crUnsupported first and
+   refuse to boot, so no half-broken UI and stored records are
+   never read or written on this WebView. The page itself still
+   finishes loading, so the native shell is not left waiting. */
+})();
+</script>
+

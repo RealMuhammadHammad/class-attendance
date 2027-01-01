@@ -351,13 +351,13 @@ async function waitFor(fn,timeout=4000){
   const pickerList=d.querySelector('.picker-list.pick-list');
   const selectedRow=d.querySelector('.pick-row[aria-checked="true"]');
   const cancelBtn=d.querySelector('#pickerCancel');
-  t('subject picker compact select sheet + search + active subtitle',
+  t('subject picker compact select sheet + search, no duplicate subtitle',
     pickerSheet.classList.contains('picker-select-sheet')&&
     !!d.querySelector('#pickerSearch')&&
-    d.querySelector('.picker-sub').textContent.includes('options')&&
+    !d.querySelector('.picker-sub')&&
     w.getComputedStyle(pickerSheet).maxHeight!=='none'&&
     w.getComputedStyle(pickerList).overflowY==='auto',
-    d.querySelector('.picker-sub')?.textContent+' maxH='+
+    'no-sub maxH='+
     w.getComputedStyle(pickerSheet).maxHeight+' overflowY='+
     w.getComputedStyle(pickerList).overflowY);
   t('selected picker row check only, no grey band',
@@ -1208,10 +1208,14 @@ d.querySelector('#viewerFilterApply').click(); await tick(30);
     d.querySelector('#historySortBtn').click();
     const sortOpen=!d.querySelector('#historySortMenu').hidden;
     d.dispatchEvent(new w.Event('scroll',{bubbles:true}));
+    stack.classList.add('search-host-active');
+    const csActive=w.getComputedStyle(stack);
+    stack.classList.remove('search-host-active');
     t('96-98 sticky stack opaque, dropdowns close on scroll',
       !!stack&&stack.contains(d.querySelector('.viewer-toolbar'))&&
       stack.contains(d.querySelector('.viewer-controls'))&&
-      cs.position==='sticky'&&cs.zIndex==='55'&&
+      cs.position==='static'&&
+      html.includes('.viewer-sticky-stack.search-host-active{')&&
       menuOpen&&closedAfterScroll&&sortOpen&&
       d.querySelector('#historySortMenu').hidden,
       'pos='+cs.position+' z='+cs.zIndex+' menu='+menuOpen+

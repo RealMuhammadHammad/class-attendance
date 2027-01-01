@@ -1,0 +1,1623 @@
+function backfillTimeEdited(){
+  backfillTimeManual=true;
+  var start=$('markTime').value, end=$('markEndTime').value;
+  if(start&&(!end||end<=start)){
+    var mins=(typeof timeToMinutes==='function')?timeToMinutes(start):null;
+    if(mins!==null&&typeof minutesToTime==='function')
+      $('markEndTime').value=minutesToTime(mins+60);
+  }
+  syncBackfillScheduled();
+  refreshBackfillPrimary();
+}
+$('markTime').addEventListener('change',backfillTimeEdited);
+$('markTime').addEventListener('input',backfillTimeEdited);
+$('markEndTime').addEventListener('change',function(){
+  backfillTimeManual=true;
+  syncBackfillScheduled();
+  refreshBackfillPrimary();
+});
+$('markEndTime').addEventListener('input',function(){
+  backfillTimeManual=true;
+  syncBackfillScheduled();
+  refreshBackfillPrimary();
+});
+
+/* Persistent way back for a cancelled lecture, wherever it is listed:
+   a day-off entry undoes the whole day, a cancelled lecture converts
+   back to exactly what it was before (snapshot), and a cancellation
+   with no snapshot (recorded before undo existed) converts to held
+   with its saved marks. */
+function cancelledUndoButtonHTML(l){
+  if(isReadOnly()) return '';
+  var op=undoOpForLecture(l.id);
+  if(op&&op.kind==='dayOff')
+    return '<button class="btn small-btn soft icon-only" type="button" data-undo-op="'+op.id+'"'+iconBtnAttrs('Undo day off','Restore today')+'>'+icon('undo')+'</button>';
+  if(op)
+    return '<button class="btn small-btn soft icon-only" type="button" data-undo-op="'+op.id+'"'+iconBtnAttrs('Convert back','Held lecture again')+'>'+icon('restore')+'</button>';
+  return '<button class="btn small-btn soft icon-only" type="button" data-convert-back="'+l.id+'"'+iconBtnAttrs('Convert back','Held lecture again')+'>'+icon('restore')+'</button>';
+}
+/* Lecture status as plain text — semantic colour on the counts,
+   secondary grey for Cancelled/Finished/Medical. No pill or chip
+   anywhere a lecture is listed (Today, Past lectures, roster). */
+function lectureStatusTextHTML(l,deleted){
+  var c=lectureCounts(l), parts=[];
+  if(deleted) parts.push('<span class="st-deleted">Deleted</span>');
+  if(l.status==='cancelled')
+    parts.push('<span class="st-cancelled">Cancelled'+
+      (l.cancelReason?' — '+esc(l.cancelReason):'')+'</span>');
+  else{
+    parts.push('<span class="st-p">'+c.P+' present</span>');
+    parts.push('<span class="st-a">'+c.A+' absent</span>');
+    if(c.M) parts.push('<span class="st-m">'+c.M+' medical</span>');
+  }
+  if(isLectureProtected(l))
+    parts.push('<span class="st-finished">Finished</span>');
+  return '<div class="status-line">'+
+    parts.join('<span class="st-sep" aria-hidden="true">·</span>')+
+    '</div>';
+}
+function lectureItemHTML(l){
+  if(l.status==='cancelled'){
+    return '<li class="list-item"><div class="grow"><div class="title">'+esc(lectureNameText(l))+'</div>'+
+      '<div class="muted small">'+esc(l.instructor)+' • '+fmtDate(l.date)+(l.time?' • '+lectureTimeLabel(l):'')+'</div>'+
+      lectureStatusTextHTML(l)+'</div>'+
+      '<div class="row-actions">'+
+      '<button class="btn small-btn soft icon-only" type="button" data-open-lecture="'+l.id+'" aria-label="Open lecture" data-tip="Open lecture|View or edit marks">'+icon('open')+'</button>'+
+      cancelledUndoButtonHTML(l)+'</div></li>';
+  }
+  return '<li class="list-item"><div class="grow"><div class="title">'+esc(lectureNameText(l))+'</div>'+
+    '<div class="muted small">'+esc(l.instructor)+' • '+fmtDate(l.date)+(l.time?' • '+lectureTimeLabel(l):'')+(l.topic?' • '+esc(l.topic):'')+'</div>'+
+    lectureStatusTextHTML(l)+'</div>'+
+    '<button class="btn small-btn soft icon-only" type="button" data-open-lecture="'+l.id+'" aria-label="Open lecture" data-tip="Open lecture|View or edit marks">'+icon('open')+'</button></li>';
+}
+function bindLectureItems(root){
+  root.querySelectorAll('[data-open-lecture]').forEach(function(b){
+    b.addEventListener('click',function(){ openLecture(b.dataset.openLecture,b); showView('mark'); });
+  });
+  root.querySelectorAll('[data-undo-op]').forEach(function(b){
+    b.addEventListener('click',function(){ performUndo(b.dataset.undoOp); });
+  });
+  root.querySelectorAll('[data-convert-back]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var lec=lectureById(b.dataset.convertBack);
+      if(!lec||isReadOnly()) return;
+      if(futureHeldBlocked(lec.date,'held')) return;
+      requireEditUnlock(lec,'convert this lecture back',function(){
+      confirmModal({title:'Convert back to a held lecture?',ok:'Convert back',
+        body:'<strong>'+esc(lectureNameText(lec))+'</strong> · '+esc(fmtDate(lec.date))+
+          '<br>Counts again. '+
+          (lec.marked?'Saved marks restored.':'Everyone starts Present.'),
+        onOk:function(){
+          if(recoveryLocked('changed')) return;
+          var stateSnap=snapshotStateJson();
+          if(convertLectureToHeld(lec)===false) return;
+          var ok=commitOrRollback(stateSnap);
+          renderAll();
+          if(ok===true) toast('Lecture converted back');
+          else if(ok===false) toast('Convert not saved — unchanged','error');
+        }});
+      });
+    });
+  });
+}
+/* Same occurrence = same subject/date with overlapping time
+   ranges. A block record 9:00–12:00, a historical 10:00 record
+   inside it, and a backfill landing on either all resolve to the
+   one existing lecture — never a copy. A genuinely separate extra
+   lecture sits outside the recorded range. Older records with no
+   endTime occupy their recorded hour. */
+function lectureRangeMinutes(time,endTime){
+  var start=(typeof timeToMinutes==='function')?timeToMinutes(time):null;
+  if(start===null) return null;
+  var end=(typeof timeToMinutes==='function')?timeToMinutes(endTime):null;
+  if(end===null||end<=start) end=start+60;
+  return {start:start,end:end};
+}
+function findDuplicate(subjectId,date,time,excludeId,endTime){
+  var range=lectureRangeMinutes(time,endTime);
+  return state.lectures.filter(function(l){
+    if(l.subjectId!==subjectId||l.date!==date||l.id===excludeId) return false;
+    if(!range||!l.time) return (l.time||'')===(time||'');
+    var other=lectureRangeMinutes(l.time,l.endTime);
+    return !!other&&range.start<other.end&&other.start<range.end;
+  }).sort(function(a,b){
+    return (a.time||'').localeCompare(b.time||'')||
+      (a.createdAt||0)-(b.createdAt||0);
+  });
+}
+/* Any second lecture for the same subject on the same day — not only
+   at the identical time — needs an explicit confirm, so a near-duplicate
+   (9:00 vs 9:15) is never created by accident. */
+function sameDayLectures(subjectId,date,excludeId){
+  return state.lectures.filter(function(l){
+    return l.subjectId===subjectId && l.date===date && l.id!==excludeId;
+  }).sort(function(a,b){return (a.time||'').localeCompare(b.time||'');});
+}
+function confirmSecondLecture(subjectId,date,time,onCreate,endTime,opts){
+  var same=sameDayLectures(subjectId,date,null);
+  if(!same.length){ onCreate(); return; }
+  var l=same[0];
+  confirmModal({title:'Already recorded this day',ok:'Open existing lecture',cancel:'Mark another lecture',
+    body:'<strong>'+esc(lectureNameText(l))+'</strong> · '+esc(fmtDate(date))+
+      (l.time?' · '+esc(lectureTimeLabel(l)):'')+
+      (time&&time!==l.time?' · new at '+esc(timeRangeLabel(time,endTime)):'')+
+      '<br>'+(same.length===1?'':'Already '+same.length+' lectures this day. ')+
+      'Open it, or mark a separate lecture.',
+    onOk:function(){ openLecture(l.id,opts&&opts.opener,
+      {originView:opts&&opts.originView});
+      if(opts&&opts.onOpen) opts.onOpen(); }});
+  $('mCancel').onclick=function(){ closeModal(); onCreate(); };
+}
+/* A roster opened from Lectures (Mark/Open/backfill) lives
+   on the Mark tab; switching there is a return-to-origin move,
+   never a deliberate tab switch, so Back lands on the exact
+   Lectures row and tab scroll memory survives. */
+function showRosterFromOrigin(originView){
+  if(originView&&originView!=='mark'&&currentLectureId&&
+     currentView!== 'mark')
+    showView('mark',null,null,
+      {returnToOrigin:true,preserveOutgoingScroll:true});
+}
+$('startMarkingBtn').addEventListener('click',function(){
+  checkDayRollover(); /* never record today under yesterday's date */
+  var subjectId=$('markSubject').value, date=$('markDate').value, time=$('markTime').value, endTime=$('markEndTime').value, topic=$('markTopic').value.trim();
+  var instructor=$('markInstructor').value, explicit=backfillExplicitSecond;
+  var title=backfillSheetTitle, locked=backfillSubjectLocked;
+  var originView=backfillOriginView, opener=backfillOpener;
+  var originOpts={endTime:endTime,originView:originView,opener:opener};
+  if(time&&endTime&&endTime<=time){ toast('End must be after start'); return; }
+  if(!subjectId){ closeModal(); openSubjectsPage(null); toast('Add a subject first'); return; }
+  if(!activeStudents().length){
+    closeModal(); showView('students');
+    if(typeof addStudentsModal==='function') addStudentsModal();
+    else toast('Add students first');
+    return;
+  }
+  if(!date){ toast('Choose a date'); return; }
+  if(isFutureDateStr(date)){
+    var futureDup=findDuplicate(subjectId,date,time,null,endTime);
+    if(!futureDup.length||futureDup[0].status!=='cancelled'){
+      futureHeldBlocked(date,'held');
+      return; /* sheet stays open; Record as cancelled still works */
+    }
+  }
+  var dup=findDuplicate(subjectId,date,time,null,endTime);
+  if(dup.length){
+    /* Same occurrence: open the one record. No creation, so
+       no PIN for merely opening it; editing its marks gates
+       in the roster. A copy is only ever made through the
+       explicit Mark another lecture path, at a different
+       time — and that past creation gates below. */
+    closeModal();
+    openLecture(dup[0].id,opener,{originView:originView});
+    showRosterFromOrigin(originView);
+    toast('Already recorded');
+    return;
+  }
+  var reopenDraft=function(){
+    openBackfill({title:title,explicitSecond:explicit,
+      lockSubject:locked,subjectId:subjectId,date:date,
+      time:time,endTime:endTime,preserveManual:true,
+      originView:originView,opener:opener});
+  };
+  var create=function(){
+    closeModal();
+    if(explicit){ createLecture(subjectId,date,time,topic,instructor,null,originOpts);
+      showRosterFromOrigin(originView); return; }
+    confirmSecondLecture(subjectId,date,time,function(){
+      createLecture(subjectId,date,time,topic,instructor,null,originOpts);
+      showRosterFromOrigin(originView);
+    },endTime,{originView:originView,opener:opener,
+      onOpen:function(){ showRosterFromOrigin(originView); }});
+  };
+  /* Recording a missed past lecture needs the edit PIN
+     when one is set (all paths funnel through this sheet:
+     Other date, Lectures Mark extra, subject hold, Today
+     missed yesterday). Today initial marking is free;
+     future held was blocked above. PIN cancel leaves no
+     record and reopens the sheet draft intact. With no
+     PIN set the gate is off. */
+  requireRetroPin('record this missed past lecture',
+    date<todayISO(),create,reopenDraft);
+});
+function createLecture(subjectId,date,time,topic,instructorOverride,stateSnapOverride,opts){
+  if(futureHeldBlocked(date,'held')) return false;
+  if(recoveryLocked('changed')) return;
+  var sub=subjectById(subjectId); if(!sub) return;
+  topic=cleanText(topic,200); instructorOverride=cleanName(instructorOverride);
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var lec={id:uid(),semesterId:state.selectedSemesterId,subjectId:subjectId,subjectName:sub.name,
+           instructor:(instructorOverride&&instructorOverride.trim())?instructorOverride.trim():sub.instructor,
+           date:date,time:time||'',absent:[],
+           createdAt:Date.now(),createdSeq:nextSeq()};
+  if(opts&&opts.endTime&&time&&opts.endTime>time) lec.endTime=opts.endTime;
+  if(topic) lec.topic=topic;
+  /* Substitute = this occurrence only, and only when it actually
+     differs from the subject's instructor. The subject record
+     (directory/default) is never touched here. */
+  if(instructorOverride&&instructorOverride.trim()&&
+     norm(instructorOverride)!==norm(sub.instructor))
+    lec.instructorOverride=true;
+  var skip=initialSkip(lec.semesterId,date);
+  if(skip.length) lec.skip=skip;
+  /* Defect 95: opening the roster records nothing. The lecture
+     stays an in-memory draft (everyone present on screen) until
+     the first real change or explicit All present save; Back
+     from an untouched draft discards it silently. Backfill PIN
+     was already gated by the caller before this point. */
+  draftLecture=lec;
+  $('markTopic').value=''; $('markInstructor').value='';
+  openLecture(lec.id,opts&&opts.opener,
+    {originView:opts&&opts.originView});
+  initialLectureId=lec.id; /* initial taps free; past
+     creation itself was PIN-gated + change-logged above */
+  renderMarking();
+}
+function createCancelledLecture(subjectId,date,time,topic,instructorOverride,reason,priorSkipped,stateSnapOverride,opts){
+  if(recoveryLocked('changed')) return;
+  var sub=subjectById(subjectId); if(!sub) return;
+  topic=cleanText(topic,200); instructorOverride=cleanName(instructorOverride); reason=cleanText(reason,200);
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var lec={id:uid(),semesterId:state.selectedSemesterId,subjectId:subjectId,subjectName:sub.name,
+           instructor:(instructorOverride&&instructorOverride.trim())?instructorOverride.trim():sub.instructor,
+           date:date,time:time||'',status:'cancelled',cancelReason:reason||'',
+           createdAt:Date.now(),createdSeq:nextSeq(),finalisedAt:Date.now()};
+  if(opts&&opts.endTime&&time&&opts.endTime>time) lec.endTime=opts.endTime;
+  if(topic) lec.topic=topic;
+  if(instructorOverride&&instructorOverride.trim()&&
+     norm(instructorOverride)!==norm(sub.instructor))
+    lec.instructorOverride=true;
+  var skip=initialSkip(lec.semesterId,date);
+  if(skip.length) lec.skip=skip;
+  var stateSnap=stateSnapOverride||snapshotStateJson();
+  state.lectures.push(lec);
+  state.settings.lastSubjectId=subjectId;
+  var op=recordUndo({kind:'createCancelled',semesterId:lec.semesterId,date:date,
+    reason:reason||'',label:sub.name+' · '+fmtDate(date),
+    prior:[],createdIds:[lec.id],priorSkipped:priorSkipped||[]});
+  auditLectureTransition(null,deepCopy(lec),
+    date<todayISO()?'backfill':'cancel');
+  if(commitOrRollback(stateSnap)===false){
+    renderAll();
+    toast('Cancellation not saved','error');
+    return;
+  }
+  $('markTopic').value=''; $('markInstructor').value='';
+  haptic('finish');
+  openLecture(lec.id,opts&&opts.opener,
+    {originView:opts&&opts.originView});
+  initialLectureId=lec.id; /* immediate correction while roster open */
+  renderMarking();
+  toastUndo('Lecture cancelled',op.id);
+}
+/* Cancel a lecture that already exists (marked or not). The exact
+   prior lecture — marks included — is snapshot first, so Undo /
+   Convert back restores it as it was, not a fresh all-present roster. */
+function cancelExistingLecture(lec,reason){
+  if(recoveryLocked('changed')) return;
+  var stateSnap=snapshotStateJson();
+  var wasDraft=isDraftLecture(lec);
+  var prior=wasDraft?null:deepCopy(lec);
+  var draftBefore=wasDraft?deepCopy(lec):null;
+  lec.status='cancelled'; lec.cancelReason=reason;
+  if(wasDraft) commitDraftLecture(lec);
+  auditLectureTransition(prior,deepCopy(lec),
+    wasDraft&&lec.date<todayISO()?'backfill':'cancel');
+  var op=recordUndo({kind:wasDraft?'createCancelled':'cancelLecture',
+    semesterId:lec.semesterId,date:lec.date,
+    reason:reason||'',label:lec.subjectName+' · '+fmtDate(lec.date),
+    prior:prior?[prior]:[],createdIds:wasDraft?[lec.id]:[]});
+  var ok=commitOrRollback(stateSnap);
+  if(ok===false&&draftBefore) restoreDraftAfterFailedSave(lec,draftBefore);
+  if(currentLectureId===lec.id) renderMarking();
+  renderHistory(); renderToday();
+  if(ok===true){
+    haptic('finish');
+    toastUndo('Lecture cancelled',op.id);
+  }else if(ok===false)
+    toast('Cancellation not saved','error');
+}
+/* Convert a cancelled lecture back to held by hand (no undo snapshot,
+   or the CR wants to mark it rather than erase the cancellation):
+   saved marks return; a never-marked lecture starts all-present. */
+function convertLectureToHeld(lec){
+  if(!lec) return false;
+  if(typeof futureHeldBlocked==='function'&&
+     futureHeldBlocked(lec.date,'held')) return false;
+  if(lec.date>todayISO()){
+    if(typeof toast==='function')
+      toast("We don't believe in time travel. "+
+        "Future lectures can't be marked yet.",'error');
+    return false;
+  }
+  var prior=deepCopy(lec);
+  detachLectureFromUndoOps(lec.id);
+  delete lec.status; delete lec.cancelReason;
+  if(!lec.marked){
+    var rows=lectureRoster(lec);
+    lectureLists(lec);
+    lec.absent=[]; lec.blank=[];
+    lec.skip=lec.skip.filter(function(n){
+      var student=studentsByN()[n];
+      return !(student&&student.status==='active'&&eligibleOnDate(student,lec.date));
+    });
+    rows.forEach(function(r){
+      var student=studentById(r.id);
+      if(student&&!derivedCandidate(lec,student)&&lec.present.indexOf(r.n)<0)
+        lec.present.push(r.n);
+      if(!student&&lec.present.indexOf(r.n)<0) lec.present.push(r.n);
+    });
+    lec.marked=true;
+    trimLecture(lec);
+  }
+  auditLectureTransition(prior,deepCopy(lec),'convert');
+  haptic('finish');
+}
+/* Delete with a way back: the lecture is snapshot into the undo
+   journal, so Undo on the toast — or Undo delete on its Records row
+   later — restores it exactly, in its original place. */
+/* Delete marking = the marking was wrong: the lecture record
+   goes, the block is unmarked again, no Excel column, no stats
+   denominator. Cancel lecture is the opposite record: the
+   lecture did not happen and stays Cancelled in Excel. Edit
+   lecture fixes the occurrence (date/time/substitute/topic)
+   under its directed subject and keeps the marks; a wrong-
+   subject marking is corrected here — delete, then mark the
+   correct subject — never by transferring marks. One
+   confirm sheet for Today hold, roster ellipsis, Past lectures
+   hold/trash and the cancelled view — never Edit lecture, which
+   only edits details. Finished or
+   past lectures keep the PIN gate and the audit entry, and Undo
+   restores the exact marks, medical and cancelled status. */
+function confirmDeleteMarking(lec){
+  if(!lec||isReadOnly()) return;
+  if(isDraftLecture(lec)){ discardDraftLecture(lec); closeLecture(); return; }
+  requireEditUnlock(lec,'delete this marking',function(){
+    var when=fmtDate(lec.date)+(lec.time?' · '+lectureTimeLabel(lec):'');
+    confirmModal({title:'Delete this marking?',danger:true,
+      ok:'Delete marking',
+      body:'<strong>'+esc(lectureNameText(lec))+'</strong> · '+esc(when)+
+        '<br>'+(lec.status==='cancelled'
+          ? 'Cancelled record removed. Undo available.'
+          : 'Lecture becomes unmarked. Undo available.'),
+      onOk:function(){ deleteLectureWithUndo(lec); }});
+  });
+}
+function deleteLectureWithUndo(lec){
+  if(recoveryLocked('deleted')) return;
+  var stateSnap=snapshotStateJson();
+  var idx=-1;
+  state.lectures.forEach(function(l,i){ if(l.id===lec.id) idx=i; });
+  var prior=deepCopy(lec);
+  detachLectureFromUndoOps(lec.id);
+  state.lectures=state.lectures.filter(function(l){return l.id!==lec.id;});
+  var op=recordUndo({kind:'deleteLecture',semesterId:lec.semesterId,date:lec.date,
+    label:lec.subjectName+' · '+fmtDate(lec.date),
+    prior:[prior],createdIds:[],index:idx>=0?idx:null});
+  auditLectureTransition(prior,null,'delete');
+  var wasOpen=currentLectureId===lec.id;
+  var ok=commitOrRollback(stateSnap);
+  if(ok===false){
+    renderAll();
+    toast('Delete not saved — unchanged','error');
+    return;
+  }
+  if(wasOpen){ closeLecture(); } else renderAll();
+  haptic('error');
+  toastUndo('Marking deleted',op.id);
+}
+function cancelReasonModal(onConfirm,opts){
+  opts=opts||{};
+  openModal('<h2 id="modalTitle">'+esc(opts.title||'Cancel lecture?')+'</h2>'+
+    '<p class="muted" style="margin-bottom:14px">'+(opts.body||
+      'Cancelled record stays in Attendance and Excel. Undo available.')+'</p>'+
+    '<div class="cancel-reason-chips" role="group" aria-label="Common reasons">'+
+    ['Teacher absent','Holiday','University event','Other'].map(function(r){
+      return '<button class="chip" type="button" data-cancel-reason="'+r+
+        '" aria-pressed="false">'+r+'</button>';
+    }).join('')+'</div>'+
+    '<div class="field"><label for="cancelReason">Reason <span class="muted">(optional)</span></label>'+
+    '<input type="text" id="cancelReason" placeholder="e.g. Teacher absent" autocomplete="off"></div>'+
+    '<div class="actions"><button class="btn" type="button" id="cancelReasonBack">Back</button>'+
+    '<button class="btn primary" type="button" id="cancelReasonSave">'+esc(opts.save||'Save as cancelled')+'</button></div>');
+  markConfirmSheet();
+  document.querySelectorAll('[data-cancel-reason]').forEach(function(chip){
+    chip.onclick=function(){
+      document.querySelectorAll('[data-cancel-reason]').forEach(function(c){
+        c.setAttribute('aria-pressed',c===chip?'true':'false');
+      });
+      var input=$('cancelReason');
+      if(chip.dataset.cancelReason==='Other'){
+        input.value=''; input.focus();
+      }else input.value=chip.dataset.cancelReason;
+    };
+  });
+  $('cancelReasonBack').onclick=function(){
+    closeModal();
+    if(opts.onBack) opts.onBack();
+  };
+  $('cancelReasonSave').onclick=function(){
+    var reason=cleanText($('cancelReason').value,200);
+    closeModal(); onConfirm(reason);
+  };
+}
+$('cancelLectureBtn').addEventListener('click',function(){
+  checkDayRollover();
+  var subjectId=$('markSubject').value, date=$('markDate').value, time=$('markTime').value, endTime=$('markEndTime').value, topic=$('markTopic').value.trim();
+  var instructor=$('markInstructor').value, explicit=backfillExplicitSecond;
+  var title=backfillSheetTitle, locked=backfillSubjectLocked;
+  var originView=backfillOriginView, opener=backfillOpener;
+  if(time&&endTime&&endTime<=time){ toast('End must be after start'); return; }
+  if(!subjectId){ closeModal(); openSubjectsPage(null); toast('Add a subject first'); return; }
+  if(!date){ toast('Choose a date'); return; }
+  var dup=findDuplicate(subjectId,date,time,null,endTime);
+  var reopenDraft=function(){
+    openBackfill({title:title,explicitSecond:explicit,
+      lockSubject:locked,subjectId:subjectId,date:date,
+      time:time,endTime:endTime,preserveManual:true,
+      originView:originView,opener:opener});
+  };
+  var proceed=function(){
+    closeModal();
+    var create=function(){
+      var cancelSub=subjectById(subjectId);
+      cancelReasonModal(function(reason){
+        createCancelledLecture(subjectId,date,time,topic,instructor,reason,null,null,
+          {endTime:endTime,originView:originView,opener:opener});
+        showRosterFromOrigin(originView);
+      },{body:'<strong>'+esc(cancelSub?subjectNameText(cancelSub):'')+
+          '</strong> · '+esc(fmtDate(date))+
+          (time?' · '+esc(timeRangeLabel(time,endTime)):'')+
+          '<br>Cancelled record stays in Attendance and Excel. Undo available.',
+        onBack:reopenDraft});
+    };
+    if(!explicit&&sameDayLectures(subjectId,date,null).length)
+      confirmSecondLecture(subjectId,date,time,create,endTime,
+        {originView:originView,opener:opener,
+         onOpen:function(){ showRosterFromOrigin(originView); }});
+    else create();
+  };
+  if(dup.length){
+    /* Same occurrence: open the one record, never a
+       cancelled copy. Opening gates nothing; edits do. */
+    closeModal();
+    openLecture(dup[0].id,opener,{originView:originView});
+    showRosterFromOrigin(originView);
+    toast('Already recorded');
+    return;
+  }
+  /* Past cancelled creation gates like past held creation.
+     Future cancelled is planning only: creating it is
+     free; editing/converting/deleting it gates as a
+     finished record, held conversion stays blocked. */
+  requireRetroPin('record this missed past lecture as cancelled',
+    date<todayISO(),proceed,reopenDraft);
+});
+function lectureOriginAnchorEl(lec,opener){
+  if(opener) return opener;
+  /* Creation paths (hero, Other subject, backfill sheet, hold
+     menu) have no row in hand; anchor today's slot row for this
+     lecture so the return lands on that row even though the hero
+     and Other subject changed height while marking. */
+  if(lec&&lec.date===todayISO()&&typeof todaySlots==='function'){
+    var slot=todaySlots().filter(function(x){
+      return x.lec&&x.lec.id===lec.id;
+    })[0]||todaySlots().filter(function(x){
+      return x.t.subjectId===lec.subjectId&&
+        (x.t.start||'')===(lec.time||'');
+    })[0];
+    if(slot) return document.querySelector(
+      '.today-classes [data-context-tt="'+slot.t.id+'"]');
+  }
+  return null;
+}
+function openLecture(id,opener,opts){
+  var lec=lectureById(id);
+  /* Roster for a future held lecture never opens (cancelled
+     future lectures open as a cancelled view). */
+  if(lec&&futureHeldBlocked(lec.date,lec.status)) return false;
+  /* Capture where this roster was entered from BEFORE anything
+     moves: a lower Today row scrolled down to, the Past lectures
+     popup stack, a backfill sheet over Today. Back returns
+     there exactly — never scroll-again-to-find-it. Opening a
+     second lecture from inside a roster (Mark extra) keeps the
+     original origin. */
+  if(!currentLectureId){
+    if(typeof openPopupName!=='undefined'&&openPopupName){
+      var topEl=$('popup-'+openPopupName);
+      var topBody=topEl?topEl.querySelector('.popup-body'):null;
+      lectureReturnOrigin={kind:'popup',
+        originView:popupOriginView||currentView,
+        stack:popupStack.slice(),
+        top:{name:openPopupName,returnFocus:popupReturnFocus,
+          scrollState:capturePopupBodyScroll(topBody,opener)},
+        returnScroll:popupReturnScroll,
+        returnState:popupReturnState,
+        focus:opener||null};
+      closePopup({all:true,restoreFocus:false,restoreScroll:false});
+    }else{
+      var anchorEl=lectureOriginAnchorEl(lec,opener);
+      var originView=(opts&&opts.originView)||currentView||'mark';
+      lectureReturnOrigin={kind:'tab',view:originView,
+        state:captureMainScroll(anchorEl,
+          $('view-'+originView)),
+        focus:opener||anchorEl||null};
+      rememberScroll(originView,lectureReturnOrigin.state);
+    }
+  }
+  /* Opening another lecture leaves the previous roster: finish it. */
+  if(currentLectureId&&currentLectureId!==id){
+    var previous=lectureById(currentLectureId);
+    if(isDraftLecture(previous)) discardDraftLecture(previous);
+    else if(previous&&finaliseLecture(previous)) save(false);
+  }
+  if(initialLectureId&&initialLectureId!==id) initialLectureId=null;
+  currentLectureId=id; rosterFilter='all';
+  scrollMemory.roster=0;
+  delete scrollAnchorMemory.roster;
+  setAppScrollY(0); /* a fresh roster starts at its top */
+  var parentName=lectureReturnOrigin&&
+    lectureReturnOrigin.kind==='popup'
+    ? (POPUP_TITLES[lectureReturnOrigin.top.name]||
+        lectureReturnOrigin.top.name)
+    : lectureReturnOrigin&&lectureReturnOrigin.view==='attendance'
+    ? 'Attendance'
+    : lectureReturnOrigin&&lectureReturnOrigin.view==='students'
+    ? 'Students'
+    : lectureReturnOrigin&&lectureReturnOrigin.view==='more'
+    ? 'More' : 'Today';
+  ['rosterBackBtn','headerBackBtn'].forEach(function(btnId){
+    var btn=$(btnId);
+    if(btn) btn.setAttribute('aria-label','Back to '+parentName);
+  });
+  var headerBackLabel=$('headerBackLabel');
+  if(headerBackLabel){
+    headerBackLabel.textContent=
+      (typeof parentDisplayName==='function')
+        ?parentDisplayName(parentName):parentName;
+    headerBackLabel.title=parentName;
+  }
+  var headerBackIcon=$('headerBackIcon');
+  if(headerBackIcon) headerBackIcon.hidden=parentName!=='Attendance';
+  $('rosterList').classList.add('stagger');
+  document.querySelectorAll('#rosterFilter .chip').forEach(function(ch){
+    ch.setAttribute('aria-pressed', ch.dataset.filter==='all'?'true':'false');
+  });
+  $('rosterSearch').value='';
+  renderMarking();
+  if(typeof persistUiState==='function') persistUiState();
+}
+function closeLecture(opts){
+  opts=opts||{};
+  /* Leaving the roster finishes the lecture: from here its marks are
+     PIN-gated and changes are logged. A lecture that no longer
+     exists (deleted/undone) simply closes. */
+  var leaving=lectureById(currentLectureId);
+  if(leaving){
+    if(isDraftLecture(leaving)) discardDraftLecture(leaving);
+    else if(finaliseLecture(leaving)) save(false);
+  }
+  if(initialLectureId===currentLectureId) initialLectureId=null;
+  currentLectureId=null;
+  var origin=lectureReturnOrigin;
+  lectureReturnOrigin=null;
+  scrollMemory.roster=0;
+  delete scrollAnchorMemory.roster;
+  $('markingArea').hidden=true; $('setupCard').hidden=false; document.body.classList.remove('roster-open'); $('todayCard').hidden=false; $('firstRun').hidden=false; $('backupReminder').hidden=false;
+  $('markTopic').value=''; $('markTime').value='09:00'; $('markEndTime').value='10:00'; $('markInstructor').value='';
+  $('markDate').value=todayISO(); markDateManual=false; lastKnownToday=todayISO();
+  if(typeof parkBackfill==='function') parkBackfill();
+  else $('backfillPanel').hidden=true;
+  quickPickTouched=false; quickPickExplicitHeroKey=null; /* landing preselects the first unmarked non-hero subject */
+  renderMarkSetup(); renderToday(); renderHistory(); renderExport();
+  if(opts.returnToOrigin===false){
+    /* Deliberate tab switch: the destination lands at its top
+       and returning to Today starts at its top too — the row
+       this lecture was opened from is not remembered. */
+    paintTitleCollapse(appScrollY());
+    if(typeof persistUiState==='function') persistUiState();
+    return;
+  }
+  if(origin&&origin.kind==='popup'){
+    /* Back to the exact popup stack: origin tab at its offset,
+       every level reopened, top popup at its scroll with the
+       lecture row anchored and focused. */
+    if(currentView!==origin.originView)
+      showView(origin.originView,null,null,
+        {preserveOutgoingScroll:true,returnToOrigin:true});
+    if(origin.returnState) restoreMainScroll(origin.returnState);
+    else setAppScrollY(origin.returnScroll||0);
+    var levels=origin.stack.concat([origin.top]);
+    levels.forEach(function(level){
+      openPopup(level.name,level.returnFocus);
+    });
+    /* openPopup captured fresh (empty) scrolls while reopening;
+       the captured origin states are the truth. */
+    popupStack.forEach(function(level,i){
+      if(levels[i]) level.scrollState=levels[i].scrollState;
+    });
+    popupReturnScroll=origin.returnScroll||0;
+    popupReturnState=origin.returnState;
+    var topEl=$('popup-'+origin.top.name);
+    var topBody=topEl?topEl.querySelector('.popup-body'):null;
+    restorePopupBodyScroll(topBody,origin.top.scrollState);
+    var focusTarget=origin.focus;
+    if((!focusTarget||!focusTarget.isConnected)&&topBody&&
+       origin.top.scrollState&&origin.top.scrollState.anchor)
+      focusTarget=topBody.querySelector(
+        origin.top.scrollState.anchor.selector);
+    if(focusTarget) focusWithoutScroll(focusTarget);
+  }else{
+    var originView=(origin&&origin.view)||'mark';
+    if(currentView!==originView)
+      showView(originView,null,null,
+        {preserveOutgoingScroll:true,returnToOrigin:true});
+    /* Where left on the origin tab (Today, or the Lectures row):
+       exact offset, clicked row anchored, clamped if marking
+       shrank the page. */
+    if(origin&&origin.state) restoreMainScroll(origin.state);
+    else restoreMainScroll(rememberedScroll(originView));
+    scrollMemory[originView]=appScrollY();
+    var tabFocus=origin?origin.focus:null;
+    if((!tabFocus||!tabFocus.isConnected)&&origin&&origin.state&&
+       origin.state.anchor){
+      var originRoot=$('view-'+originView);
+      if(originRoot)
+        tabFocus=originRoot.querySelector(
+          origin.state.anchor.selector);
+    }
+    if(tabFocus) focusWithoutScroll(tabFocus);
+  }
+  paintTitleCollapse(appScrollY());
+  if(typeof persistUiState==='function') persistUiState();
+}
+/* Back / Android back: leave the roster for where it was entered
+   from — Today at the row left, or the Past lectures stack. */
+function leaveLectureToMark(){
+  if(!currentLectureId) return;
+  haptic('finish');
+  /* Routine autosave: no toast. Saved lives in the roster
+     counter bar; Today itself shows what is next. */
+  closeLecture();
+}
+$('rosterBackBtn').addEventListener('click',leaveLectureToMark);
+var headerBackBtn=$('headerBackBtn');
+if(headerBackBtn) headerBackBtn.addEventListener('click',leaveLectureToMark);
+/* Counter bar visibility: the bar lives outside the scrolling view
+   (so it can never cover the roster search or filters), so its
+   showing is derived from state — a lecture open (markingArea
+   visible) on the Mark tab. Observing both covers every path that
+   opens/closes a lecture or switches tab, including restore and
+   semester switch. While the roster search is focused (keyboard up)
+   the bar hides so it can never cover the search box or the rows
+   being filtered. */
+function updateCounterBar(noTick){
+  var lec=lectureById(currentLectureId);
+  var p=$('counterP'),a=$('counterA'),saved=$('counterSaved');
+  if(!p||!a||!saved) return;
+  var nextP,nextA,nextM='';
+  if(lec&&lec.status==='cancelled'){
+    nextP='Cancelled'; nextA='';
+  }else if(lec){
+    var c=lectureCounts(lec);
+    nextP=c.P+' present'; nextA=c.A+' absent';
+    nextM=c.M?('· '+c.M+' medical'):'';
+  }
+  if(nextP!==undefined){
+    if(p.textContent!==nextP){ p.textContent=nextP; if(!noTick) restartAnim(p,'tick'); }
+    if(a.textContent!==nextA){ a.textContent=nextA; if(!noTick) restartAnim(a,'tick'); }
+    var dot=$('counterDot'); if(dot) dot.hidden=!nextA;
+    var mEl=$('counterM');
+    if(mEl){ mEl.hidden=!nextM; if(mEl.textContent!==nextM) mEl.textContent=nextM; }
+  }
+  var savedText=storageBroken?'Not saved':isDraftLecture(lec)?'Not recorded yet':'Saved';
+  if(saved.textContent!==savedText) saved.textContent=savedText;
+  saved.classList.toggle('error',!!storageBroken);
+  p.classList.toggle('is-cancelled',!!(lec&&lec.status==='cancelled'));
+  /* Cancelled state has no counts to show and the chip in the card
+     is the status — the bar hides instead of repeating a green
+     "Cancelled · Saved" under an empty screen. */
+  if(lec){
+    var bar=$('counterBar');
+    var show=lec.status!=='cancelled'&&!$('markingArea').hidden&&
+      $('view-mark').classList.contains('active');
+    if(bar) bar.hidden=!show;
+    document.body.classList.toggle('counter-visible',show);
+  }
+}
+(function(){
+  var bar=$('counterBar'),area=$('markingArea'),view=$('view-mark');
+  if(!bar||!area||!view) return;
+  function syncCounterBar(){
+    var lec=lectureById(currentLectureId);
+    var show=!area.hidden&&view.classList.contains('active')&&
+      !(lec&&lec.status==='cancelled');
+    bar.hidden=!show;
+    document.body.classList.toggle('counter-visible',show);
+    if(show) updateCounterBar();
+  }
+  if(window.MutationObserver){
+    var mo=new MutationObserver(syncCounterBar);
+    mo.observe(area,{attributes:true,attributeFilter:['hidden']});
+    mo.observe(view,{attributes:true,attributeFilter:['class']});
+  }
+  syncCounterBar();
+  var search=$('rosterSearch');
+  if(search){
+    search.addEventListener('focus',function(){ document.body.classList.add('roster-searching'); });
+    search.addEventListener('blur',function(){ document.body.classList.remove('roster-searching'); });
+  }
+})();
+/* Roster filters follow the job. Live marking (today/in-progress,
+   including a backfilled lecture still open from creation): All |
+   Absent | Medical — no Present, All already shows
+   them and the screen belongs to the roster. Reviewing a finished
+   or past lecture (or a read-only semester): Present joins the row.
+   Counts come from the roster rows themselves, so a chip's number
+   is exactly how many rows tapping it shows. A Present filter
+   carried into live marking resets to All (returns true so a
+   row-patch caller falls back to a full render). */
+function syncRosterFilterChips(lec,rows){
+  var review=isReadOnly()||isLectureProtected(lec);
+  var reset=false;
+  if(!review&&rosterFilter==='P'){ rosterFilter='all'; reset=true; }
+  var counts={all:0,P:0,A:0,M:0};
+  (rows||[]).forEach(function(r){
+    counts.all++;
+    if(r.status&&counts[r.status]!==undefined) counts[r.status]++;
+    /* Legacy blank records show in All only — a student is
+       never 'not marked'; everyone starts Present. */
+  });
+  var wrap=$('rosterFilter');
+  wrap.dataset.context=review?'review':'live';
+  wrap.querySelectorAll('.chip').forEach(function(ch){
+    var f=ch.dataset.filter;
+    ch.hidden=!review&&f==='P';
+    ch.setAttribute('aria-pressed',rosterFilter===f?'true':'false');
+    var n=ch.querySelector('.chip-count');
+    if(n&&n.textContent!==String(counts[f])) n.textContent=counts[f];
+    var noun=counts[f]===1?'student':'students';
+    var label={all:'All',P:'Present',A:'Absent',M:'Medical leave'}[f];
+    ch.setAttribute('aria-label',label+', '+counts[f]+' '+noun);
+  });
+  if(!review) wrap.scrollLeft=0;
+  if(window.requestAnimationFrame) requestAnimationFrame(function(){
+    wrap.classList.toggle('can-scroll',wrap.scrollWidth>wrap.clientWidth+4);
+  });
+  return reset;
+}
+function renderMarking(){
+  var lec=lectureById(currentLectureId);
+  if(!lec){ closeLecture(); return; }
+  $('setupCard').hidden=true; $('markingArea').hidden=false; document.body.classList.add('roster-open'); paintTitleCollapse(appScrollY()); $('todayCard').hidden=true; $('firstRun').hidden=true; $('backupReminder').hidden=true;
+  var editHint=$('editLectureBtn').querySelector('.edit-hint');
+  if(editHint) editHint.hidden=isReadOnly();
+  var lockState=$('lectureLockState');
+  if(lockState){
+    lockState.textContent=isReadOnly()?'Read only'
+      :isLectureProtected(lec)
+        ?(editUnlocked()?'Finished · unlocked 5 min'
+          :'Finished · '+(state.settings.pinHash?'PIN to edit':'confirm to edit'))
+      :''; /* marking needs no label — the counter bar already says Saved */
+  }
+  $('lectureTitle').textContent=lectureNameText(lec);
+  var lockText=lockState?lockState.textContent:'';
+  $('lectureSub').textContent=lec.instructor+' • '+fmtDate(lec.date)+(lec.time?' • '+lectureTimeLabel(lec):'')+(lec.topic?' • '+lec.topic:'')+
+    (lec.status!=='cancelled'&&lockText?' • '+lockText:'');
+  var cancelled=lec.status==='cancelled';
+  $('lectureStats').hidden=true; /* counters live once, in the sticky bottom bar */
+  $('rosterHint').hidden=true;
+  $('rosterSearchField').hidden=cancelled;
+  $('rosterFilter').hidden=cancelled;
+  $('rosterList').hidden=cancelled;
+  $('rosterEmpty').hidden=true;
+  var cancelOp=cancelled&&!isReadOnly()?undoOpForLecture(lec.id):null;
+  /* Cancelled lecture, row-classified: plain Status value in
+     Details (never a pill), Convert back as the primary action
+     row. A cancelled lecture cannot be marked until converted;
+     converting opens the roster with saved marks preserved. */
+  if(cancelled){
+    var detailRow=function(label,value){
+      return '<div class="lecture-detail-row">'+
+        '<span class="lecture-detail-label">'+label+'</span>'+
+        '<span class="lecture-detail-value">'+value+'</span></div>';
+    };
+    var counts=lectureCounts(lec);
+    var access=isReadOnly()?'Read only'
+      :isLectureProtected(lec)
+        ?(editUnlocked()?'Finished · unlocked 5 min'
+          :'Finished · '+(state.settings.pinHash
+            ?'PIN to edit':'confirm to edit'))
+        :'';
+    var details=detailRow('Instructor',esc(lec.instructor||'—'))+
+      detailRow('Date',esc(fmtDate(lec.date)))+
+      (lec.time?detailRow('Time',esc(lectureTimeLabel(lec))):'')+
+      detailRow('Status','Cancelled')+
+      (lec.cancelReason
+        ?detailRow('Reason',esc(lec.cancelReason)):'')+
+      (lec.topic?detailRow('Topic',esc(lec.topic)):'')+
+      (lec.marked&&(counts.P+counts.A+counts.M)>0
+        ?detailRow('Marks',counts.P+' present · '+counts.A+' absent'+
+          (counts.M?' · '+counts.M+' medical':'')):'')+
+      (access?detailRow('Editing',esc(access)):'');
+    var actions='';
+    if(!isReadOnly()){
+      actions='<p class="lecture-group-label">Actions</p>'+
+        '<div class="lecture-group">'+
+        '<button class="lecture-action-row is-primary" type="button" '+
+          'id="convertHeldBtn">'+icon('restore')+
+          '<span>Convert back to held</span>'+
+          '<span class="lecture-action-chev" aria-hidden="true">›</span></button>'+
+        (cancelOp
+          ?'<button class="lecture-action-row cancelled-undo-btn" '+
+            'type="button" id="cancelledUndoBtn">'+icon('undo')+
+            '<span>'+(cancelOp.kind==='dayOff'
+              ?'Undo day off':'Undo cancellation')+'</span>'+
+            '<span class="lecture-action-chev" aria-hidden="true">›</span></button>'
+          :'')+
+        '<button class="lecture-action-row" type="button" '+
+          'id="cancelledEditBtn">'+icon('edit')+
+          '<span>Edit lecture</span>'+
+          '<span class="lecture-action-chev" aria-hidden="true">›</span></button>'+
+        '<button class="lecture-action-row" type="button" '+
+          'id="cancelledExtraBtn">'+icon('plus')+
+          '<span>Mark extra lecture</span>'+
+          '<span class="lecture-action-chev" aria-hidden="true">›</span></button>'+
+        '</div>'+
+        '<div class="lecture-group destructive">'+
+        '<button class="lecture-action-row is-danger" type="button" '+
+          'id="cancelledDeleteBtn">'+icon('trash')+
+          '<span>Delete marking</span></button>'+
+        '</div>';
+    }
+    $('cancelledInfo').innerHTML='<div class="lecture-groups">'+
+      '<p class="lecture-group-label">Details</p>'+
+      '<div class="lecture-group">'+details+'</div>'+
+      actions+'</div>';
+  }else{
+    $('cancelledInfo').innerHTML='';
+  }
+  var cancelUndoBtn=$('cancelledUndoBtn');
+  if(cancelUndoBtn&&cancelOp) cancelUndoBtn.onclick=function(){
+    performUndo(cancelOp.id);
+  };
+  var convertBtn=$('convertHeldBtn');
+  if(convertBtn) convertBtn.onclick=function(){
+    /* One action: convert back to held, saved marks preserved
+       (a never-marked lecture starts all-present). The PIN gate
+       still applies to a finished/past lecture; no confirm modal —
+       the label is the intent and cancelling again reverses it. */
+    if(futureHeldBlocked(lec.date,'held')) return;
+    requireEditUnlock(lec,'convert this lecture back',function(){
+      if(recoveryLocked('changed')) return;
+      var stateSnap=snapshotStateJson();
+      if(convertLectureToHeld(lec)===false) return;
+      var ok=commitOrRollback(stateSnap);
+      renderMarking(); renderHistory(); renderToday();
+      if(ok===false) toast('Convert not saved — unchanged','error');
+    });
+  };
+  var cancelledEditBtn=$('cancelledEditBtn');
+  if(cancelledEditBtn) cancelledEditBtn.onclick=function(){
+    openEditLecture(lec.id);
+  };
+  var cancelledExtraBtn=$('cancelledExtraBtn');
+  if(cancelledExtraBtn) cancelledExtraBtn.onclick=function(){
+    markAnotherLecture(lec.subjectId,lec.date,
+      {title:'Mark extra lecture'});
+  };
+  var cancelledDeleteBtn=$('cancelledDeleteBtn');
+  if(cancelledDeleteBtn) cancelledDeleteBtn.onclick=function(){
+    confirmDeleteMarking(lec);
+  };
+  $('markingArea').setAttribute('aria-label',lectureNameText(lec));
+  updateCounterBar();
+  if(!cancelled) renderRoster();
+  /* The compact bar is the one lecture header (back | subject |
+     ellipsis): repaint it now that the subject is known. */
+  paintTitleCollapse(appScrollY());
+}
+function rosterRowMeta(lec,student,status){
+  var medical=status==='M';
+  var periodM=medical&&student&&medicalLeaveOn(student,lec.date);
+  return {
+    code:status?STATUS_CODE[status]:'–',
+    label:status?STATUS_LABEL[status]:'No record',
+    medical:medical,periodM:periodM,
+    /* No status word beside the roll: the P/A/M badge already says
+       it, and "roll · Present" under a green P was pure duplication.
+       The full label stays in the aria-label below. */
+    aria:periodM?'. Excused, locked.'
+      :medical?'. Medical for this lecture. Tap to return to present, or long-press.'
+      :'. Tap to switch present or absent. Long-press for medical.'
+  };
+}
+function patchRosterRow(lec,studentId,opts){
+  /* Always patch in place — a full renderRoster() rebuild under a
+     held finger destroyed the row being pressed (highlight, fill
+     and :active all died with it) and repainted the whole list:
+     the long-press flicker. With a filter/search active the row
+     is still patched; if its new status no longer matches, that
+     one row leaves the list and nothing else is touched, so
+     scroll position and every other row stay exactly put. */
+  var student=studentById(studentId); if(!student) return false;
+  var btn=$('rosterList').querySelector('[data-toggle="'+studentId+'"]');
+  if(!btn) return false;
+  var row=btn.closest('.student-row'); if(!row) return false;
+  var status=statusIn(lec,student);
+  var meta=rosterRowMeta(lec,student,status);
+  btn.dataset.status=status||'';
+  btn.textContent=meta.code;
+  btn.disabled=isReadOnly()||meta.periodM;
+  btn.setAttribute('aria-label',student.name+': '+meta.label+meta.aria);
+  row.classList.toggle('absent-row',status==='A');
+  row.classList.toggle('medical-row',!!meta.medical);
+  var roll=row.querySelector('.roll');
+  if(roll) roll.innerHTML='<strong>'+esc(student.roll)+'</strong>'+
+    (isValidRoll(student.roll)?'':' <span class="check-roll">check roll</span>');
+  var c=lectureCounts(lec);
+  $('countP').textContent=c.P; $('countA').textContent=c.A;
+  $('countM').textContent=c.M;
+  updateCounterBar(opts&&opts.noTick);
+  if(syncRosterFilterChips(lec,lectureRoster(lec))) return false;
+  var q=norm($('rosterSearch').value);
+  var matches=!(['P','A','M'].indexOf(rosterFilter)>=0&&status!==rosterFilter)&&
+    !(q&&norm(student.name).indexOf(q)<0&&
+      !rollMatches(student.roll,$('rosterSearch').value));
+  if(!matches){
+    row.remove();
+    $('rosterEmpty').hidden=$('rosterList').children.length>0;
+  }
+  return true;
+}
+function toggleRosterStudent(id){
+  var lec=lectureById(currentLectureId); if(!lec) return;
+  var student=studentById(id);
+  var cur=student?statusIn(lec,student):null;
+  if(cur==='M'){
+    if(student&&medicalLeaveOn(student,lec.date)){
+      toast('Medical leave — locked');
+      return;
+    }
+    toggleLectureMedical(lec,id);
+    return;
+  }
+  setStatus(lec,id,cur==='A'?'P':'A');
+}
+function renderRoster(){
+  var lec=lectureById(currentLectureId); if(!lec) return;
+  var rows=lectureRoster(lec);
+  var c=lectureCounts(lec);
+  $('countP').textContent=c.P; $('countA').textContent=c.A;
+  $('countM').textContent=c.M;
+  updateCounterBar();
+  syncRosterFilterChips(lec,rows);
+  var q=norm($('rosterSearch').value);
+  var visible=rows.filter(function(r){
+    if(['P','A','M'].indexOf(rosterFilter)>=0 && r.status!==rosterFilter) return false;
+    if(q && norm(r.name).indexOf(q)<0 && !rollMatches(r.roll,$('rosterSearch').value)) return false;
+    return true;
+  });
+  $('rosterList').innerHTML=visible.map(function(r){
+    var meta=rosterRowMeta(lec,studentById(r.id),r.status);
+    return '<li class="student-row'+(r.status==='A'?' absent-row':meta.medical?' medical-row':'')+'">'+
+      '<button class="status-btn" type="button" data-toggle="'+r.id+'" data-status="'+(r.status||'')+'" '+((isReadOnly()||meta.periodM)?'disabled ':'')+'aria-label="'+esc(r.name)+': '+meta.label+meta.aria+'">'+meta.code+'</button>'+
+      '<div class="who"><div class="name">'+esc(r.name)+'</div><div class="roll"><strong>'+esc(r.roll)+'</strong>'+(isValidRoll(r.roll)?'':' <span class="check-roll">check roll</span>')+'</div></div>'+
+      '</li>';
+  }).join('');
+  $('rosterEmpty').hidden=visible.length>0;
+}
+/* One delegated roster click listener (bound once, below the
+   long-press setup): whole row is the tap target — no aiming for
+   the P/A button while calling rolls; the button stays for
+   keyboard/screen readers. Tap on single-lecture M clears straight
+   back to Present (never Absent); the next tap toggles P/A as
+   usual, same PIN gate/audit/rollback as long-pressing again. */
+function setStatus(lec,studentId,status){
+  if(lec&&futureHeldBlocked(lec.date,lec.status)) return;
+  /* Every marking path lands here: P/A button, whole-row tap, and
+     search-roll + Enter. On a finished/past lecture the tap is held
+     until the PIN (or no-PIN confirm) is given, then applied and
+     logged; initial marking applies at once and is not logged.
+     Absent buzzes harder than present. */
+  if(recoveryLocked('changed')) return;
+  var preStudent=studentById(studentId);
+  if(preStudent&&medicalLeaveOn(preStudent,lec.date)){
+    toast('Medical leave — locked');
+    return;
+  }
+  if(preStudent&&lectureMedical(lec,preStudent)){
+    toast('Medical — kept');
+    return;
+  }
+  requireEditUnlock(lec,'change marks in this lecture',function(){
+    if(recoveryLocked('changed')) return;
+    var student=studentById(studentId);
+    if(student&&medicalLeaveOn(student,lec.date)){
+      toast('Medical leave — locked');
+      return;
+    }
+    var stateSnap=snapshotStateJson();
+    var before=isLectureProtected(lec)?deepCopy(lec):null;
+    var draftBefore=isDraftLecture(lec)?deepCopy(lec):null;
+    if(student){
+      setLectureStatus(lec,student,status);
+      lec.marked=true;
+      trimLecture(lec);
+    }
+    commitDraftLecture(lec);
+    if(before) auditMarkDiff(before,deepCopy(lec),'edit');
+    var ok=commitOrRollback(stateSnap,false);
+    if(ok===false){
+      if(draftBefore) restoreDraftAfterFailedSave(lec,draftBefore);
+      renderRoster();
+      toast('Mark not saved — see warning','error');
+      return;
+    }
+    if(!patchRosterRow(lec,studentId)) renderRoster();
+    haptic(status==='A'?'absent':'present');
+    $('rosterList').classList.remove('stagger');
+    var btn=$('rosterList').querySelector('[data-toggle="'+studentId+'"]');
+    if(btn) restartAnim(btn.closest('.student-row'),'pop');
+    restartAnim(document.querySelector('.stat.'+status.toLowerCase()),'pop');
+    var lockState=$('lectureLockState');
+    if(lockState&&isLectureProtected(lec))
+      lockState.textContent='Finished · unlocked 5 min';
+  });
+}
+/* Long-press a roster row (500ms): M for this lecture only;
+   long-press again — or a tap on the M row — puts the student
+   back to Present. Period
+   medical leave stays locked. The gesture swallows the tap click
+   and blocks tab swipe for the rest of the touch. */
+function toggleLectureMedical(lec,studentId,opts){
+  if(lec&&futureHeldBlocked(lec.date,lec.status)) return;
+  if(recoveryLocked('changed')) return;
+  var pre=studentById(studentId);
+  if(!pre) return;
+  if(medicalLeaveOn(pre,lec.date)){
+    toast('Medical leave — locked');
+    return;
+  }
+  requireEditUnlock(lec,'change marks in this lecture',function(){
+    if(recoveryLocked('changed')) return;
+    var student=studentById(studentId);
+    if(!student||medicalLeaveOn(student,lec.date)) return;
+    var stateSnap=snapshotStateJson();
+    var before=isLectureProtected(lec)?deepCopy(lec):null;
+    var draftBefore=isDraftLecture(lec)?deepCopy(lec):null;
+    lectureLists(lec);
+    var turningOff=lectureMedical(lec,student);
+    if(turningOff){
+      lec.medical=lec.medical.filter(function(x){return x!==student.n;});
+      setLectureStatus(lec,student,'P',true);
+    }else{
+      lec.medical.push(student.n);
+    }
+    lec.marked=true;
+    trimLecture(lec);
+    commitDraftLecture(lec);
+    if(before) auditMarkDiff(before,deepCopy(lec),'edit');
+    var ok=commitOrRollback(stateSnap,false);
+    if(ok===false){
+      if(draftBefore) restoreDraftAfterFailedSave(lec,draftBefore);
+      renderRoster();
+      toast('Mark not saved — see warning','error');
+      return;
+    }
+    if(!patchRosterRow(lec,studentId,opts)) renderRoster();
+    /* Quiet: the row turning M/P plus the haptic already say it. */
+    var lockState=$('lectureLockState');
+    if(lockState&&isLectureProtected(lec))
+      lockState.textContent='Finished · unlocked 5 min';
+  });
+}
+(function(){
+  var list=$('rosterList');
+  var press=null, suppressClickUntil=0;
+  /* The progress fill never snaps off: firing or cancelling swaps
+     .pressing for .press-fade (fill frozen where it is, opacity
+     fading) and the classes come off once the fade is done. */
+  function fadeFill(row){
+    if(!row||!row.classList.contains('pressing')) return;
+    row.classList.remove('pressing');
+    row.classList.add('press-fade');
+    setTimeout(function(){ row.classList.remove('press-fade'); },280);
+  }
+  function endPress(cancelled){
+    if(!press) return;
+    clearTimeout(press.timer); clearTimeout(press.visualTimer);
+    fadeFill(press.row);
+    /* Once M has fired, the click and any swipe from this same touch
+       stay suppressed until release — however long the finger stays
+       down, releasing never also taps P/A. The window after release
+       catches that touch's own click; a fresh pointerdown clears it,
+       so a deliberate tap right after (M back to Present) lands. */
+    if(press.fired||press.moved||cancelled){
+      suppressClickUntil=Date.now()+400;
+      suppressSwipeUntil=Date.now()+30;
+    }
+    press=null;
+  }
+  list.addEventListener('pointerdown',function(e){
+    if(isReadOnly()||e.button>0||press) return;
+    if(e.isPrimary===false) return;
+    var row=e.target.closest?e.target.closest('.student-row'):null;
+    if(!row) return;
+    var btn=row.querySelector('[data-toggle]');
+    /* Period medical leave is locked (button disabled): no hold
+       fill, no fire — the release tap explains via toast. */
+    if(!btn||btn.disabled) return;
+    suppressClickUntil=0;
+    row.classList.remove('pressing','press-fade');
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,studentId:btn.dataset.toggle,
+      row:row,fired:false,moved:false,
+      /* Fill appears only once the hold is clearly not a tap, then
+         grows for the remaining 380ms to the 500ms threshold. */
+      visualTimer:setTimeout(function(){
+        if(press&&press.row===row&&!press.fired&&!press.moved)
+          row.classList.add('pressing');
+      },120),
+      timer:setTimeout(function(){
+        if(!press||press.fired||press.moved) return;
+        press.fired=true; /* M applies exactly once per touch */
+        suppressClickUntil=Infinity;
+        suppressSwipeUntil=Infinity;
+        fadeFill(press.row);
+        haptic('tick'); /* the one haptic, at the threshold */
+        var lec=lectureById(currentLectureId);
+        if(lec) toggleLectureMedical(lec,press.studentId,
+          {quiet:true,noTick:true});
+      },500)};
+  });
+  function killPress(){
+    /* Movement/scroll = scroll or swipe intent: long-press is off,
+       the fill fades where it stopped, and the release click is
+       swallowed so the drag never also toggles P/A. */
+    if(!press||press.fired||press.moved) return;
+    clearTimeout(press.timer); clearTimeout(press.visualTimer);
+    fadeFill(press.row);
+    press.moved=true;
+  }
+  list.addEventListener('pointermove',function(e){
+    if(!press||press.fired||press.moved||e.pointerId!==press.id) return;
+    var dx=e.clientX-press.x, dy=e.clientY-press.y;
+    /* Cancel at the exact point the tab swipe would lock
+       (|dx|>6, horizontal-leaning) so M can never fire while the
+       page is already offset under the finger and then spring
+       back; vertical travel past 10px is a scroll. A still hold
+       (centroid jitter only) stays well inside both. */
+    if((Math.abs(dx)>6&&Math.abs(dx)>Math.abs(dy)*0.6)||
+       Math.abs(dy)>10||Math.hypot(dx,dy)>14) killPress();
+  });
+  document.addEventListener('scroll',function(){
+    if(press&&!press.fired) killPress();
+  },true);
+  document.addEventListener('pointerup',function(e){
+    if(press&&e.pointerId===press.id) endPress(false);
+  },true);
+  document.addEventListener('pointercancel',function(e){
+    /* The WebView claimed the touch (scroll/edge gesture): cancel
+       cleanly and swallow any click it still generates. */
+    if(press&&e.pointerId===press.id) endPress(true);
+  },true);
+  window.addEventListener('blur',function(){ endPress(true); });
+  /* No callout, selection or context menu from a roster hold. */
+  list.addEventListener('contextmenu',function(e){ e.preventDefault(); });
+  list.addEventListener('selectstart',function(e){ e.preventDefault(); });
+  /* A fresh touch anywhere ends the suppression window (its own
+     click is deliberate) — covers the filtered-row case where the
+     row leaves the list mid-hold and no release click is generated
+     to consume the window. Never while a press is still down. */
+  document.addEventListener('pointerdown',function(){
+    if(!press) suppressClickUntil=0;
+  },true);
+  /* Swallow the click the long-press generates — capture phase, so
+     neither the row tap nor the P/A button also fires. */
+  document.addEventListener('click',function(e){
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+  /* Keyboard path: M on the focused P/A button. */
+  list.addEventListener('keydown',function(e){
+    if(e.key!=='m'&&e.key!=='M') return;
+    var btn=e.target.closest?e.target.closest('[data-toggle]'):null;
+    if(!btn||btn.disabled||isReadOnly()) return;
+    e.preventDefault();
+    var lec=lectureById(currentLectureId);
+    if(lec) toggleLectureMedical(lec,btn.dataset.toggle);
+  });
+})();
+$('rosterList').addEventListener('click',function(e){
+  var row=e.target.closest?e.target.closest('.student-row'):null;
+  if(!row) return;
+  var b=row.querySelector('[data-toggle]');
+  if(!b) return;
+  if(e.target.closest('[data-toggle]')){
+    if(!b.disabled) toggleRosterStudent(b.dataset.toggle);
+    return;
+  }
+  if(isReadOnly()) return;
+  toggleRosterStudent(b.dataset.toggle);
+});
+$('rosterSearch').addEventListener('input',function(){
+  renderRoster(); topMainList();
+});
+/* Roll-call by number: type 445, Enter = absent, search clears for the
+   next roll. Enter again on an absent student flips them back. */
+$('rosterSearch').addEventListener('keydown',function(e){
+  if(e.key!=='Enter') return;
+  e.preventDefault();
+  var lec=lectureById(currentLectureId); if(!lec||isReadOnly()) return;
+  var q=this.value.trim(); if(!q) return;
+  var rows=lectureRoster(lec);
+  var match=rows.filter(function(r){return rollMatches(r.roll,q);});
+  if(match.length!==1){
+    var nq=norm(q);
+    match=rows.filter(function(r){return norm(r.name).indexOf(nq)>=0;});
+  }
+  if(match.length!==1){ toast(match.length?'More than one match — tap one':'No match for “'+q+'”','error'); return; }
+  var student=studentById(match[0].id);
+  var cur=student?statusIn(lec,student):null;
+  this.value='';
+  if(cur==='M'){
+    toast(student&&medicalLeaveOn(student,lec.date)
+      ? 'Medical leave — locked' : 'Medical — kept');
+    this.focus();
+    return;
+  }
+  setStatus(lec,match[0].id,cur==='A'?'P':'A');
+  this.focus();
+});
+function cancelRosterLecture(){
+  var lec=lectureById(currentLectureId); if(!lec||isReadOnly()) return;
+  requireEditUnlock(lec,'cancel this lecture',function(){
+    cancelReasonModal(function(reason){ cancelExistingLecture(lec,reason); },
+      {body:'<strong>'+esc(lectureNameText(lec))+'</strong> · '+
+        esc(fmtDate(lec.date))+
+        (lec.time?' · '+esc(lectureTimeLabel(lec)):'')+
+        '<br>Cancelled record stays in Attendance and Excel. Undo available.'});
+  });
+}
+/* Roster actions live in the nav ellipsis sheet — no permanent
+   action rows in the roster header. Cancelled/read-only rosters
+   only offer what still applies; Cancel lecture / Delete marking
+   sit in their own destructive group below Help. */
+function openRosterActions(){
+  var lec=lectureById(currentLectureId); if(!lec) return;
+  haptic('tick');
+  var cancelled=lec.status==='cancelled', ro=isReadOnly();
+  var rows='';
+  if(cancelled&&!ro)
+    rows+='<button class="btn" type="button" id="rosterConvertBtn">'+
+      icon('restore')+' Convert back to held</button>';
+  if(!cancelled&&!ro)
+    rows+='<button class="btn" type="button" id="rosterMarkAllBtn">'+
+      icon('check')+' Record all present</button>';
+  if(!ro)
+    rows+='<button class="btn" type="button" id="rosterEditBtn">'+
+      icon('edit')+' Edit lecture</button>';
+  if(!ro)
+    rows+='<button class="btn" type="button" id="rosterAnotherBtn">'+
+      icon('plus')+' Mark another lecture</button>';
+  rows+='<button class="btn" type="button" id="rosterHelpBtn">'+
+    icon('help')+' Help</button>';
+  var destructive='';
+  if(!cancelled&&!ro)
+    destructive+='<button class="btn cancel" type="button" id="rosterCancelBtn">'+
+      icon('ban')+' Cancel lecture</button>';
+  if(!ro)
+    destructive+='<button class="btn danger-row" type="button" id="rosterDeleteBtn">'+
+      icon('trash')+' Delete marking</button>';
+  openModal('<h2 id="modalTitle">'+esc(lectureNameText(lec))+'</h2>'+
+    '<div class="sheet-actions">'+rows+'</div>'+
+    (destructive
+      ?'<div class="sheet-actions destructive">'+destructive+'</div>':'')+
+    '<div class="sheet-cancel"><button class="btn" type="button" '+
+      'id="rosterOverflowCancel">Cancel</button></div>');
+  $('rosterOverflowCancel').onclick=function(){ closeModal(); };
+  var b;
+  if(b=$('rosterConvertBtn')) b.onclick=function(){
+    closeModal();
+    /* Same convert as the cancelled view's Convert back row:
+       PIN gate for a finished/past lecture, saved absent/medical
+       marks preserved, rollback on save failure. */
+    if(futureHeldBlocked(lec.date,'held')) return;
+    requireEditUnlock(lec,'convert this lecture back',function(){
+      if(recoveryLocked('changed')) return;
+      var stateSnap=snapshotStateJson();
+      if(convertLectureToHeld(lec)===false) return;
+      var ok=commitOrRollback(stateSnap);
+      renderMarking(); renderHistory(); renderToday();
+      if(ok===false) toast('Convert not saved — unchanged','error');
+    });
+  };
+  if(b=$('rosterMarkAllBtn')) b.onclick=function(){ closeModal(); markAllPresent(); };
+  if(b=$('rosterEditBtn')) b.onclick=function(){ closeModal(); openEditLecture(); };
+  if(b=$('rosterAnotherBtn')) b.onclick=function(){
+    closeModal(); markAnotherLecture(lec.subjectId,lec.date);
+  };
+  if(b=$('rosterCancelBtn')) b.onclick=function(){ closeModal(); cancelRosterLecture(); };
+  if(b=$('rosterDeleteBtn')) b.onclick=function(){
+    closeModal(); confirmDeleteMarking(lec);
+  };
+  $('rosterHelpBtn').onclick=function(){ closeModal(); openHelp($('markMoreBtn')); };
+}
+document.querySelectorAll('#rosterFilter .chip').forEach(function(ch){
+  ch.addEventListener('click',function(){
+    if(rosterFilter===ch.dataset.filter) return;
+    rosterFilter=ch.dataset.filter;
+    document.querySelectorAll('#rosterFilter .chip').forEach(function(x){x.setAttribute('aria-pressed',x===ch?'true':'false');});
+    renderRoster();
+    setAppScrollY(0); /* new narrowed list starts at its top */
+    if(typeof persistUiState==='function') persistUiState();
+  });
+});
+function markAllPresent(){
+  var lec=lectureById(currentLectureId); if(!lec) return;
+  if(futureHeldBlocked(lec.date,lec.status)) return;
+  if(recoveryLocked('changed')) return;
+  /* Defect 116: never silently erase. Anyone absent/medical
+     means a plain confirm naming the counts first. */
+  var rosterNow=lectureRoster(lec);
+  var absentNow=rosterNow.filter(function(r){
+    return r.status==='A'; }).length;
+  var medicalNow=rosterNow.filter(function(r){
+    return r.status==='M'; }).length;
+  if(absentNow||medicalNow){
+    confirmModal({title:'Record all present?',
+      ok:'Record all present',
+      body:plural(absentNow,'student')+' absent'+
+        (medicalNow?' and '+plural(medicalNow,'student')+
+          ' medical':'')+
+        '. Absent students become present.'+
+        (medicalNow?' Medical stays excused.':''),
+      onOk:function(){ doMarkAllPresent(lec); }});
+    return;
+  }
+  doMarkAllPresent(lec);
+}
+function doMarkAllPresent(lec){
+  requireEditUnlock(lec,'change marks in this lecture',function(){
+  if(recoveryLocked('changed')) return;
+  var stateSnap=snapshotStateJson();
+  var before=isLectureProtected(lec)?deepCopy(lec):null;
+  var draftBefore=isDraftLecture(lec)?deepCopy(lec):null;
+  /* Defect 124: trimLecture deletes empty lists, so a normal
+     lecture has undefined lists. Normalise BEFORE capturing the
+     undo lists — capturing first crashed silently and the menu
+     (the only all-present path since defect 120) did nothing. */
+  lectureLists(lec);
+  var undoLists={present:lec.present.slice(),
+    absent:lec.absent.slice(),blank:lec.blank.slice(),
+    skip:lec.skip.slice(),medical:lec.medical.slice()};
+  var hadAbsent=lec.absent.length>0;
+  var rows=lectureRoster(lec);
+  /* Medical-leave students are skipped entirely: their underlying
+     marks stay exactly as they were, so deleting the leave later
+     restores them. */
+  var medicalKeep={};
+  ['absent','blank','skip','present'].forEach(function(k){
+    medicalKeep[k]=lec[k].filter(function(n){
+      var st=studentsByN()[n];
+      return st&&statusIn(lec,st)==='M';
+    });
+  });
+  lec.absent=medicalKeep.absent; lec.blank=medicalKeep.blank;
+  lec.skip=medicalKeep.skip; lec.present=medicalKeep.present;
+  rows.forEach(function(r){
+    if(r.status==='M') return;
+    var student=studentById(r.id);
+    if(!(student&&derivedCandidate(lec,student))) lec.present.push(r.n);
+  });
+  lec.marked=true;
+  trimLecture(lec);
+  commitDraftLecture(lec);
+  if(before) auditMarkDiff(before,deepCopy(lec),'mark-all');
+  var ok=commitOrRollback(stateSnap,false);
+  if(ok===false&&draftBefore) restoreDraftAfterFailedSave(lec,draftBefore);
+  renderMarking();
+  if(ok===true){ haptic('present');
+    var msg=rows.some(function(r){return r.status==='M';})
+      ? 'Present · medical kept' : 'All present';
+    if(hadAbsent){
+      toastAction(msg,'Undo',function(){
+        if(recoveryLocked('changed')) return;
+        requireEditUnlock(lec,'undo mark all present',function(){
+          var snap2=snapshotStateJson();
+          var beforeUndo=isLectureProtected(lec)?deepCopy(lec):null;
+          lec.present=undoLists.present; lec.absent=undoLists.absent;
+          lec.blank=undoLists.blank; lec.skip=undoLists.skip;
+          lec.medical=undoLists.medical;
+          trimLecture(lec);
+          if(beforeUndo) auditMarkDiff(beforeUndo,deepCopy(lec),'undo');
+          var ok2=commitOrRollback(snap2,false);
+          renderMarking();
+          toast(ok2===false?'Undo not saved':'Marks restored',
+            ok2===false?'error':undefined);
+        });
+      });
+    }else toast(msg); }
+  else if(ok===false) toast('Mark all not saved','error');
+  });
+}
+function openEditLecture(lectureId){
+  var lec=lectureById(lectureId||currentLectureId); if(!lec) return;
+  if(recoveryLocked('changed')) return;
+  requireEditUnlock(lec,'edit this lecture',function(){
+  /* Subject identity is directed by Subjects/timetable and shown
+     read-only (short + full). This form owns the occurrence only:
+     date, start/end, instructor for this lecture, topic and the
+     cancellation reason. Permanent name/instructor/timetable
+     changes live in Edit subject; a wrong-subject marking is
+     corrected by Delete marking + marking the correct subject,
+     never by moving marks here. */
+  var sub=subjectById(lec.subjectId);
+  var subjectInstructor=sub?sub.instructor:'';
+  var elDraft=formDrafts['lecture:'+lec.id]||null;
+  var elSaved={date:lec.date,time:lec.time||'09:00',
+    endTime:lec.endTime||minutesToTime((timeToMinutes(lec.time||'09:00')||540)+60),
+    instructor:lec.instructor||'',topic:lec.topic||'',
+    cancelReason:lec.cancelReason||''};
+  var elInit=elDraft||elSaved;
+  openModal('<h2 id="modalTitle">Edit lecture</h2>'+
+    subjectOwnerRowHTML(sub,lec.subjectName)+
+    '<div class="field"><label for="elDate">Date</label>'+pf('elDate','date',elInit.date,{label:'Date'})+'</div>'+
+    '<div class="grid2"><div class="field"><label for="elTime">Starts</label>'+pf('elTime','time',elInit.time,{label:'Start time'})+'</div>'+
+    '<div class="field"><label for="elEndTime">Ends</label>'+pf('elEndTime','time',elInit.endTime,{label:'End time'})+'</div></div>'+
+    '<div class="field"><label for="elInstructor">Instructor for this lecture</label><input type="text" id="elInstructor" value="'+esc(elInit.instructor)+'" autocomplete="off">'+
+    (subjectInstructor
+      ?'<div class="instructor-reset-row"><span class="hint" id="elInstructorHint"></span>'+
+       '<button class="link-btn" type="button" id="elInstructorReset" hidden>Reset to subject instructor</button></div>'
+      :'')+'</div>'+
+    (lec.status==='cancelled'?'<div class="field"><label for="elCancelReason">Cancellation reason</label><input type="text" id="elCancelReason" value="'+esc(elInit.cancelReason)+'" placeholder="e.g. Teacher absent" autocomplete="off"></div>':'')+
+    '<div class="field"><label for="elTopic">Topic (optional)</label><input type="text" id="elTopic" value="'+esc(elInit.topic)+'" autocomplete="off"></div>'+
+    /* Occurrence only: Cancel lecture and Delete marking live in
+       the hold menu / roster ellipsis / Past lectures, never here. */
+    '<p class="future-note" id="elFutureNote" hidden><strong>We don\'t believe in time travel.</strong> Future lectures can\'t be marked yet.</p>'+
+    '<div class="actions">'+
+    '<button class="btn" type="button" id="elCancel">Cancel</button><button class="btn primary" type="button" id="elSave">Save</button></div>');
+  $('elCancel').onclick=closeModal;
+  guardModalForm('lecture:'+lec.id,function(){
+    return {date:$('elDate').value,time:$('elTime').value,
+      endTime:$('elEndTime').value,
+      instructor:$('elInstructor').value,topic:$('elTopic').value,
+      cancelReason:$('elCancelReason')
+        ?$('elCancelReason').value:(lec.cancelReason||'')};
+  },elSaved);
+  if(subjectInstructor){
+    var syncInstructorReset=function(){
+      var overridden=norm($('elInstructor').value)!==
+        norm(subjectInstructor);
+      $('elInstructorHint').textContent=overridden
+        ?'Substitute — this lecture only'
+        :'Subject instructor: '+subjectInstructor;
+      $('elInstructorReset').hidden=!overridden;
+    };
+    $('elInstructor').addEventListener('input',syncInstructorReset);
+    $('elInstructorReset').onclick=function(){
+      $('elInstructor').value=subjectInstructor;
+      syncInstructorReset();
+      $('elInstructor').focus();
+    };
+    syncInstructorReset();
+  }
+  /* Future held date disables Save grey with the plain state
+     inline; a cancelled lecture may move to a future date.
+     Changing back to today/past re-enables. The save handler
+     below still guards as the second line. */
+  var syncEditFuture=function(){
+    var futureHeld=lec.status!=='cancelled'&&
+      typeof isFutureDateStr==='function'&&
+      isFutureDateStr($('elDate').value);
+    $('elSave').disabled=futureHeld;
+    $('elSave').setAttribute('aria-disabled',String(futureHeld));
+    var note=$('elFutureNote');
+    if(note) note.hidden=!futureHeld;
+  };
+  $('elDate').addEventListener('change',syncEditFuture);
+  $('elDate').addEventListener('input',syncEditFuture);
+  syncEditFuture();
+  $('elSave').onclick=function(){
+    var date=$('elDate').value, time=$('elTime').value, endTime=$('elEndTime').value;
+    var rawTopic=$('elTopic').value, rawInstructor=$('elInstructor').value;
+    var topic=rawTopic===(lec.topic||'')?(lec.topic||''):cleanText(rawTopic,200);
+    var instructorVal=rawInstructor===(lec.instructor||'')?(lec.instructor||''):cleanName(rawInstructor);
+    var reasonVal=$('elCancelReason')
+      ? ($('elCancelReason').value===(lec.cancelReason||'')?(lec.cancelReason||''):cleanText($('elCancelReason').value,200))
+      : lec.cancelReason;
+    if(rawInstructor!==(lec.instructor||'')){
+      var elInstrErr=nameLengthError(rawInstructor,NAME_LIMIT,
+        'Instructor name');
+      if(elInstrErr){ toast(elInstrErr); return; }
+    }
+    if(!date){ toast('Choose a date.'); return; }
+    if(lec.status!=='cancelled'&&futureHeldBlocked(date,'held'))
+      return;
+    if(time&&endTime&&endTime<=time){ toast('End must be after start'); return; }
+    var dup=findDuplicate(lec.subjectId,date,time,lec.id,endTime);
+    var beforeDetails=deepCopy(lec);
+    var wasProtected=isLectureProtected(lec);
+    var apply=function(){
+      if(recoveryLocked('changed')) return;
+      var stateSnap=snapshotStateJson();
+      /* Subject, its names and its permanent instructor are not
+         this form's to change — only the occurrence instructor,
+         flagged as a substitute exactly when it differs from the
+         subject instructor (reset clears the flag). */
+      lec.instructor=instructorVal||subjectInstructor||lec.instructor;
+      if(subjectInstructor&&
+         norm(lec.instructor)!==norm(subjectInstructor))
+        lec.instructorOverride=true;
+      else if(subjectInstructor) delete lec.instructorOverride;
+      preserveLectureStatuses(lec,date);
+      lec.time=time||'';
+      if(time&&endTime&&endTime>time) lec.endTime=endTime; else delete lec.endTime;
+      if(topic) lec.topic=topic; else delete lec.topic;
+      if(lec.status==='cancelled') lec.cancelReason=reasonVal||'';
+      if(wasProtected||date<todayISO()){
+        var changes=[];
+        if(beforeDetails.date!==lec.date)
+          changes.push('date '+fmtDate(beforeDetails.date)+' to '+fmtDate(lec.date));
+        var beforeEnd=beforeDetails.endTime||
+          (beforeDetails.time?minutesToTime((timeToMinutes(beforeDetails.time)||0)+60):'');
+        var afterEnd=lec.endTime||
+          (lec.time?minutesToTime((timeToMinutes(lec.time)||0)+60):'');
+        if((beforeDetails.time||'')!==(lec.time||'')||beforeEnd!==afterEnd)
+          changes.push('time '+(beforeDetails.time?lectureTimeLabel(beforeDetails):'—')+
+            ' to '+(lec.time?lectureTimeLabel(lec):'—'));
+        if(beforeDetails.instructor!==lec.instructor)
+          changes.push('instructor '+beforeDetails.instructor+' to '+
+            lec.instructor+(lec.instructorOverride
+              ?' (substitute, this lecture only)'
+              :' (subject instructor)'));
+        if((beforeDetails.topic||'')!==(lec.topic||''))
+          changes.push('topic '+(beforeDetails.topic||'—')+' to '+(lec.topic||'—'));
+        if((beforeDetails.cancelReason||'')!==(lec.cancelReason||''))
+          changes.push('cancellation reason '+(beforeDetails.cancelReason||'—')+
+            ' to '+(lec.cancelReason||'—'));
+        if(changes.length){
+          var fields=auditLectureFields(lec);
+          fields.kind='details'; fields.via='details';
+          fields.detail='Lecture details changed: '+changes.join('; ');
+          auditEntry(fields);
+        }
+      }
+      commitDraftLecture(lec);
+      var ok=commitOrRollback(stateSnap);
+      if(ok===false){
+        toast('Lecture not saved — unchanged','error');
+        return;
+      }
+      delete formDrafts['lecture:'+lec.id];
+      closeModal();
+      if(currentLectureId===lec.id) renderMarking();
+      renderHistory(); renderToday();
+      if(ok===true) toast('Lecture updated');
+    };
+    var saveGate=function(proceed){
+      /* Moving a today/future lecture into the past creates
+         a past record: same PIN as recording a missed past
+         lecture. Cancel returns to the form draft. */
+      if(date<todayISO()&&lec.date>=todayISO())
+        requireRetroPin('move this lecture to a past date',true,
+          proceed,function(){ openEditLecture(lec.id); });
+      else requireEditUnlock(lec,'save these changes',proceed);
+    };
+    saveGate(function(){
+      if(dup.length){
+        confirmModal({title:'Another lecture matches',ok:'Save anyway',
+          body:'<strong>'+esc(lectureNameText(dup[0]))+'</strong> · '+esc(fmtDate(date))+
+            (time?' · '+esc(timeRangeLabel(time,endTime)):'')+
+            '<br>Overlaps an existing lecture.',
+          /* Cancel returns to the form, draft intact. */
+          onCancel:function(){ openEditLecture(lec.id); },
+          onOk:apply});
+      } else apply();
+    });
+  };
+  });
+}
+</script>

@@ -1,0 +1,1411 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- EXPORT (date range + per instructor) ---------- */
+function instructorMap(){
+  var map={};
+  semesterSubjects().forEach(function(s){ if(!map[norm(s.instructor)]) map[norm(s.instructor)]=s.instructor; });
+  semesterLectures().forEach(function(l){ if(!map[norm(l.instructor)]) map[norm(l.instructor)]=l.instructor; });
+  return map;
+}
+function exportRange(){
+  /* Full semester shows the semester's dates in the fields (below)
+     but exports unbounded, exactly as before — the displayed range
+     never narrows the sheet. */
+  if(typeof exportPreset!=='undefined'&&exportPreset==='semester')
+    return {from:'',to:''};
+  return {from:$('exportFrom').value||'', to:$('exportTo').value||''};
+}
+function inRange(l,range){
+  if(range.from && l.date<range.from) return false;
+  if(range.to && l.date>range.to) return false;
+  return true;
+}
+/* Exportable = recorded truth: held up to today, plus cancelled
+   (incl. future cancelled planning). A future-held record is
+   preserved in the app but never exported or counted early —
+   a range holding only future-held lectures is empty. */
+function exportableLecture(l){
+  return l.status==='cancelled'||l.date<=todayISO();
+}
+function rangeLabel(range){
+  if(range.from&&range.to) return fmtDate(range.from)+' to '+fmtDate(range.to);
+  if(range.from) return 'From '+fmtDate(range.from);
+  if(range.to) return 'Up to '+fmtDate(range.to);
+  return 'All lectures';
+}
+function scopeLectures(range){
+  var val=$('exportScope').value||'';
+  var lectures=semesterLectures().filter(function(l){return inRange(l,range)&&exportableLecture(l);});
+  if(val.indexOf('subj:')===0){
+    var id=val.slice(5);
+    return {kind:'subject',subject:subjectById(id),
+            lectures:chrono(lectures.filter(function(l){return l.subjectId===id;}))};
+  }
+  if(val.indexOf('instr:')===0){
+    var key=decodeURIComponent(val.slice(6));
+    return {kind:'instructor',instructor:instructorMap()[key]||key,
+            lectures:chrono(lectures.filter(function(l){return norm(l.instructor)===key;}))};
+  }
+  if(val==='all-instructors')
+    return {kind:'all',lectures:chrono(lectures)};
+  if(val==='everything')
+    return {kind:'everything',lectures:chrono(state.lectures.filter(exportableLecture))};
+  return {kind:'none',lectures:[]};
+}
+function autoBackupStatus(){
+  try{
+    if(bridgeFn('autoBackupStatus')){
+      var raw=callBridge('autoBackupStatus');
+      if(typeof raw==='string'&&raw) return JSON.parse(raw);
+    }
+  }catch(e){}
+  return null;
+}
+function renderAutoBackupStatus(){
+  var el=$('autoBackupStatusText'); if(!el) return;
+  var st=autoBackupStatus();
+  if(!st){ el.textContent=backupFolderChosen()===true
+    ?'Daily · latest 7 kept':'Off — choose a folder'; return; }
+  if(!st.enabled){ el.textContent='Off — choose a folder'; return; }
+  var fmt=function(ms){ return new Date(ms).toLocaleDateString(
+    undefined,{day:'numeric',month:'short'}); };
+  if(st.status==='failed'&&st.statusAt&&
+     (!st.lastSuccessAt||st.statusAt>st.lastSuccessAt)){
+    el.textContent='Failed '+fmt(st.statusAt)+' · '+appLogReasonText(st.reason||'unknown');
+    el.classList.add('is-error');
+  }else{
+    el.classList.remove('is-error');
+    el.textContent=st.lastSuccessAt
+      ?'Daily · '+fmt(st.lastSuccessAt)
+      :'Daily · latest 7 kept';
+  }
+}
+function renderExport(){
+  var sel=$('exportScope'), prev=sel.value;
+  var instructors=instructorMap();
+  var instrKeys=Object.keys(instructors).sort(function(a,b){return naturalCmp(instructors[a],instructors[b]);});
+  var subs=semesterSubjects().slice().sort(function(a,b){return naturalCmp(a.name,b.name);});
+  /* One select carries every instructor-side choice — subject,
+     instructor, all instructors, everything — so the page needs no
+     quick-export list or extra buttons. */
+  sel.innerHTML=
+    (subs.length?'<optgroup label="Subject">'+subs.map(function(s){
+      return '<option value="subj:'+s.id+'">'+esc(subjectNameText(s))+' — '+esc(s.instructor)+(s.archived?' (archived)':'')+'</option>';}).join('')+'</optgroup>':'')+
+    (instrKeys.length?'<optgroup label="Instructor (all their subjects)">'+instrKeys.map(function(k){
+      return '<option value="instr:'+encodeURIComponent(k)+'">'+esc(instructors[k])+'</option>';}).join('')+'</optgroup>':'')+
+    '<optgroup label="All">'+
+      '<option value="all-instructors">All instructors</option>'+
+      '<option value="everything">Everything (all semesters)</option>'+
+    '</optgroup>';
+  if([].some.call(sel.options,function(o){return o.value===prev;})) sel.value=prev;
+  renderAutoBackupStatus();
+  $('lastBackupText').textContent=state.settings.lastBackupAt
+    ? new Date(state.settings.lastBackupAt).toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})
+    : 'None yet';
+  var backupSub=$('backupSub');
+  if(backupSub) backupSub.textContent=state.settings.lastBackupAt
+    ? 'Last backup '+new Date(state.settings.lastBackupAt).toLocaleDateString(undefined,{day:'numeric',month:'short'})
+    : 'No backup yet';
+  $('backupReminder').innerHTML=backupNoticeHTML();
+  renderBackupFolder();
+  syncPresetDisplay(exportPreset,'exportFrom','exportTo');
+  syncPresetUI('data-preset',exportPreset,'exportFrom','exportTo');
+  updateExportPreview();
+}
+function updateExportPreview(){
+  var range=exportRange(), box=$('exportPreview'), btn=$('downloadRangeBtn');
+  var everything=$('exportScope').value==='everything';
+  /* Everything ignores the period, so grey it out instead of
+     letting the dates look like they apply. */
+  var period=$('exportPeriodFields');
+  if(period) period.disabled=everything;
+  if(!everything&&range.from&&range.to&&range.from>range.to){
+    box.innerHTML='<p class="export-counts" role="alert"><strong>From date is after To date.</strong> '+
+      '<button class="link-btn" type="button" id="swapRangeBtn">Swap dates</button></p>';
+    btn.disabled=true;
+    $('swapRangeBtn').onclick=function(){
+      var f=$('exportFrom').value; $('exportFrom').value=$('exportTo').value; $('exportTo').value=f;
+      exportPreset='custom';
+      syncPresetUI('data-preset',exportPreset,'exportFrom','exportTo');
+      updateExportPreview();
+    };
+    return;
+  }
+  var scoped=scopeLectures(range);
+  if(!scoped.lectures.length){
+    box.innerHTML='<p class="export-counts">'+(everything?'No lectures yet.':'No lectures in this period.')+'</p>';
+    btn.disabled=true; return;
+  }
+  var parts=[];
+  if(scoped.kind==='subject'&&scoped.subject)
+    parts.push('<strong>'+esc(subjectNameText(scoped.subject))+'</strong>');
+  else if(scoped.kind==='instructor'&&scoped.instructor)
+    parts.push('<strong>'+esc(scoped.instructor)+'</strong>');
+  parts.push('<strong>'+heldCancelledText(scoped.lectures)+'</strong>');
+  if(scoped.kind==='everything'){
+    var sems={}, subjIds={};
+    scoped.lectures.forEach(function(l){ sems[l.semesterId]=true; subjIds[l.subjectId]=true; });
+    parts.push(plural(Object.keys(subjIds).length,'subject'));
+    parts.push(plural(Object.keys(sems).length,'semester'));
+  }else if(scoped.kind==='all'){
+    var instrs={};
+    scoped.lectures.forEach(function(l){ instrs[norm(l.instructor)]=true; });
+    parts.push(plural(Object.keys(instrs).length,'instructor'));
+    parts.push(plural(sheetStudents(scoped.lectures,range).length,'student'));
+  }else{
+    parts.push(plural(sheetStudents(scoped.lectures,range).length,'student'));
+    var below=attendanceSummary(scoped.lectures,range)
+      .filter(function(r){return r.below;}).length;
+    parts.push(below
+      ? '<span class="below75">'+plural(below,'student')+
+        ' below '+attendanceRules().eligibility+'%</span>'
+      : 'no students below '+attendanceRules().eligibility+'%');
+  }
+  box.innerHTML='<p class="export-counts">'+parts.join(' · ')+'</p>';
+  btn.disabled=false;
+}
+function isoOf(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+/* Period presets, same on both Export segments: Custom (From–To
+   editable), This week (Mon–Sun), Full semester (no date limit).
+   Dates only unlock under Custom. The fields always show the
+   selected preset's actual range — never blank mm/dd/yyyy — so
+   Full semester displays the semester start to its end (or today
+   while the semester is still running); exportRange()/
+   studentAttRange() still treat it as unbounded. Tapping Custom
+   keeps those dates as the editable starting point. */
+var exportPreset='semester', studentPreset='semester';
+function semesterDisplayRange(){
+  var sem=(typeof selectedSemester==='function')?selectedSemester():null;
+  var from=(sem&&sem.startDate)||'', to=(sem&&sem.endDate)||'';
+  if(!from){
+    var dates=semesterLectures().map(function(l){return l.date;})
+      .filter(Boolean).sort();
+    from=dates[0]||todayISO();
+  }
+  if(!to) to=todayISO(); /* still running: through today */
+  if(to<from) to=from;
+  return {from:from,to:to};
+}
+function presetRange(name){
+  if(name==='week'){
+    var now=new Date(), monday=new Date(now);
+    monday.setDate(now.getDate()-((now.getDay()+6)%7));
+    var sunday=new Date(monday); sunday.setDate(monday.getDate()+6);
+    return {from:isoOf(monday),to:isoOf(sunday)};
+  }
+  if(name==='semester') return semesterDisplayRange();
+  return null; /* custom keeps whatever dates are showing */
+}
+function syncPresetDisplay(preset,fromId,toId){
+  if(preset==='custom') return; /* the CR's own dates stay put */
+  var range=presetRange(preset);
+  if(!range) return;
+  $(fromId).value=range.from; $(toId).value=range.to;
+}
+function syncPresetUI(attr,current,fromId,toId){
+  document.querySelectorAll('['+attr+']').forEach(function(b){
+    b.setAttribute('aria-pressed',String(b.getAttribute(attr)===current));
+  });
+  var editable=current==='custom';
+  $(fromId).disabled=!editable;
+  $(toId).disabled=!editable;
+}
+function setExportPreset(name){
+  exportPreset=name;
+  var range=presetRange(name);
+  if(range){ $('exportFrom').value=range.from; $('exportTo').value=range.to; }
+  syncPresetUI('data-preset',exportPreset,'exportFrom','exportTo');
+  updateExportPreview();
+}
+function setStudentPreset(name){
+  studentPreset=name;
+  var range=presetRange(name);
+  if(range){ $('studentAttFrom').value=range.from; $('studentAttTo').value=range.to; }
+  syncPresetUI('data-student-preset',studentPreset,'studentAttFrom','studentAttTo');
+  renderStudentAttendance();
+}
+document.querySelectorAll('[data-preset]').forEach(function(b){
+  b.addEventListener('click',function(){ setExportPreset(b.dataset.preset); });
+});
+$('exportScope').addEventListener('change',updateExportPreview);
+$('exportScope').addEventListener('input',updateExportPreview);
+['exportFrom','exportTo'].forEach(function(id){
+  $(id).addEventListener('change',function(){ exportPreset='custom';
+    syncPresetUI('data-preset',exportPreset,'exportFrom','exportTo'); updateExportPreview(); });
+  $(id).addEventListener('input',function(){ exportPreset='custom';
+    syncPresetUI('data-preset',exportPreset,'exportFrom','exportTo'); updateExportPreview(); });
+});
+function heldCancelledText(lectures){
+  var held=lectures.filter(function(l){
+    return l.status!=='cancelled'&&l.date<=todayISO(); }).length;
+  var cancelled=lectures.filter(function(l){
+    return l.status==='cancelled'; }).length;
+  return plural(held,'lecture')+' held'+
+    (cancelled?', '+plural(cancelled,'cancelled lecture'):'');
+}
+function instructorSheets(instructorName,lectures,range){
+  /* Eligibility is per subject: an instructor teaching several
+     subjects gets one sheet per subject, never one combined
+     sheet whose overall % can hide a failing subject. */
+  var groups={}, order=[];
+  lectures.forEach(function(l){
+    var key=l.subjectId||lectureNameText(l);
+    if(!groups[key]){ groups[key]={name:lectureNameText(l),
+      lectures:[]}; order.push(key); }
+    groups[key].lectures.push(l);
+  });
+  return order.sort(function(a,b){
+    return naturalCmp(groups[a].name,groups[b].name);
+  }).map(function(key){
+    var g=groups[key];
+    return {name:order.length>1
+        ? instructorName+' '+g.name : instructorName,
+      title:(selectedSemester()?selectedSemester().name+'  •  ':'')+
+            g.name+'  •  '+instructorName,
+      lectures:g.lectures, range:range, showSubjectInHeader:false};
+  });
+}
+function downloadInstructorExcel(instructorKey,range){
+  range=range||{from:'',to:''};
+  var name=instructorMap()[instructorKey]||instructorKey;
+  var lectures=chrono(semesterLectures().filter(function(l){return norm(l.instructor)===instructorKey&&inRange(l,range)&&exportableLecture(l);}));
+  if(!lectures.length){ toast('No lectures in range'); return; }
+  var subjNames={}; lectures.forEach(function(l){subjNames[l.subjectName]=true;});
+  var subjList=Object.keys(subjNames);
+  downloadWorkbook(instructorSheets(name,lectures,range),
+    instructorExcelName(subjList.length===1?subjList[0]:'All-Subjects',
+      name,range,lectures),
+    'Excel ready',$('downloadRangeBtn'));
+}
+function downloadAllInstructorsExcel(range){
+  var groups={};
+  semesterLectures().filter(function(l){return inRange(l,range)&&exportableLecture(l);}).forEach(function(l){
+    var k=norm(l.instructor);
+    if(!groups[k]) groups[k]={name:l.instructor,lectures:[]};
+    groups[k].lectures.push(l);
+  });
+  var keys=Object.keys(groups);
+  if(!keys.length){ toast('No lectures in range'); return; }
+  var sheets=[];
+  keys.sort(function(a,b){return naturalCmp(groups[a].name,groups[b].name);})
+    .forEach(function(k){
+      sheets=sheets.concat(instructorSheets(groups[k].name,
+        chrono(groups[k].lectures),range));
+    });
+  var allLectures=[]; keys.forEach(function(k){
+    allLectures=allLectures.concat(groups[k].lectures); });
+  downloadWorkbook(sheets,
+    cappedExcelName(['Instructor-Attendance','All-Subjects',
+      fileRangePart(range,allLectures)],[]),
+    'Workbook downloaded — one sheet per subject.',$('downloadRangeBtn'));
+}
+function downloadEverythingExcel(){
+  var sheets=[];
+  state.semesters.forEach(function(sem){
+    state.subjects.filter(function(x){return x.semesterId===sem.id;})
+      .sort(function(a,b){return naturalCmp(a.name,b.name);})
+      .forEach(function(sub){
+        var lectures=chrono(state.lectures.filter(function(l){return l.subjectId===sub.id&&exportableLecture(l);}));
+        if(!lectures.length) return;
+        sheets.push({name:sem.name+' '+subjectNameText(sub),
+          title:sem.name+'  •  '+subjectNameText(sub)+'  •  '+sub.instructor,
+          lectures:lectures, range:{from:'',to:''}, showSubjectInHeader:false});
+      });
+  });
+  if(!sheets.length){ toast('No lectures yet'); return; }
+  var semNames={}, everyLecture=[];
+  state.lectures.forEach(function(l){
+    if(sheets.some(function(sh){return sh.lectures.indexOf(l)>=0;})){
+      everyLecture.push(l);
+      var sem=state.semesters.find(function(x){return x.id===l.semesterId;});
+      if(sem) semNames[sem.name]=true;
+    }
+  });
+  var semList=Object.keys(semNames);
+  downloadWorkbook(sheets,
+    cappedExcelName(['Attendance-Everything',
+      filePart(semList.length===1?semList[0]:'All-Semesters','All-Semesters'),
+      fileRangePart({from:'',to:''},everyLecture)],[1]),
+    'Workbook downloaded — one sheet per subject, across all semesters.',
+    $('downloadRangeBtn'));
+}
+$('downloadRangeBtn').addEventListener('click',function(){
+  if($('exportScope').value==='everything'){ downloadEverythingExcel(); return; }
+  var range=exportRange();
+  if(range.from&&range.to&&range.from>range.to){
+    toast('From date is after To date');
+    updateExportPreview(); return;
+  }
+  var scoped=scopeLectures(range);
+  if(!scoped.lectures.length){ toast('No lectures in range'); return; }
+  if(scoped.kind==='subject'&&scoped.subject){
+    var sub=scoped.subject;
+    var instructors={}; scoped.lectures.forEach(function(l){instructors[l.instructor]=true;});
+    downloadWorkbook([{
+      name:sub.name,
+      title:(selectedSemester()?selectedSemester().name+'  •  ':'')+
+            subjectNameText(sub)+
+            '  •  '+Object.keys(instructors).join(', '),
+      lectures:scoped.lectures, range:range, showSubjectInHeader:false}],
+      instructorExcelName(subjectNameText(sub),sub.instructor,range,scoped.lectures),
+      'Excel ready',$('downloadRangeBtn'));
+  }else if(scoped.kind==='instructor'){
+    downloadInstructorExcel(norm(scoped.instructor),range);
+  }else if(scoped.kind==='all'){
+    downloadAllInstructorsExcel(range);
+  }
+});
+
+
+/* ---------- PER-STUDENT ATTENDANCE (Export > Student) ----------
+   One roll, one period: compact summary counts only, with a clean
+   Excel sheet for just that student. Cancelled lectures and blanks
+   never count; medical (M) is excused. */
+function studentAttRange(){
+  if(typeof studentPreset!=='undefined'&&studentPreset==='semester')
+    return {from:'',to:''}; /* displayed dates, unbounded export */
+  return {from:$('studentAttFrom').value||'', to:$('studentAttTo').value||''};
+}
+function studentAttendanceData(student,range,subjectId){
+  var lectures=chrono(semesterLectures().filter(function(l){
+    return inRange(l,range)&&(!subjectId||l.subjectId===subjectId)&&
+      exportableLecture(l);
+  }));
+  var rows=[], present=0, absent=0, medical=0, cancelled=0, bySubject={}, subjectOrder=[];
+  lectures.forEach(function(l){
+    var eligible=eligibleOnDate(student,l.date);
+    if(!eligible) return; /* same rule as attendanceSummary: lectures
+       before joining / after leaving never count, whatever mark
+       was recorded at the time */
+    if(l.status==='cancelled'){
+      cancelled++;
+      rows.push({lecture:l,status:'C',label:'Cancelled'});
+    }else{
+      /* countedStatus is the single eligibility rule: M is excused
+         and stays out of the held denominator. */
+      var v=countedStatus(l,student);
+      if(v==='P'){ present++; rows.push({lecture:l,status:'P',label:'Present'}); }
+      else if(v==='A'){ absent++; rows.push({lecture:l,status:'A',label:'Absent'}); }
+      else if(v==='M'){ medical++; rows.push({lecture:l,status:'M',label:'Medical leave'}); }
+      else rows.push({lecture:l,status:'blank',label:'No record'});
+    }
+    var key=l.subjectId||l.subjectName;
+    if(!bySubject[key]){
+      bySubject[key]={name:lectureNameText(l),
+        instructors:{},present:0,absent:0,medical:0,cancelled:0};
+      subjectOrder.push(key);
+    }
+    var g=bySubject[key];
+    if(l.instructor) g.instructors[l.instructor]=true;
+    if(l.status==='cancelled') g.cancelled++;
+    else if(rows[rows.length-1].status==='P') g.present++;
+    else if(rows[rows.length-1].status==='A') g.absent++;
+    else if(rows[rows.length-1].status==='M') g.medical++;
+  });
+  var held=present+absent;
+  var subjects=subjectOrder.map(function(k){
+    var g=bySubject[k], h=g.present+g.absent;
+    return {id:k,name:g.name,
+      instructor:Object.keys(g.instructors).join(', '),
+      present:g.present,absent:g.absent,medical:g.medical,cancelled:g.cancelled,held:h,
+      pct:h>0?g.present/h:null,below:isBelowEligibility(g.present,h)};
+  }).sort(function(a,b){ return naturalCmp(a.name,b.name); });
+  return {rows:rows,present:present,absent:absent,medical:medical,held:held,cancelled:cancelled,
+    pct:held>0?present/held:null,below:isBelowEligibility(present,held),subjects:subjects};
+}
+function studentAttSubjectLabel(subjectId){
+  if(!subjectId) return 'All subjects';
+  var sub=subjectById(subjectId);
+  return sub?subjectNameText(sub):'All subjects';
+}
+/* Batch mode: tick several students, export SEPARATE .xlsx files —
+   one per student, never a zip to unzip. Each file is the exact
+   single-student sheet for that student only. */
+var batchMode=false, batchSelected={}, lastBatchMatches=[];
+var EXPORT_ICON='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 21h16"/></svg>';
+function batchSelectedStudents(all){
+  return all.filter(function(st){ return !!batchSelected[st.id]; });
+}
+function setStudentExportBtnLabel(count){
+  var btn=$('studentAttExportBtn'); if(!btn) return;
+  btn.innerHTML=EXPORT_ICON+(!batchMode?'Download Excel'
+    :count===0?'Download Excel files'
+    :'Download '+count+' Excel file'+(count===1?'':'s'));
+}
+function syncBatchVisibility(){
+  var toggle=$('batchExportToggle');
+  if(toggle) toggle.setAttribute('aria-checked',String(batchMode));
+  var single=$('studentAttSingleField'), panel=$('batchStudentPanel');
+  if(single) single.hidden=batchMode;
+  if(panel) panel.hidden=!batchMode;
+}
+function renderBatchExport(all,matches,subjSel){
+  lastBatchMatches=matches;
+  /* Drop selections from another semester / deleted students. */
+  Object.keys(batchSelected).forEach(function(id){
+    if(!all.some(function(st){return st.id===id;})) delete batchSelected[id];
+  });
+  var selected=batchSelectedStudents(all);
+  $('batchCount').textContent=plural(selected.length,'student')+' selected';
+  $('batchSelectAllBtn').disabled=!matches.length||
+    matches.every(function(st){return batchSelected[st.id];});
+  $('batchInvertBtn').disabled=!matches.length;
+  $('batchClearBtn').disabled=!selected.length;
+  /* ONE grouped checklist: full name wraps, roll is the subtitle,
+     bare check trails only when selected. Selected students are
+     never duplicated as chips above the list. */
+  $('batchStudentList').innerHTML=matches.length?matches.map(function(st){
+    var on=!!batchSelected[st.id];
+    return '<button class="batch-row" type="button" role="checkbox" aria-checked="'+on+
+      '" data-batch-student="'+st.id+'" aria-label="'+
+      esc(st.name)+', '+esc(st.roll)+'">'+
+      '<span class="batch-main"><span class="batch-name">'+esc(st.name)+
+      (st.status==='active'?'':' <span class="muted">('+esc(studentStatusLabel(st.status))+')</span>')+
+      '</span><span class="batch-roll">'+esc(st.roll)+
+      '</span></span>'+
+      '<span class="batch-check" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m4.5 12.5 5 5 10-11"/></svg></span>'+
+      '</button>';
+  }).join('')
+    :'<p class="batch-empty">'+(all.length?'No students match the search.'
+      :'Add students on the Students tab first.')+'</p>';
+
+  var box=$('studentAttResult'), btn=$('studentAttExportBtn');
+  setStudentExportBtnLabel(selected.length);
+  var range=studentAttRange();
+  if(range.from&&range.to&&range.from>range.to){
+    box.innerHTML='<p class="export-counts" role="alert"><strong>From date is after To date.</strong> '+
+      '<button class="link-btn" type="button" id="swapStudentRangeBtn">Swap dates</button></p>';
+    btn.disabled=true;
+    $('swapStudentRangeBtn').onclick=function(){
+      var f=$('studentAttFrom').value; $('studentAttFrom').value=$('studentAttTo').value; $('studentAttTo').value=f;
+      studentPreset='custom';
+      syncPresetUI('data-student-preset',studentPreset,'studentAttFrom','studentAttTo');
+      renderStudentAttendance();
+    };
+    return;
+  }
+  if(!selected.length){
+    batchPreviewItems=[];
+    box.innerHTML='<p class="export-counts">Select students above — each gets their own Excel file.</p>';
+    btn.disabled=true;
+    return;
+  }
+  var subjectId=subjSel.value||'';
+  var period=(range.from||range.to)?rangeLabel(range):'Full semester';
+  var usedNames={};
+  batchPreviewItems=selected.map(function(st){
+    var data=studentAttendanceData(st,range,subjectId);
+    return {student:st,data:data,
+      filename:uniqueExcelName(studentExcelName(st,range,
+        data.rows.map(function(r){return r.lecture;})),usedNames)};
+  });
+  batchPreviewSub=period+' · '+studentAttSubjectLabel(subjectId)+
+    (selectedSemester()?' · '+selectedSemester().name:'')+
+    ' · separate file per student';
+  box.innerHTML='<button class="batch-files-row" type="button" '+
+    'id="batchFilesBtn" aria-haspopup="dialog" aria-label="'+
+    plural(selected.length,'Excel file')+' selected. View files">'+
+    '<span class="batch-files-main">'+
+    '<span class="batch-files-title">'+
+    plural(selected.length,'file')+'</span>'+
+    '<span class="batch-files-sub">'+esc(batchPreviewSub)+
+    '</span></span>'+
+    '<span class="batch-files-chev" aria-hidden="true">›</span>'+
+    '</button>';
+  $('batchFilesBtn').addEventListener('click',openBatchFilesSheet);
+  btn.disabled=false;
+}
+/* Selected-files sheet: filenames + P/A/M/% per student, opened
+   from the one preview row — the Export page itself stays a
+   single checklist, never a second copy of the selection. */
+var batchPreviewItems=[], batchPreviewSub='';
+function openBatchFilesSheet(){
+  if(!batchPreviewItems.length) return;
+  openModal(sheetHeadX(
+    plural(batchPreviewItems.length,'Excel file'),
+    'batchFilesClose')+
+    '<p class="context-menu-sub">'+esc(batchPreviewSub)+'</p>'+
+    '<div class="batch-preview">'+batchPreviewItems.map(function(item){
+      var st=item.student, data=item.data;
+      return '<div class="batch-preview-row"><span class="bp-name">'+
+        esc(st.name)+' <span class="muted">· <span class="roll-nowrap">'+
+        esc(st.roll)+'</span></span>'+
+        '<span class="bp-file">'+esc(item.filename)+'</span></span>'+
+        '<span class="bp-stats"><span class="bp-p">P '+data.present+
+        '</span> · <span class="bp-a">A '+data.absent+'</span>'+
+        (data.medical?' · M '+data.medical:'')+
+        (data.subjects&&data.subjects.length>1
+          ? '<span class="bp-subjects">'+data.subjects.map(function(g){
+              return esc(g.name)+' '+(g.pct===null?'—':pctText(g.pct))+
+                (g.below?' · below '+attendanceRules().eligibility+'%':'');
+            }).join(' · ')+'</span>'
+          : ' · <strong>'+pctText(data.pct)+'</strong>')+
+        (data.rows.length?'':'<span class="bp-flag">No lectures in this period</span>')+
+        '</span></div>';
+    }).join('')+'</div>');
+  $('batchFilesClose').onclick=closeModal;
+}
+function blobToBase64(blob){
+  return new Promise(function(resolve,reject){
+    var reader=new FileReader();
+    reader.onload=function(){
+      resolve(String(reader.result).split(',')[1]||'');
+    };
+    reader.onerror=function(){ reject(reader.error); };
+    reader.readAsDataURL(blob);
+  });
+}
+/* Deliver separate files, never a zip. APK: one native
+   shareFiles(json) call — ACTION_SEND_MULTIPLE with a URI grant per
+   file (packaging implements it; see bridge contract). Older APK:
+   sequential shareFile(filename,base64,mime). Browser: sequential
+   downloads. Partial failures name the failed rolls and never
+   claim every file went out. */
+function deliverBatchFiles(files,btn){
+  var mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  function report(sent,failed,verb){
+    if(btn){ btn.disabled=false; btn.removeAttribute('aria-busy'); }
+    renderStudentAttendance();
+    if(failed.length){
+      toast(sent+' of '+files.length+' sent · failed: '+failed.join(', '),'error');
+    }else{
+      haptic('finish');
+      toast(plural(sent,'Excel file')+' ready');
+    }
+  }
+  function downloadSequentially(){
+    var sent=0, failed=[], chain=Promise.resolve();
+    files.forEach(function(f){
+      chain=chain.then(function(){
+        return new Promise(function(resolve){
+          try{ downloadBlob(f.blob,f.filename,true,true); sent++; }
+          catch(e){ failed.push(f.student.roll); }
+          setTimeout(resolve,400);
+        });
+      });
+    });
+    return chain.then(function(){ report(sent,failed,'Downloaded'); });
+  }
+  function shareSequentially(){
+    var sent=0, failed=[], chain=Promise.resolve();
+    files.forEach(function(f){
+      chain=chain.then(function(){
+        return blobToBase64(f.blob).then(function(b64){
+          var r=callBridge('shareFile',f.filename,b64,mime);
+          if(r===false) throw new Error('shareFile refused');
+          sent++;
+        }).catch(function(){ failed.push(f.student.roll); });
+      });
+    });
+    return chain.then(function(){ report(sent,failed,'Sharing'); });
+  }
+  if(bridgeFn('shareFiles')){
+    return Promise.all(files.map(function(f){
+      return blobToBase64(f.blob).then(function(b64){
+        return {filename:f.filename,base64:b64,mime:mime};
+      });
+    })).then(function(payload){
+      var r=callBridge('shareFiles',JSON.stringify(payload));
+      if(r===false) throw new Error('shareFiles refused');
+      report(files.length,[],'Sharing');
+    }).catch(function(){
+      if(bridgeFn('shareFile')) return shareSequentially();
+      return downloadSequentially();
+    });
+  }
+  if(bridgeFn('shareFile')) return shareSequentially();
+  return downloadSequentially();
+}
+function downloadBatchStudentExcel(){
+  if(exportBusy) return;
+  var all=semesterStudents().slice().sort(function(a,b){
+    return rollCmp(a.roll,b.roll)||naturalCmp(a.name,b.name);
+  });
+  var selected=batchSelectedStudents(all);
+  if(!selected.length){ toast('Select a student'); return; }
+  var range=studentAttRange(), subjectId=$('studentAttSubject').value||'';
+  if(range.from&&range.to&&range.from>range.to){
+    toast('From date is after To date');
+    renderStudentAttendance(); return;
+  }
+  var subjectLabel=studentAttSubjectLabel(subjectId);
+  var usedNames={}, items=selected.map(function(st){
+    var data=studentAttendanceData(st,range,subjectId);
+    return {student:st,data:data,
+      filename:uniqueExcelName(studentExcelName(st,range,
+        data.rows.map(function(r){return r.lecture;})),usedNames)};
+  });
+  exportBusy=true;
+  var btn=$('studentAttExportBtn');
+  btn.disabled=true; btn.setAttribute('aria-busy','true');
+  btn.textContent='Preparing '+items.length+' Excel file'+
+    (items.length===1?'':'s')+'…';
+  var files=[], failed=[], chain=Promise.resolve();
+  items.forEach(function(item){
+    chain=chain.then(function(){
+      return buildWorkbookAsync([{
+        name:shortRoll(item.student.roll)+' '+item.student.name,
+        title:item.student.name+' — '+item.student.roll,
+        lectures:[], range:range, printTitles:'$1:$3',
+        customXML:buildStudentSheetXML(item.student,item.data,range,subjectLabel)}]
+      ).then(function(blob){
+        files.push({student:item.student,filename:item.filename,blob:blob});
+      }).catch(function(){ failed.push(item.student.roll); });
+    });
+  });
+  chain.then(function(){
+    exportBusy=false;
+    if(!files.length){
+      btn.disabled=false; btn.removeAttribute('aria-busy');
+      renderStudentAttendance();
+      toast('Excel failed — try again','error');
+      return;
+    }
+    if(failed.length)
+      toast('Failed: '+failed.join(', ')+' · exporting rest','error');
+    deliverBatchFiles(files,btn);
+  });
+}
+function renderStudentAttendance(){
+  var sel=$('studentAttSelect'); if(!sel) return;
+  var attSearch=$('studentAttSearch');
+  if(attSearch) attSearch.placeholder='Search students';
+  syncPresetDisplay(studentPreset,'studentAttFrom','studentAttTo');
+  syncPresetUI('data-student-preset',studentPreset,'studentAttFrom','studentAttTo');
+  var query=$('studentAttSearch').value||'', q=norm(query);
+  var all=semesterStudents().slice().sort(function(a,b){
+    return rollCmp(a.roll,b.roll)||naturalCmp(a.name,b.name);
+  });
+  var matches=all.filter(function(st){
+    return !q||norm(st.name).indexOf(q)>=0||rollMatches(st.roll,query);
+  });
+  var prev=sel.value||'';
+  /* Typing a roll that matches exactly one student selects them. */
+  if(!batchMode&&q&&matches.length===1) prev=matches[0].id;
+  var shown=matches.slice();
+  if(prev&&!shown.some(function(st){return st.id===prev;})){
+    var kept=all.find(function(st){return st.id===prev;});
+    if(kept) shown.unshift(kept);
+  }
+  sel.innerHTML='<option value="">'+(all.length?'Choose a student…':'No students in this semester yet')+'</option>'+
+    shown.map(function(st){
+      return '<option value="'+st.id+'">'+esc(st.roll)+' — '+esc(st.name)+
+        (st.status==='active'?'':' ('+esc(studentStatusLabel(st.status))+')')+
+        '</option>';
+    }).join('');
+  sel.value=shown.some(function(st){return st.id===prev;})?prev:'';
+
+  var subjSel=$('studentAttSubject'), prevSubj=subjSel.value||'';
+  var subs=semesterSubjects().slice().sort(function(a,b){ return naturalCmp(a.name,b.name); });
+  subjSel.innerHTML='<option value="">All subjects</option>'+subs.map(function(sub){
+    return '<option value="'+sub.id+'">'+esc(subjectNameText(sub))+' — '+esc(sub.instructor)+
+      (sub.archived?' (archived)':'')+'</option>';
+  }).join('');
+  subjSel.value=subs.some(function(sub){return sub.id===prevSubj;})?prevSubj:'';
+
+  syncBatchVisibility();
+  if(batchMode){ renderBatchExport(all,matches,subjSel); return; }
+  setStudentExportBtnLabel(0);
+  var box=$('studentAttResult'), btn=$('studentAttExportBtn');
+  var student=sel.value?studentById(sel.value):null;
+  if(!student){
+    box.innerHTML='<p class="export-counts">'+(all.length
+      ? 'Choose a student.'
+      : 'Add students on the Students tab first.')+'</p>';
+    btn.disabled=true;
+    return;
+  }
+  var range=studentAttRange();
+  if(range.from&&range.to&&range.from>range.to){
+    box.innerHTML='<p class="export-counts" role="alert"><strong>From date is after To date.</strong> '+
+      '<button class="link-btn" type="button" id="swapStudentRangeBtn">Swap dates</button></p>';
+    btn.disabled=true;
+    $('swapStudentRangeBtn').onclick=function(){
+      var f=$('studentAttFrom').value; $('studentAttFrom').value=$('studentAttTo').value; $('studentAttTo').value=f;
+      studentPreset='custom';
+      syncPresetUI('data-student-preset',studentPreset,'studentAttFrom','studentAttTo');
+      renderStudentAttendance();
+    };
+    return;
+  }
+  var data=studentAttendanceData(student,range,subjSel.value||'');
+  var period=(range.from||range.to)?rangeLabel(range):'Full semester';
+  var html='<h3 style="margin:4px 0 2px">'+esc(student.name)+' <span class="muted small">· <span class="roll-nowrap">'+esc(student.roll)+'</span></span></h3>'+
+    '<p class="muted small">'+esc(period)+' • '+esc(studentAttSubjectLabel(subjSel.value||''))+
+    (selectedSemester()?' • '+esc(selectedSemester().name):'')+'</p>';
+  if(!data.rows.length){
+    html+='<p class="export-counts" style="margin-top:10px">No lectures in this period.</p>';
+    box.innerHTML=html;
+    btn.disabled=true;
+    return;
+  }
+  /* Per-subject only (defect 126): several subjects never
+     collapse into one combined % — it can hide a failing
+     subject. Preview matches the Excel summary exactly. */
+  if(data.subjects&&data.subjects.length>1){
+    html+='<div class="stats" aria-label="Student attendance summary">'+
+      '<div class="stat p"><b>'+data.present+'</b><span>Present</span></div>'+
+      '<div class="stat a"><b>'+data.absent+'</b><span>Absent</span></div></div>'+
+      '<div class="export-subject-rows">'+data.subjects.map(function(g){
+        return '<div class="export-subject-row"><span class="es-name">'+
+          esc(g.name)+'</span><span class="es-counts">P '+g.present+
+          ' · A '+g.absent+(g.medical?' · M '+g.medical:'')+
+          '</span><span class="es-pct'+(g.below?' below':'')+'">'+
+          (g.pct===null?'—':pctText(g.pct))+
+          (g.below?' · below '+attendanceRules().eligibility+'%':'')+
+          '</span></div>';
+      }).join('')+'</div>';
+  }else{
+    html+='<div class="stats three" aria-label="Student attendance summary">'+
+      '<div class="stat p"><b>'+data.present+'</b><span>Present</span></div>'+
+      '<div class="stat a"><b>'+data.absent+'</b><span>Absent</span></div>'+
+      '<div class="stat'+(data.below?' a':' p')+'"><b>'+pctText(data.pct)+'</b><span>Attendance'+(data.below?' · below '+attendanceRules().eligibility+'%':'')+'</span></div></div>';
+  }
+  html+=
+    '<p class="muted" style="font-size:12px;word-break:break-all;margin-top:8px">'+
+    esc(studentExcelName(student,range,
+      data.rows.map(function(r){return r.lecture;})))+'</p>'+
+    '<p class="export-counts"><strong>'+plural(data.held,'held lecture')+'</strong>'+
+    (data.medical?' · '+data.medical+' medical leave':'')+
+    (data.cancelled?' · '+plural(data.cancelled,'cancelled lecture'):'')+'</p>';
+  box.innerHTML=html;
+  btn.disabled=false;
+}
+function buildStudentSheetXML(student,data,range,subjectLabel){
+  function cell(col,row,value,style,isNumber){
+    var ref=colLetter(col)+row;
+    if(value===''||value===null||value===undefined) return '<c r="'+ref+'" s="'+style+'"/>';
+    if(isNumber) return '<c r="'+ref+'" s="'+style+'"><v>'+value+'</v></c>';
+    return '<c r="'+ref+'" s="'+style+'" t="inlineStr"><is><t xml:space="preserve">'+xmlEsc(value)+'</t></is></c>';
+  }
+  var period=(range.from||range.to)?rangeLabel(range):'Full semester';
+  var title=student.name+'  •  '+student.roll+
+    (selectedSemester()?'  •  '+selectedSemester().name:'')+
+    '  •  '+subjectLabel+'  •  '+period;
+  /* Per-subject only: with several subjects the summary breaks
+     down by subject — a combined % can hide a failing subject,
+     so no overall % or overall Below ever prints. */
+  var multiSubject=data.subjects&&data.subjects.length>1;
+  var summary=multiSubject
+    ? data.subjects.map(function(g){
+        return g.name+': Present '+g.present+'  •  Absent '+
+          g.absent+(g.medical?'  •  Medical leave '+g.medical:'')+
+          '  •  Attendance '+(g.pct===null?'—':pctText(g.pct))+
+          (g.below?'  •  Below '+attendanceRules().eligibility+'%':'');
+      }).join('   |   ')+
+      (data.medical?'  •  Medical leave excused, excluded from %':'')+
+      (data.cancelled?'  •  '+plural(data.cancelled,'cancelled lecture')+' excluded':'')
+    : 'Present '+data.present+'  •  Absent '+data.absent+
+    (data.medical?'  •  Medical leave '+data.medical+' (excused, excluded from %)':'')+
+    '  •  Attendance '+(data.pct===null?'—':pctText(data.pct))+
+    ' ('+data.present+' of '+plural(data.held,'held lecture')+')'+
+    (data.below?'  •  Below '+attendanceRules().eligibility+'%':'')+
+    (data.cancelled?'  •  '+plural(data.cancelled,'cancelled lecture')+' excluded':'')+
+    (data.rows.length?'':'  •  No lectures in this period');
+  var rows=[];
+  var titleHt=Math.max(24,Math.ceil(title.length/88)*20+6);
+  var summaryHt=Math.max(20,Math.ceil(summary.length/95)*17+5);
+  rows.push('<row r="1" ht="'+titleHt+'" customHeight="1">'+cell(0,1,title,1)+'</row>');
+  rows.push('<row r="2" ht="'+summaryHt+'" customHeight="1">'+cell(0,2,summary,(!multiSubject&&data.below)?14:4)+'</row>');
+  rows.push('<row r="3" ht="30" customHeight="1">'+
+    cell(0,3,'Date',3)+cell(1,3,'Subject',3)+cell(2,3,'Status',2)+'</row>');
+  data.rows.forEach(function(r,i){
+    var row=4+i, l=r.lecture, band=i%2===1;
+    var statusStyle=r.status==='A'?7:(r.status==='C'||r.status==='M')?9:6;
+    var subjectCell=lectureNameText(l)+(l.instructor?' ('+l.instructor+')':'')+
+      (l.topic?' — '+l.topic:'')+
+      (r.status==='C'&&l.cancelReason?' — '+l.cancelReason:'');
+    var rowHt=Math.max(18,Math.ceil(subjectCell.length/50)*15+4);
+    rows.push('<row r="'+row+'" ht="'+rowHt+'" customHeight="1">'+
+      cell(0,row,fmtDate(l.date)+(l.time?' '+lectureTimeLabel(l):''),band?5:4)+
+      cell(1,row,subjectCell,band?5:4)+
+      cell(2,row,r.label,statusStyle)+'</row>');
+  });
+  var totalRow=4+data.rows.length, creditRow=totalRow+2; /* one blank row gap */
+  rows.push('<row r="'+totalRow+'" ht="20" customHeight="1">'+
+    cell(0,totalRow,'Totals',10)+
+    cell(1,totalRow,'Present '+data.present+'  •  Absent '+data.absent+
+      (data.medical?'  •  Medical leave '+data.medical+' (excused)':'')+
+      '  •  Held '+data.held+(data.cancelled?'  •  Cancelled '+data.cancelled+' (excluded)':''),10)+
+    (!multiSubject&&data.pct!==null
+      ? cell(2,totalRow,(Math.floor(data.pct*1000)/1000).toFixed(6),data.below?14:12,true)
+      : cell(2,totalRow,'—',15))+'</row>');
+  rows.push('<row r="'+creditRow+'" ht="16" customHeight="1">'+
+    cell(0,creditRow,'Made by Class Attendance app',18)+'</row>');
+  var widths=[22,52,18];
+  var cols=widths.map(function(w,i){
+    return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>';
+  }).join('');
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+  '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+  '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'+
+  '<dimension ref="A1:C'+creditRow+'"/>'+
+  '<sheetViews><sheetView workbookViewId="0" showGridLines="0">'+
+    '<pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/>'+
+    '<selection pane="bottomLeft" activeCell="A4" sqref="A4"/>'+
+  '</sheetView></sheetViews>'+
+  '<sheetFormatPr defaultRowHeight="15"/>'+
+  '<cols>'+cols+'</cols>'+
+  '<sheetData>'+rows.join('')+'</sheetData>'+
+  '<mergeCells count="3"><mergeCell ref="A1:C1"/><mergeCell ref="A2:C2"/><mergeCell ref="A'+creditRow+':C'+creditRow+'"/></mergeCells>'+
+  '<printOptions horizontalCentered="1"/>'+
+  '<pageMargins left="0.4" right="0.4" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'+
+  '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>'+
+  '<headerFooter><oddFooter>&amp;C&amp;9&amp;IMade by Class Attendance app</oddFooter></headerFooter>'+
+  '</worksheet>';
+}
+function downloadStudentExcel(){
+  var student=studentById($('studentAttSelect').value);
+  if(!student){ toast('Choose a student'); return; }
+  var range=studentAttRange(), subjectId=$('studentAttSubject').value||'';
+  if(range.from&&range.to&&range.from>range.to){
+    toast('From date is after To date');
+    renderStudentAttendance(); return;
+  }
+  var data=studentAttendanceData(student,range,subjectId);
+  if(!data.rows.length){ toast('No lectures in range'); return; }
+  var subjectLabel=studentAttSubjectLabel(subjectId);
+  downloadWorkbook([{
+    name:shortRoll(student.roll)+' '+student.name,
+    title:student.name+' — '+student.roll,
+    lectures:[], range:range, printTitles:'$1:$3',
+    customXML:buildStudentSheetXML(student,data,range,subjectLabel)}],
+    studentExcelName(student,range,
+      data.rows.map(function(r){return r.lecture;})),
+    'Excel downloaded for '+student.name+' ('+student.roll+').',
+    $('studentAttExportBtn'));
+}
+$('studentAttSearch').addEventListener('input',debouncedRender(function(){
+  renderStudentAttendance(); topPopupList('export');
+}));
+$('studentAttSelect').addEventListener('change',renderStudentAttendance);
+$('studentAttSubject').addEventListener('change',renderStudentAttendance);
+['studentAttFrom','studentAttTo'].forEach(function(id){
+  $(id).addEventListener('change',function(){ studentPreset='custom';
+    syncPresetUI('data-student-preset',studentPreset,'studentAttFrom','studentAttTo');
+    renderStudentAttendance(); });
+  $(id).addEventListener('input',function(){ studentPreset='custom';
+    syncPresetUI('data-student-preset',studentPreset,'studentAttFrom','studentAttTo');
+    renderStudentAttendance(); });
+});
+document.querySelectorAll('[data-student-preset]').forEach(function(b){
+  b.addEventListener('click',function(){ setStudentPreset(b.dataset.studentPreset); });
+});
+syncPresetDisplay(exportPreset,'exportFrom','exportTo');
+syncPresetDisplay(studentPreset,'studentAttFrom','studentAttTo');
+$('studentAttExportBtn').addEventListener('click',function(){
+  if(batchMode) downloadBatchStudentExcel();
+  else downloadStudentExcel();
+});
+/* Back/Escape inside Export batch selection exits batch mode only
+   (popup stays open); ticks are kept, exactly like toggling the
+   batch switch off. */
+function exitBatchSelectMode(){
+  if(!batchMode) return;
+  batchMode=false;
+  haptic('tick');
+  renderStudentAttendance();
+}
+$('batchExportToggle').addEventListener('click',function(){
+  batchMode=!batchMode;
+  /* Turning batch on seeds the tick list with the student already
+     chosen in single mode, so the common case is one extra tick. */
+  if(batchMode){
+    var current=$('studentAttSelect').value;
+    if(current&&studentById(current)) batchSelected[current]=true;
+  }
+  renderStudentAttendance();
+});
+$('batchStudentList').addEventListener('click',function(e){
+  var row=e.target.closest('[data-batch-student]'); if(!row) return;
+  var id=row.getAttribute('data-batch-student');
+  if(batchSelected[id]) delete batchSelected[id];
+  else batchSelected[id]=true;
+  haptic('tick');
+  /* Patch this row + count in place; preview refresh keeps the
+     exact popup scroll and focus. */
+  row.setAttribute('aria-checked',String(!!batchSelected[id]));
+  var body=$('popup-export')?
+    $('popup-export').querySelector('.popup-body'):null;
+  var y=body?body.scrollTop:0;
+  renderStudentAttendance();
+  if(body) body.scrollTop=y;
+  var fresh=document.querySelector(
+    '[data-batch-student="'+id+'"]');
+  if(fresh&&document.activeElement===document.body)
+    fresh.focus({preventScroll:true});
+  if(typeof persistUiState==='function') persistUiState();
+});
+$('batchSelectAllBtn').addEventListener('click',function(){
+  lastBatchMatches.forEach(function(st){ batchSelected[st.id]=true; });
+  haptic('tick');
+  var body=$('popup-export')?
+    $('popup-export').querySelector('.popup-body'):null;
+  var y=body?body.scrollTop:0;
+  renderStudentAttendance();
+  if(body) body.scrollTop=y;
+});
+$('batchInvertBtn').addEventListener('click',function(){
+  if(!lastBatchMatches.length) return;
+  var body=$('popup-export')?
+    $('popup-export').querySelector('.popup-body'):null;
+  var y=body?body.scrollTop:0;
+  invertShownSelection(batchSelected,
+    lastBatchMatches.map(function(st){ return st.id; }));
+  haptic('tick');
+  renderStudentAttendance();
+  if(body) body.scrollTop=y;
+  /* Batch ticks persist across process death — inverted too. */
+  if(typeof persistUiState==='function') persistUiState();
+});
+$('batchClearBtn').addEventListener('click',function(){
+  batchSelected={}; haptic('tick');
+  var body=$('popup-export')?
+    $('popup-export').querySelector('.popup-body'):null;
+  var y=body?body.scrollTop:0;
+  renderStudentAttendance();
+  if(body) body.scrollTop=y;
+});
+
+/* ---------- BACKUP / RESTORE ----------
+   A backup file holds EVERYTHING (all semesters) plus its counts, the
+   app/schema version, the export date and a checksum of the data, so
+   restore can verify the file is intact before replacing anything.
+   The edit PIN hash and recovery question/answer are never written
+   into a backup.
+   In the APK, lastBackupAt only moves when the native layer confirms
+   the file was actually written (window.__backupConfirmed) — opening
+   or cancelling a share sheet never counts as a backup. In a plain
+   browser the download trigger itself is the confirmation. */
+var pendingBackup=null; /* {filename,checksum,counts,destination,timer} */
+function setSaveBusy(busy){
+  var b=$('downloadBackupBtn');
+  if(b){ b.disabled=busy; b.setAttribute('aria-busy',busy?'true':'false');
+    b.textContent=busy?'Saving backup…':'Save backup'; }
+}
+function confirmBackupSaved(where){
+  setSaveBusy(false);
+  haptic('finish'); /* backup confirmed saved */
+  state.settings.lastBackupAt=Date.now();
+  var ok=saveCommitted(false);
+  renderExport(); renderDataStatus(); renderFirstRun();
+  if(typeof renderToday==='function') renderToday();
+  logAppEvent('backup','ok','saved');
+  toast(ok?'Backup saved':'Backup saved · reminder failed');
+}
+function failBackupSave(msg){
+  logAppEvent('backup','failed','write-failed');
+  setSaveBusy(false);
+  haptic('error');
+  toast(msg||'Backup not saved — try again','error');
+  renderExport();
+}
+/* Native reports the verified readback: actual filename (a -2/-3
+   collision suffix is the same save), wrapper checksum and counts.
+   Anything that does not match what was sent is a failed save —
+   lastBackupAt never moves on an unverified or foreign file. */
+window.__backupConfirmed=function(filename,success,where,detail){
+  if(!pendingBackup) return; /* stray/duplicate: never confirm */
+  var sent=pendingBackup;
+  if(sent.timer) clearTimeout(sent.timer);
+  pendingBackup=null;
+  var info=null;
+  try{ info=(detail&&typeof detail==='object')?detail
+    :JSON.parse(String(detail||'')); }catch(e){ info=null; }
+  var actual=String((info&&info.filename)||filename||'');
+  var base=sent.filename.replace(/\.cabackup$/,'');
+  var nameOk=!actual||actual===sent.filename||
+    new RegExp('^'+base.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+
+      '-\\d+\\.cabackup$').test(actual);
+  var sumOk=!info||!info.checksum||info.checksum===sent.checksum;
+  var countsOk=true;
+  if(info&&info.counts){
+    ['semesters','students','subjects','lectures'].forEach(function(k){
+      if(info.counts[k]!==undefined&&sent.counts&&
+         info.counts[k]!==sent.counts[k]) countsOk=false;
+    });
+  }
+  if((success===true||success==='true')&&nameOk&&sumOk&&countsOk){
+    confirmBackupSaved(typeof where==='string'?where:sent.destination);
+  }else{
+    failBackupSave('Backup not saved — try again');
+  }
+};
+/* Item 107 (supersedes defect 90 by Spark's choice): Open
+   backup folder opens the chosen folder directly in the phone
+   file manager. Back behaviour inside that app belongs to it.
+   No sheet, no false success: "opened" logs only when the
+   native launch actually succeeds. */
+function openBackupFolderDirect(){
+  var ok=false;
+  try{ ok=bridgeFn('openBackupFolder')&&
+    callBridge('openBackupFolder')===true; }catch(e){ ok=false; }
+  logAppEvent('folder',ok?'ok':'failed',ok?'opened':'open-failed');
+  if(!ok) toast('Could not open folder — open your file manager','error');
+}
+function renderBackupFolder(){
+  var box=$('backupFolderBox'); if(!box) return;
+  if(!bridgeFn('chooseBackupFolder')){
+    /* Web preview: Save backup is a browser download, labelled so. */
+    box.innerHTML='<div class="backup-row"><span class="br-label">'+
+      'Backup folder</span><span class="br-value">Browser downloads</span></div>';
+    return;
+  }
+  var has=backupFolderChosen()===true;
+  var label='';
+  if(has&&bridgeFn('backupFolderName')){
+    try{ label=String(callBridge('backupFolderName')||''); }catch(e){}
+  }
+  box.innerHTML='<div class="backup-row"><span class="br-label">'+
+    'Backup folder</span><span class="br-value">'+
+    esc(has?(label||'Chosen'):'None')+'</span></div>'+
+    '<button class="backup-row" type="button" id="chooseBackupFolderBtn">'+
+    '<span class="br-label">'+(has?'Change folder':'Choose backup folder')+
+    '</span></button>'+
+    (has?'<button class="backup-row" type="button" id="openBackupFolderBtn">'+
+      '<span class="br-label">Open backup folder</span></button>'+
+      '<button class="backup-row is-destructive" type="button" id="clearBackupFolderBtn">'+
+      '<span class="br-label">Clear folder</span></button>':'');
+  var chooseBtn=$('chooseBackupFolderBtn');
+  if(chooseBtn) chooseBtn.onclick=function(){
+    chooseBackupFolderDirect();
+    /* The system picker is async; refresh when we return. */
+    setTimeout(function(){ refreshBackupFolderState(true); },1500);
+  };
+  var openBtn=$('openBackupFolderBtn');
+  if(openBtn) openBtn.onclick=function(){ openBackupFolderDirect(); };
+  var clearBtn=$('clearBackupFolderBtn');
+  if(clearBtn) clearBtn.onclick=function(){
+    try{ callBridge('clearBackupFolder'); }catch(e){}
+    /* Clearing the folder turns automatic backup off. */
+    try{
+      if(bridgeFn('setAutoBackupEnabled'))
+        callBridge('setAutoBackupEnabled',false);
+    }catch(e){}
+    backupFolderState=false;
+    refreshBackupFolderState(true);
+    toast('Backup folder cleared · automatic backup off');
+  };
+}
+/* Native-origin prompts, Apple sheet edition. Native never
+   shows an AlertDialog: it calls window.__nativePrompt(kind)
+   and receives the choice via nativePromptResult(kind, choice)
+   when the bridge provides it. Back/Escape/outside = the
+   neutral choice (Not now / OK). Focus trap, focus/scroll
+   return and dark/320/large-font come from the modal layer. */
+function reportNativePrompt(kind,choice){
+  try{
+    if(bridgeFn('nativePromptResult'))
+      callBridge('nativePromptResult',kind,choice);
+  }catch(e){}
+}
+function openNativePromptSheet(kind){
+  /* Folder already chosen: automatic backup is already set up,
+     never prompt again. */
+  if(kind==='auto-backup-folder'&&backupFolderChosen()===true)
+    return false;
+  var prompts={
+    'auto-backup-folder':{
+      title:'Automatic daily backup',
+      body:'One .cabackup a day in your chosen folder; the '+
+        'latest 7 automatic backups are kept. Manual backups '+
+        'are never deleted. Contains student records; keep '+
+        'the folder private. Never Downloads — no folder '+
+        'means automatic backup stays off, and clearing the '+
+        'folder turns it off. Nothing uploads.',
+      cancel:'Not now',ok:'Choose folder',
+      onOk:function(){ chooseBackupFolderDirect(); }},
+    'storage-error':{
+      title:'Storage problem',
+      body:'Class Attendance could not save to this device. '+
+        'Free some space, then try again.',
+      cancel:'OK',ok:null},
+    'share-failed':{
+      title:'Share did not complete',
+      body:'Nothing was sent. Try sharing again.',
+      cancel:'OK',ok:null},
+    'picker-cancelled':{
+      title:'No folder chosen',
+      body:'Automatic backup stays off until a folder is chosen.',
+      cancel:'OK',ok:null},
+    'restore-error':{
+      title:'Restore did not complete',
+      body:'Nothing was changed. Choose the .cabackup file '+
+        'again.',
+      cancel:'OK',ok:null},
+    'unknown-apps':{
+      title:'Allow installs',
+      body:'Android needs your permission before Class '+
+        'Attendance can install an update you downloaded.',
+      cancel:'Not now',ok:'Open settings',
+      onOk:function(){
+        try{ callBridge('openUnknownAppsSettings'); }catch(e){}
+      }}
+  };
+  var cfg=prompts[kind];
+  if(!cfg) return false;
+  var settled=false;
+  function settle(choice,after){
+    if(settled) return;
+    settled=true;
+    closeModal();
+    reportNativePrompt(kind,choice);
+    if(after) after();
+  }
+  openModal('<h2 id="modalTitle">'+esc(cfg.title)+'</h2>'+
+    '<p class="muted">'+esc(cfg.body)+'</p>'+
+    '<div class="actions">'+
+    '<button class="btn" type="button" id="nativePromptCancel">'+
+    esc(cfg.cancel)+'</button>'+
+    (cfg.ok
+      ?'<button class="btn primary" type="button" '+
+        'id="nativePromptOk">'+esc(cfg.ok)+'</button>'
+      :'')+
+    '</div>');
+  markConfirmSheet();
+  /* Accidental close (backdrop/Escape/Back) is the neutral
+     choice, reported exactly once. */
+  modalOnClose=function(){
+    if(!settled){
+      settled=true;
+      reportNativePrompt(kind,
+        cfg.ok?'not-now':'ok');
+    }
+  };
+  $('nativePromptCancel').onclick=function(){
+    settle(cfg.ok?'not-now':'ok');
+  };
+  if(cfg.ok) $('nativePromptOk').onclick=function(){
+    settle('ok',cfg.onOk);
+  };
+  return true;
+}
+window.__nativePrompt=function(kind){
+  return openNativePromptSheet(String(kind||''));
+};
+window.__requestAutoBackupFolderPrompt=function(){
+  return openNativePromptSheet('auto-backup-folder');
+};
+/* The ONE backup payload, shared by the manual Save-backup button
+   and the native automatic backup: full schema v3 — every semester,
+   undo journal, change log, teacher directory, and the settings
+   that must survive a restore (rollPrefix, nextStudentN, seq,
+   haptics) — with a checksum over the data. The edit PIN hash
+   and recovery question/answer hash are never included. Native auto-backup must write THIS
+   string verbatim (window.__getBackupJson) instead of rebuilding
+   a partial copy natively: dropping nextStudentN/seq lets a
+   restored app reuse a deleted student's number and inherit their
+   marks. */
+function buildBackupObject(){
+  /* Belt and braces: even if an old record somehow still carries an
+     email/warned field in memory, it never enters a backup file. */
+  var backupStudents=state.students.map(function(s){
+    var copy=deepCopy(s); delete copy.email; delete copy.lastWarnedAt; return copy;
+  });
+  /* One name only in the file: legacy short/full fields never
+     leave in a new backup, even if an old record lingers. */
+  var backupSubjects=state.subjects.map(function(s){
+    var copy=deepCopy(s); delete copy.fullName; return copy;
+  });
+  var backupLectures=state.lectures.map(function(l){
+    var copy=deepCopy(l); delete copy.subjectFullName; return copy;
+  });
+  var data={version:3,semesters:state.semesters,currentSemesterId:state.currentSemesterId,
+        selectedSemesterId:state.selectedSemesterId,
+        students:backupStudents,subjects:backupSubjects,lectures:backupLectures,
+        timetable:state.timetable,skipped:state.skipped,undoOps:state.undoOps||[],
+        changeLog:state.changeLog||[],
+        teachers:state.teachers||[],
+        settings:{rollPrefix:state.settings.rollPrefix,
+                  rollDigits:state.settings.rollDigits,
+                  eligibilityPct:state.settings.eligibilityPct,
+                  warningPct:state.settings.warningPct,
+                  minLectures:state.settings.minLectures,
+                  nextStudentN:state.settings.nextStudentN,seq:state.settings.seq,
+                  haptics:state.settings.haptics!==false}};
+  return {app:'cr-attendance',version:3,schemaVersion:3,
+    exportedAt:new Date().toISOString(),
+    counts:stateCounts(state),
+    checksum:simpleHash(JSON.stringify(data)),
+    data:data};
+}
+/* ---------- .cabackup file format ----------
+   Every new backup file — manual save, Share app + backup,
+   automatic/daily, chosen folder, Downloads, pre-update copy —
+   is a .cabackup: a wrapper around the exact schema payload
+   buildBackupObject() has always produced, so records, calendar
+   and settings round-trip unchanged and the PIN/recovery stay
+   out. Wrapper:
+     { magic:'CLASS-ATTENDANCE-BACKUP', format:'cabackup',
+       formatVersion:1, app:'cr-attendance', exportedAt,
+       counts, checksum, payload }
+   checksum is simpleHash over the payload's canonical JSON —
+   corruption detection, exactly like the payload's own data
+   checksum. This format is NOT encryption: it stops casual
+   opening/preview/accidental edits, but anyone technical can
+   still read the records inside, so copy everywhere says keep
+   it private and never claims encryption.
+   Restore decides from content, never the filename: a renamed
+   valid .cabackup restores. This wrapper is the only backup
+   file format the app accepts — a bare payload without the
+   wrapper, a wrong magic, a damaged wrapper, a future format
+   version, or a checksum or counts mismatch is refused with
+   its own reason before anything is replaced. */
+var BACKUP_MAGIC='CLASS-ATTENDANCE-BACKUP';
+var BACKUP_FORMAT_VERSION=1;
+var BACKUP_MIME='application/octet-stream';
+function backupFilename(){
+  return 'Class-Attendance-Backup-'+todayISO()+'.cabackup';
+}
+/* Automatic backups carry a distinct prefix so native rotation
+   can prune auto-created files only and never a manual backup. */
+function autoBackupFilename(){
+  return 'Class-Attendance-Auto-Backup-'+todayISO()+'.cabackup';
+}
+function autoBackupAllowed(){
+  return backupFolderChosen()===true;
+}
+function wrapBackupObject(payload){
+  var wrapper={magic:BACKUP_MAGIC,format:'cabackup',
+    formatVersion:BACKUP_FORMAT_VERSION,app:'cr-attendance',
+    exportedAt:payload.exportedAt||new Date().toISOString()};
+  if(payload.counts) wrapper.counts=payload.counts;
+  wrapper.checksum=simpleHash(JSON.stringify(payload));
+  wrapper.payload=payload;
+  return wrapper;
+}
+function buildBackupFileText(){
+  return JSON.stringify(wrapBackupObject(buildBackupObject()),null,2);
+}
+function buildBackupJson(){ return buildBackupFileText(); }
+/* Native-facing automatic-backup getters are gated: no chosen
+   folder = null, write nothing, prompt only. Manual Save backup
+   passes its filename/text explicitly and is unaffected,
+   including explicit Save to Downloads. */
+window.__autoBackupPolicy=function(){
+  return JSON.stringify({
+    destination:'chosen-folder-only',
+    autoFilenamePrefix:'Class-Attendance-Auto-Backup-',
+    prunePrefix:'Class-Attendance-Auto-Backup-',
+    manualFilenamePrefix:'Class-Attendance-Backup-',
+    pruneManual:false,downloads:false,share:false,
+    cadence:'daily',perDay:1,keepLatest:7,
+    verifyReadbackBeforePrune:true,
+    noFolder:'prompt-only',clearFolderStopsAuto:true});
+};
+window.__getBackupJson=function(){
+  return autoBackupAllowed()?buildBackupJson():null;
+};
+window.__getAutoBackupJson=window.__getBackupJson;
+window.__getBackupFileText=function(){
+  return autoBackupAllowed()?buildBackupFileText():null;
+};
+window.__getAutoBackupFilename=autoBackupFilename;
+window.__getManualBackupFilename=backupFilename;
+window.__getBackupFilename=autoBackupFilename;
+window.__getBackupMimeType=function(){ return BACKUP_MIME; };
+window.__getBackupFile=function(){
+  if(!autoBackupAllowed()) return null;
+  return JSON.stringify({filename:autoBackupFilename(),
+    mime:BACKUP_MIME,content:buildBackupFileText()});
+};
+/* Unwrap a picked file's text. Returns {ok:true,backup,format,
+   wrapperCounts} where backup is the schema payload the rest
+   of restore validates, or {ok:false,code} with the specific
+   rejection. Only the .cabackup wrapper is accepted: magic,
+   format and formatVersion must match exactly, the payload
+   must be this app's backup payload carrying its records, and
+   both checksums and both counts sets must verify. A bare
+   payload with no wrapper — however it is named — is not a
+   backup file and is refused here, before anything changes. */
+function parseBackupFileText(text){
+  var rawText=String(text==null?'':text).replace(/^\uFEFF/,'');
+  /* Hostile caps BEFORE JSON.parse (shared with snapshot
+     restore): size, nesting, string length, token count. */
+  var capsReason=validateJsonTextCapsReason(rawText);
+  if(capsReason) return {ok:false,code:capsReason};
+  var parsed;
+  try{ parsed=JSON.parse(rawText); }
+  catch(e){ return {ok:false,code:'not-backup'}; }
+  /* Depth-safe iterative structure walk before any checksum
+     stringify or migration (shared with snapshot restore). */
+  if(!validateParsedJsonCaps(parsed))
+    return {ok:false,code:'too-large'};
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))
+    return {ok:false,code:'not-backup'};
+  if(parsed.magic!==BACKUP_MAGIC){
+    /* Wrapper markers, or our own bare payload: it was meant to
+       be a backup file but carries no valid magic. Anything
+       else is simply not a Class Attendance backup. */
+    var looksBackup=('magic' in parsed)||('formatVersion' in parsed)||
+      parsed.format==='cabackup'||('payload' in parsed)||
+      (parsed.app==='cr-attendance'&&('data' in parsed));
+    return {ok:false,code:looksBackup?'bad-magic':'not-backup'};
+  }
+  if(parsed.format!=='cabackup')
+    return {ok:false,code:'bad-wrapper'};
+  if(typeof parsed.formatVersion!=='number'||
+     !isFinite(parsed.formatVersion)||
+     Math.floor(parsed.formatVersion)!==parsed.formatVersion||
+     parsed.formatVersion<1)
+    return {ok:false,code:'bad-wrapper'};
+  if(parsed.formatVersion>BACKUP_FORMAT_VERSION)
+    return {ok:false,code:'future-format'};
+  if(parsed.app!==undefined&&parsed.app!=='cr-attendance')
+    return {ok:false,code:'bad-wrapper'};
+  var payload=parsed.payload;
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))
+    return {ok:false,code:'incomplete'};
+  if(payload.app!=='cr-attendance')
+    return {ok:false,code:'not-backup'};
+  if(!payload.data||typeof payload.data!=='object'||
+     Array.isArray(payload.data))
+    return {ok:false,code:'incomplete'};
+  if(typeof parsed.checksum!=='string'||!parsed.checksum)
+    return {ok:false,code:'bad-wrapper'};
+  if(parsed.checksum!==simpleHash(JSON.stringify(payload)))
+    return {ok:false,code:'checksum'};
+  if(typeof payload.checksum!=='string'||!payload.checksum)
+    return {ok:false,code:'bad-wrapper'};
+  if(payload.checksum!==simpleHash(JSON.stringify(payload.data)))
+    return {ok:false,code:'checksum'};
+  /* Counts: present and well-formed on wrapper and payload,
+     agreeing with each other and with the records carried
+     (compared on the migrated form, as restore does — the
+     pre-update copy counts its migrated records). If the
+     records are too damaged to migrate, restore's own
+     validation below names the specific defect instead. */
+  var countFields=['semesters','students','subjects','lectures'];
+  var countSets=[parsed.counts,payload.counts];
+  for(var cs=0;cs<countSets.length;cs++){
+    var counts=countSets[cs];
+    if(!counts||typeof counts!=='object'||Array.isArray(counts))
+      return {ok:false,code:'incomplete'};
+    for(var ci=0;ci<countFields.length;ci++){
+      var countValue=counts[countFields[ci]];
+      if(typeof countValue!=='number'||!isFinite(countValue)||
+         Math.floor(countValue)!==countValue||countValue<0)
+        return {ok:false,code:'incomplete'};
+      if(countValue!==parsed.counts[countFields[ci]])
+        return {ok:false,code:'counts'};
+    }
+  }
+  /* Counts vs records are compared in the restore handler AFTER
+     validateBackupData caps/validation and only then migration —
+     never migrate unvalidated hostile data just to count it. */
+  return {ok:true,backup:payload,format:'cabackup',
+    wrapperCounts:parsed.counts};
+}
+/* Packaging/QA surface: the format constants and round-trip
+   helpers, so native packaging can assert filename/MIME/magic
+   against the web layer instead of re-typing them. */
+window.__cabackup={magic:BACKUP_MAGIC,
+  formatVersion:BACKUP_FORMAT_VERSION,mime:BACKUP_MIME,
+  filename:backupFilename,buildText:buildBackupFileText,
+  parse:parseBackupFileText};
+/* Save backup = write the file, never share it. Chosen folder:
+   straight in via saveBackupToFolderAsync, verified readback,
+   then Last backup moves. No folder: an explicit choice —
+   choose a folder (then save) or Save to Downloads. Share is
+   the separate Share backup flow. Web preview: browser download. */

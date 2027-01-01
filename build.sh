@@ -4,9 +4,10 @@
 #           zipalign -> apksigner (if signing env vars are set).
 #
 # Usage: ./build.sh [source.html]
-#   DEFAULT (canonical, reproducible): no argument packages the
-#   bundled app/src/main/assets/index.html AS-IS. That asset is the
-#   single source of truth for releases.
+#   DEFAULT (canonical, reproducible): no argument assembles the
+#   web-src/ parts (tools/assemble-web.py, manifest order) into the
+#   packaged index.html. web-src/ is the source of truth on this
+#   branch; the committed asset must match it (--check in gate).
 #   LEGACY OPTIONAL IMPORT PATH ONLY: with a web export argument,
 #   patch_html.py adapts it into the build dir (the repo asset is
 #   never overwritten). patch_html.py refuses a stale export whose
@@ -18,7 +19,7 @@
 #   ANDROID_SDK_ROOT    Android SDK (or ANDROID_HOME; default ~/Android/Sdk)
 #   ANDROID_PLATFORM    default android-34
 #   BUILD_TOOLS_VERSION default 34.0.0
-#   OUTPUT_APK          default dist/Class-Attendance-v2.9.9-beta.apk
+#   OUTPUT_APK          default dist/Class-Attendance-v3.0.10.apk
 #   KEYSTORE_PATH, KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD
 #                       set all four to sign; unset = unsigned APK.
 #                       Never commit a keystore or passwords.
@@ -31,7 +32,7 @@ ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-34}"
 BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-34.0.0}"
 ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/$ANDROID_PLATFORM/android.jar"
 BT="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS_VERSION"
-OUT_APK="${OUTPUT_APK:-$PROJECT/dist/Class-Attendance-v2.9.9-beta.apk}"
+OUT_APK="${OUTPUT_APK:-$PROJECT/dist/Class-Attendance-v3.0.10.apk}"
 BUILD="$PROJECT/build"
 
 if [ -n "${JAVA_HOME:-}" ]; then
@@ -61,7 +62,7 @@ if [ -n "$SRC_HTML" ]; then
   echo "Canonical release builds package app/src/main/assets/index.html as-is." >&2
   python3 "$PROJECT/patch_html.py" "$SRC_HTML" "$BUILD/assets/index.html"
 else
-  cp "$PROJECT/app/src/main/assets/index.html" "$BUILD/assets/index.html"
+  python3 "$PROJECT/tools/assemble-web.py" --output "$BUILD/assets/index.html"
 fi
 
 # 1b. Asset guards (both paths): no preview dummy seed may ship, and
@@ -214,10 +215,18 @@ echo "Built: $OUT_APK"
 ls -lh "$OUT_APK"
 BADGING="$("$BT/aapt2" dump badging "$OUT_APK")"
 echo "$BADGING" | grep -E "package:|application-label:|sdkVersion|targetSdkVersion" || true
-# Zero-permission contract: no INTERNET, updater, notifications, etc.
-if echo "$BADGING" | grep -q "uses-permission"; then
-  echo "FAIL: APK declares a permission; Class Attendance is zero-permission." >&2
-  echo "$BADGING" | grep "uses-permission" >&2
+# Updater permission contract: exactly these five, nothing else.
+PERMISSIONS="$(echo "$BADGING" | sed -n "s/.*uses-permission: name='\([^']*\)'.*/\1/p" | sort)"
+EXPECTED_PERMISSIONS="$(printf '%s\n' \
+  android.permission.ACCESS_NETWORK_STATE \
+  android.permission.INTERNET \
+  android.permission.POST_NOTIFICATIONS \
+  android.permission.RECEIVE_BOOT_COMPLETED \
+  android.permission.REQUEST_INSTALL_PACKAGES | sort)"
+if [ "$PERMISSIONS" != "$EXPECTED_PERMISSIONS" ]; then
+  echo "FAIL: APK permissions differ from the updater allowlist." >&2
+  echo "Declared:" >&2; echo "$PERMISSIONS" >&2
+  echo "Expected:" >&2; echo "$EXPECTED_PERMISSIONS" >&2
   exit 1
 fi
-echo "Zero permissions verified."
+echo "Updater permission allowlist verified (5)."

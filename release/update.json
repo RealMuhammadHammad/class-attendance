@@ -1,14 +1,1 @@
-{
-  "app": "Class Attendance",
-  "package": "com.spark.crattendance",
-  "channel": "prerelease",
-  "versionName": "2.9.9-beta",
-  "versionCode": 80,
-  "apk": "Class-Attendance-v2.9.9-beta.apk",
-  "sizeBytes": 505527,
-  "sha256": "27a9f17ac8ce55501e365d335a6f04ec13e88031e3ead3cba7f773f96cc67988",
-  "minSdk": 21,
-  "targetSdk": 34,
-  "releaseUrl": "https://github.com/RealMuhammadHammad/class-attendance/releases/tag/v2.9.9-beta",
-  "notes": "Attendance Viewer defects 96-99 public beta candidate superseding v2.9.8-beta. Manual install; no in-app updater in this build."
-}
+{"apk": "Class-Attendance-v3.0.10.apk", "app": "cr-attendance", "changes": ["Writing starts at one clean place in grouped forms."], "channel": "stable", "crucial": false, "minSdk": 21, "notes": "Unpublished test candidate: defect 154 reopened on code105 phone verdict, placeholder winning-rule fix (one fix, one build), separated-files branch; not published. Spark phone verdict pending.", "package": "com.spark.crattendance", "releaseUrl": "https://github.com/RealMuhammadHammad/class-attendance/releases/tag/v3.0.10", "sha256": "c1658ed7578da7e8cb4ffba84f08b640bdd15394dcc0ea3ab8a7a4817af8a7ff", "sizeBytes": 591701, "targetSdk": 34, "versionCode": 106, "versionName": "3.0.10"}

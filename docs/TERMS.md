@@ -1,12 +1,32 @@
 # Terms of Use
 
-Class Attendance v2.9.9-beta. This mirrors the in-app Terms of
+Class Attendance v3.0.1. This mirrors the in-app Terms of
 Use (About). See also [PRIVACY.md](PRIVACY.md),
 [../LICENSE](../LICENSE) and [../SECURITY.md](../SECURITY.md).
 
-Class Attendance is a free public beta that works offline, with
-no account or online service. By using it, you accept these
+Class Attendance is free, with no account. Core attendance
+(marking, viewing, warnings, backup, Excel) works without
+internet. Internet is used only by the native updater to check
+GitHub for stable releases and download the verified update
+file; no student records are sent, and the WebView cannot
+network. The app requests exactly five Android permissions,
+all for the updater: INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and REQUEST_INSTALL_PACKAGES. By using it, you accept these
 terms.
+
+## Updates
+
+Update checks run daily in the background, including while
+the app is closed. Normal updates can be postponed with Later
+only (reminder in 3 days, no skip), and normal alerts can be
+turned off. A crucial safety update cannot be skipped: it
+still checks in the background, reminds daily and keeps its
+banner until it is installed. Marking, viewing, backup and
+export are never blocked by an update. Wi-Fi downloads automatically; mobile
+data asks first unless you allow it. Before installing, the
+app saves a fresh backup to your chosen folder (or Downloads
+if none is chosen) and verifies it; a failed verified backup
+blocks install. Android asks
+you to confirm every install.
 
 ## Your records, your responsibility
 
@@ -25,7 +45,7 @@ no university name, logo or endorsement — it is an independent
 maker project, and "university"/"CR" are generic workflow words
 only. It does not decide eligibility or teacher acceptance.
 
-## Beta, as-is
+## As-is
 
 The app is provided as-is. Features may change, and there is no
 guarantee of eligibility, teacher acceptance, error-free

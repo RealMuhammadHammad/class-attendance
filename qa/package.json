@@ -5,7 +5,13 @@
   "scripts": {
     "test": "node run-checks.js",
     "final": "node final-v299.js",
-    "viewer": "node viewer-regressions.js"
+    "viewer": "node viewer-regressions.js",
+    "updater": "node updater-regressions.js",
+    "backfill": "node backfill-pin-regressions.js",
+    "phone": "node phone-defects-regressions.js",
+    "gate": "node regression-gate.js",
+    "gate:all": "node regression-gate.js --suites",
+    "gate:release": "node regression-gate.js --release"
   },
   "dependencies": {
     "acorn": "^8.0.0",

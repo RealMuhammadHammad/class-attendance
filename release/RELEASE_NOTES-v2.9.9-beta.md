@@ -136,7 +136,7 @@ never AI, GPL-3.0-only.
 ## Install / update
 
 Download `Class-Attendance-v2.9.9-beta.apk` (505,527 bytes),
-verify SHA-256 `27a9f17ac8ce55501e365d335a6f04ec13e88031e3ead3cba7f773f96cc67988`, allow installs from your
+verify SHA-256 `f908a6d321bf38bc0c7ee7b310dd3116d8b15a8a5e9daebbd9b42649766e44f3`, allow installs from your
 browser/Files app, and install. Updating: save a `.cabackup`
 first, install **over** the old version, never uninstall first.
 No in-app updater in this build; manual install only.

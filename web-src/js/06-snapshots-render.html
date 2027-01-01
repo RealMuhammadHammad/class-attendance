@@ -1,0 +1,1399 @@
+function renderSnapshotOffer(){
+  var box=$('snapshotOffer'); if(!box) return;
+  if(!loadProblem&&integrityProblem){
+    var isnap=readSnapshots()[0];
+    var isnapCounts=isnap?snapshotCounts(isnap):null;
+    var ic=stateCounts(state);
+    box.innerHTML='<div class="notice warn" role="alert"><strong>Data check problem.</strong> '+
+      'The stored records ('+plural(ic.students,'student')+', '+plural(ic.subjects,'subject')+', '+plural(ic.lectures,'lecture')+') do not match their integrity checksum, '+
+      'so the copy on this device may be damaged or half-written. Nothing has been overwritten. '+
+      (isnap?'Restore the snapshot from <strong>'+esc(fmtDateTime(isnap.savedAt))+'</strong>'+(isnapCounts?' ('+plural(isnapCounts.lectures,'lecture')+')':'')+', restore a backup file, or — only if the records in the app look correct — keep them. '
+            :'Restore a backup file, or — only if the records in the app look correct — keep them. ')+
+      (isnap?'<button class="link-btn" type="button" id="integrityRestore">Restore snapshot</button>':'')+
+      '<button class="link-btn" type="button" data-action="goto-backup">Restore a backup</button>'+
+      '<button class="link-btn" type="button" id="integrityKeep">Records look right — keep them</button></div>';
+    var ir=$('integrityRestore');
+    if(ir) ir.onclick=function(){ confirmRestoreSnapshot(isnap.id); };
+    $('integrityKeep').onclick=function(){
+      integrityProblem=null; renderSnapshotOffer();
+      var ok=saveCommitted(false); /* re-establishes the checksum on the kept copy */
+      if(ok) toast('Records kept');
+      else toast('Not re-saved — save a backup','error');
+    };
+    return;
+  }
+  if(!loadProblem){ if(box.innerHTML) box.innerHTML=''; return; }
+  var snaps=readSnapshots();
+  if(!snaps.length){
+    box.innerHTML='<div class="notice warn" role="alert"><strong>'+
+      (loadProblem==='future'?'These records were saved by a newer version of the app.'
+        :'The stored records could not be read (they may be damaged).')+'</strong> '+
+      'Nothing has been overwritten. Restore a backup file if you have one, or start fresh. '+
+      '<button class="link-btn" type="button" data-action="goto-backup">Restore a backup</button>'+
+      '<button class="link-btn" type="button" id="snapshotOfferDismiss">Start fresh instead</button></div>';
+    $('snapshotOfferDismiss').onclick=function(){
+      confirmModal({title:'Start fresh?',ok:'Start fresh',danger:true,
+        body:'Empty app. The unreadable copy is replaced on the first save.',
+        onOk:function(){ loadProblem=null; renderSnapshotOffer(); }});
+    };
+    return;
+  }
+  var s=snaps[0];
+  var sCounts=snapshotCounts(s)||{students:0,subjects:0,lectures:0};
+  var what=loadProblem==='corrupt'?'The stored records could not be read (they may be damaged).'
+    :loadProblem==='missing'?'The stored records were not found on this device.'
+    :loadProblem==='future'?'These records were saved by a newer version of the app.'
+    :'The app opened with no records, but a safety snapshot exists.';
+  box.innerHTML='<div class="notice warn" role="alert"><strong>Your records may be recoverable.</strong> '+what+
+    ' A snapshot from <strong>'+esc(fmtDateTime(s.savedAt))+'</strong> holds '+plural(sCounts.students,'student')+', '+plural(sCounts.subjects,'subject')+
+    ' and '+plural(sCounts.lectures,'lecture')+'. Restore it before marking anything new. '+
+    '<button class="link-btn" type="button" id="snapshotOfferRestore">Restore snapshot</button>'+
+    '<button class="link-btn" type="button" id="snapshotOfferDismiss">Start fresh instead</button></div>';
+  $('snapshotOfferRestore').onclick=function(){ confirmRestoreSnapshot(s.id); };
+  $('snapshotOfferDismiss').onclick=function(){
+    confirmModal({title:'Start fresh?',ok:'Start fresh',danger:true,
+        body:'Empty app. The snapshot stays in Data status.',
+      onOk:function(){ loadProblem=null; renderSnapshotOffer(); }});
+  };
+}
+/* First-run checklist: the single setup guide, shown on Mark until
+   the class, subjects and a first confirmed backup all exist. */
+function renderReliabilityChecklist(){ renderFirstRun(); }
+function maybeOfferSnapshotRestore(){
+  renderSnapshotOffer();
+  if(!loadProblem&&!integrityProblem) return;
+  if(integrityProblem&&!loadProblem) return; /* banner carries the choices */
+  var snaps=readSnapshots();
+  if(!snaps.length) return;
+  var s=snaps[0];
+  var sCounts=snapshotCounts(s)||{students:0,subjects:0,lectures:0};
+  confirmModal({title:'Restore your records?',ok:'Restore snapshot',
+    body:'Snapshot <strong>'+esc(fmtDateTime(s.savedAt))+'</strong> · '+
+      plural(sCounts.students,'student')+' · '+plural(sCounts.subjects,'subject')+
+      ' · '+plural(sCounts.lectures,'lecture')+
+      '<br>Restore before marking anything new.',
+    cancel:'Not now',
+    onOk:function(){ confirmRestoreSnapshot(s.id); }});
+}
+
+/* ---------- lookups ---------- */
+function selectedSemester(){ return state.semesters.find(function(x){return x.id===state.selectedSemesterId;})||state.semesters[0]||null; }
+function currentSemester(){ return state.semesters.find(function(x){return x.id===state.currentSemesterId;})||selectedSemester(); }
+function isReadOnly(){ var sel=selectedSemester(); return !!sel && sel.id!==state.currentSemesterId; }
+function semesterStudents(){ var sel=selectedSemester(); return state.students.filter(function(s){return sel&&s.semesterId===sel.id;}); }
+function semesterSubjects(){ var sel=selectedSemester(); return state.subjects.filter(function(s){return sel&&s.semesterId===sel.id;}); }
+function semesterLectures(){ var sel=selectedSemester(); return state.lectures.filter(function(l){return sel&&l.semesterId===sel.id;}); }
+function semesterTimetable(){ var sel=selectedSemester(); return state.timetable.filter(function(t){return sel&&t.semesterId===sel.id;}); }
+
+/* ---------- timetable clash detection ----------
+   Two slots clash when they are on the same weekday, in the same
+   semester, and their times overlap. Identical times and partial
+   overlaps (9:00–10:00 vs 9:30–10:30) clash; back-to-back slots
+   (9:00–10:00 and 10:00–11:00) do not. A slot with no end time is
+   treated as a one-hour lecture for clash detection, so a missing
+   end can never hide an overlap. Clashes never block marking and
+   never delete or merge saved slots — they are warned about on
+   save and badged wherever the slot is shown. */
+var TT_DAY_SHORT=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+var TT_DAY_NAMES=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+function timeToMinutes(t){
+  var m=String(t||'').match(/^(\d{1,2}):(\d{2})/);
+  if(!m) return null;
+  var mins=(+m[1])*60+(+m[2]);
+  return (mins>=0&&mins<24*60)?mins:null;
+}
+function slotHasInvalidEnd(slot){
+  if(slot&&slot.invalidEnd) return true;
+  if(!slot||!slot.end) return false;
+  var s=timeToMinutes(slot.start), e=timeToMinutes(slot.end);
+  return s===null||e===null||e<=s;
+}
+function slotRange(slot){
+  var start=timeToMinutes(slot&&slot.start);
+  if(start===null) return null;
+  var end=timeToMinutes(slot&&slot.end);
+  if(end===null||end<=start) end=start+60;
+  return {start:start,end:end};
+}
+function slotsOverlap(a,b){
+  if(!a||!b||a.day!==b.day) return false;
+  var ra=slotRange(a), rb=slotRange(b);
+  if(!ra||!rb) return false;
+  return ra.start<rb.end && rb.start<ra.end;
+}
+function timetableConflicts(candidate,excludeId){
+  if(!candidate) return [];
+  var semId=candidate.semesterId||state.selectedSemesterId;
+  var own={};
+  (candidate.slotIds||[]).forEach(function(id){ own[id]=true; });
+  return state.timetable.filter(function(t){
+    return t.semesterId===semId && t.id!==excludeId && !own[t.id] &&
+      slotsOverlap(candidate,t);
+  }).sort(function(a,b){return (a.start||'').localeCompare(b.start||'');});
+}
+function clashPairs(entries){
+  var pairs=[];
+  for(var i=0;i<entries.length;i++){
+    for(var j=i+1;j<entries.length;j++){
+      if(slotsOverlap(entries[i],entries[j])) pairs.push([entries[i],entries[j]]);
+    }
+  }
+  return pairs;
+}
+function slotSubjectName(slot){
+  var sub=slot?subjectById(slot.subjectId):null;
+  if(sub) return subjectNameText(sub);
+  if(slot&&slot.subjectName) return slot.subjectName;
+  return '(subject removed)';
+}
+function slotTimeLabel(slot){
+  var label=TT_DAY_SHORT[slot.day]+' '+fmtTime(slot.start);
+  if(slot.end&&!slotHasInvalidEnd(slot)) label+='–'+fmtTime(slot.end);
+  else if(slot.end) label+='–'+fmtTime(slot.end)+' (end not after start)';
+  else label+=' (no end time set)';
+  return label;
+}
+function clashMinutesLabel(mins){
+  var h=Math.floor(mins/60), m=mins%60;
+  return fmtTime(String(h).padStart(2,'0')+':'+String(m).padStart(2,'0'));
+}
+function clashOverlapLabel(candidate,other){
+  var a=slotRange(candidate), b=slotRange(other);
+  if(!a||!b) return slotTimeLabel(candidate);
+  var start=Math.max(a.start,b.start), end=Math.min(a.end,b.end);
+  var s=clashMinutesLabel(start), e=clashMinutesLabel(end);
+  if(s.slice(-2)===e.slice(-2)) s=s.slice(0,-3);
+  return TT_DAY_SHORT[candidate.day]+' '+s+'–'+e;
+}
+function clashSpanLabel(candidate,other){
+  /* Subjects row range: earliest start to latest end of the two
+     kept slots (Fri 11:00 AM–12:30 PM). Edit-slot warnings use
+     clashOverlapLabel for the exact overlapping minutes. */
+  var a=slotRange(candidate), b=slotRange(other);
+  if(!a||!b) return slotTimeLabel(candidate);
+  var start=Math.min(a.start,b.start), end=Math.max(a.end,b.end);
+  var s=clashMinutesLabel(start), e=clashMinutesLabel(end);
+  if(s.slice(-2)===e.slice(-2)) s=s.slice(0,-3);
+  return TT_DAY_SHORT[candidate.day]+' '+s+'–'+e;
+}
+function clashText(candidate,other){
+  return slotSubjectName(candidate)+' overlaps '+
+    slotSubjectName(other)+' · '+clashOverlapLabel(candidate,other)+'.';
+}
+function clashDetailHTML(entry,hideBadge){
+  var conflicts=timetableConflicts(entry,entry.id);
+  var invalid=slotHasInvalidEnd(entry);
+  if(!conflicts.length&&!invalid) return '';
+  var html='<div class="clash-detail">';
+  if(conflicts.length) html+=(hideBadge?'':'<span class="plain-tag is-red">Slot clash</span> ')+'<span class="small">'+
+    conflicts.map(function(other){
+      return 'Overlaps '+esc(slotSubjectName(other))+' · '+
+        esc(clashOverlapLabel(entry,other));
+    }).join(' · ')+'</span>';
+  if(invalid) html+='<span class="plain-tag is-red">Check time</span> <span class="small">End before start.</span>';
+  return html+'</div>';
+}
+var STATUS_STUDENT_LABEL=Object.assign(Object.create(null),
+  {active:'Active',inactive:'Inactive',left:'Left',dropped:'Dropped',repeating:'Repeating',section:'Section changed'});
+/* Never return a raw restored status: unknown values read as
+   Inactive, matching coercion. Callers still esc() in HTML. */
+function studentStatusLabel(status){
+  return STATUS_STUDENT_LABEL[status]||'Inactive';
+}
+function activeStudents(){ return semesterStudents().filter(function(s){return s.status==='active';}).sort(function(a,b){return rollCmp(a.roll,b.roll)||naturalCmp(a.name,b.name);}); }
+function activeSubjects(){ return semesterSubjects().filter(function(s){return !s.archived;}).sort(function(a,b){return naturalCmp(a.name,b.name);}); }
+function studentById(id){ return state.students.find(function(s){return s.id===id;})||null; }
+function subjectById(id){ return state.subjects.find(function(s){return s.id===id;})||null; }
+/* One name per subject — short (PF) or long (Applications of
+   Information and Communication Technologies), exactly as the CR
+   typed it, displayed in full everywhere and never shortened,
+   acronymised or ellipsised. `name` is that one name on the
+   subject; lectures and slots snapshot it in `subjectName`. */
+function subjectNameText(sub){ return sub?String(sub.name||''):''; }
+function lectureNameText(lec){
+  if(!lec) return '';
+  var sub=subjectById(lec.subjectId);
+  if(sub) return subjectNameText(sub);
+  return String(lec.subjectName||'');
+}
+/* Canonical edit-form ownership: identity is directed by its home
+   record and shown read-only; an edit form only changes the
+   fields it owns. Subject identity (its one name, permanent
+   instructor, timetable) lives in Edit subject — Edit lecture
+   owns one occurrence (date, start/end, substitute instructor,
+   topic, cancellation reason) and Edit slot owns one weekly
+   slot (day, start/end). Neither re-picks its subject, so marks
+   or slots never silently transfer between subjects. Creating
+   forms (backfill, Mark extra, Add slot with no directing
+   subject) still choose a subject. */
+function subjectOwnerRowHTML(sub,fallbackName){
+  var name=sub?subjectNameText(sub):String(fallbackName||'');
+  return '<div class="edit-owner-group"><div class="edit-owner-row">'+
+    '<span class="edit-owner-label">Subject</span>'+
+    '<span class="edit-owner-main">'+
+    '<span class="edit-owner-name">'+esc(name||'—')+'</span>'+
+    '</span></div></div>';
+}
+function subjectSearchText(sub){
+  /* Same folding as Students search: case, accents and Urdu
+     letter variants, so the subject's one name or its instructor
+     — typed either way — lands on the same subject. */
+  return searchNorm((sub?sub.name:'')+' '+(sub?sub.instructor:''));
+}
+function lectureById(id){
+  if(draftLecture&&draftLecture.id===id) return draftLecture;
+  return state.lectures.find(function(l){return l.id===id;})||null;
+}
+function isDraftLecture(lec){ return !!lec&&!!draftLecture&&draftLecture.id===lec.id; }
+/* Defect 95: first real change commits the draft into records
+   inside the caller's transaction (caller snapshots state first,
+   then commitOrRollback). Until then it is in no list, count,
+   Excel, backup or snapshot. */
+/* Defect 120: no visible All present button in marking flow; recording zero-absentee lecture is a deliberate roster-menu action only. */
+function commitDraftLecture(lec){
+  if(!isDraftLecture(lec)) return false;
+  lec.marked=true;
+  state.lectures.push(lec);
+  state.settings.lastSubjectId=lec.subjectId;
+  if(lec.date<todayISO())
+    auditLectureTransition(null,deepCopy(lec),'backfill');
+  draftLecture=null;
+  return true;
+}
+function discardDraftLecture(lec){
+  if(isDraftLecture(lec)){ draftLecture=null; }
+}
+function restoreDraftAfterFailedSave(lec,before){
+  if(!lec||!before) return;
+  Object.keys(lec).forEach(function(k){ delete lec[k]; });
+  Object.keys(before).forEach(function(k){ lec[k]=before[k]; });
+  draftLecture=lec;
+}
+function sortedLectures(){
+  return semesterLectures().slice().sort(function(a,b){
+    return (b.date+a.time||'').localeCompare(a.date+b.time||'') || (b.createdAt||0)-(a.createdAt||0);
+  });
+}
+function studentsByN(){
+  var map={};
+  state.students.forEach(function(x){ map[x.n]=x; });
+  return map;
+}
+/* The ONE counted-status rule every total uses — lecture counters,
+   class summary, student view, warnings and Excel: cancelled
+   lectures count for nobody, lectures outside a student's
+   joined/left dates count for nobody (whatever exception was
+   recorded), medical-leave lectures are excused ('M', excluded
+   from the denominator), otherwise the stored/derived mark. */
+function countedStatus(lec,student){
+  if(!lec||lec.status==='cancelled') return null;
+  /* An existing/restored future held lecture counts for nobody
+     until its date arrives — stats, Warnings, ring, Atelligance
+     and Excel all read this one rule. */
+  if(lec.date>todayISO()) return null;
+  if(!eligibleOnDate(student,lec.date)) return null;
+  return statusIn(lec,student);
+}
+function isFutureDateStr(date){
+  return typeof date==='string'&&date>todayISO();
+}
+/* The one future-marking refusal, every path (hero, Lectures,
+   Other, Past, backfill, Edit, create, roster open, convert,
+   undo-cancel). Cancelled future lectures stay allowed. */
+function futureHeldBlocked(date,status){
+  if(status!=='cancelled'&&isFutureDateStr(date)){
+    toast("We don't believe in time travel. "+
+      "Future lectures can't be marked yet.",'error');
+    return true;
+  }
+  return false;
+}
+function lectureCounts(lec){
+  var c={P:0,A:0,M:0,unmarked:0,total:0};
+  if(lec.status==='cancelled'||lec.date>todayISO()) return c;
+  /* Same student set as the summary/Excel (sheetStudents: semester
+     roster plus non-hidden exception identities), same counted
+     rule — so the counter bar can never disagree with percentages.
+     Hidden (extra.hide) and ineligible exceptions are excluded. */
+  sheetStudents([lec],{from:'',to:''}).forEach(function(st){
+    var v=countedStatus(lec,st);
+    if(v==='P') c.P++;
+    else if(v==='A') c.A++;
+    else if(v==='M') c.M++;
+    else if(eligibleOnDate(st,lec.date)) c.unmarked++;
+  });
+  c.total=c.P+c.A;
+  return c;
+}
+/* Roster for a lecture: everyone who was on it (derived Present,
+   absent, blank, or an explicit exception), plus current active
+   students eligible on that date shown as "not marked" until tapped.
+   Roll/name shown are as of the lecture date (change history), with
+   any stored snapshot override winning. */
+function lectureRoster(lec){
+  var rows=[], seen={};
+  function pushRow(student,n,roll,name,status){
+    if(seen[n]) return;
+    seen[n]=true;
+    rows.push({id:student?student.id:'n'+n,n:n,roll:roll,name:name,status:status});
+  }
+  state.students.forEach(function(student){
+    if(student.semesterId!==lec.semesterId) return;
+    var n=student.n;
+    var hasException=(lec.absent||[]).indexOf(n)>=0||(lec.blank||[]).indexOf(n)>=0||
+      (lec.present||[]).indexOf(n)>=0||(lec.medical||[]).indexOf(n)>=0||(lec.extra&&lec.extra[n]);
+    var onRoster=eligibleOnDate(student,lec.date)&&
+      ((student.addedSeq||0)<=(lec.createdSeq||0)||student.status==='active');
+    /* A medical-leave period covering this lecture always shows its
+       locked M row, even retroactively. */
+    if(!hasException&&!onRoster&&!medicalLeaveOn(student,lec.date)) return;
+    var extra=lec.extra&&lec.extra[n];
+    var display=(extra&&(extra.roll||extra.name))
+      ? {roll:extra.roll,name:extra.name} : nameRollAt(student,lec.date);
+    pushRow(student,n,display.roll,display.name,statusIn(lec,student));
+  });
+  var byN=studentsByN();
+  Object.keys(lec.extra||{}).forEach(function(key){
+    var n=+key, extra=lec.extra[key];
+    if(seen[n]||extra.hide) return;
+    var student=byN[n]||null;
+    var status=student?statusIn(lec,student)
+      :(lec.medical||[]).indexOf(n)>=0?'M'
+      :(lec.absent||[]).indexOf(n)>=0?'A'
+      :(lec.present||[]).indexOf(n)>=0?'P':null;
+    pushRow(student,n,extra.roll||(student?student.roll:''),
+      extra.name||(student?student.name:''),status);
+  });
+  rows.sort(function(a,b){return rollCmp(a.roll,b.roll)||naturalCmp(a.name,b.name);});
+  return rows;
+}
+/* Exception adjustment: make `student`'s status in `lec` exactly
+   `desired` (P/A/null) under the lecture's current date/eligibility,
+   storing only the exception needed. */
+function setLectureStatus(lec,student,desired,keepMedical){
+  var n=student.n;
+  lectureLists(lec);
+  ['absent','blank','skip','present'].forEach(function(k){
+    lec[k]=lec[k].filter(function(x){return x!==n;});
+  });
+  if(!keepMedical) lec.medical=lec.medical.filter(function(x){return x!==n;});
+  if(desired==='A') lec.absent.push(n);
+  else if(desired==='P'){
+    if(!derivedCandidate(lec,student)) lec.present.push(n);
+  }else if(derivedCandidate(lec,student)){
+    lec.skip.push(n);
+  }
+  trimLecture(lec);
+}
+/* Changing a lecture's date or a student's joined/left dates must
+   never silently change past marks: statuses are preserved by
+   re-encoding exceptions under the new eligibility. (Excel's
+   eligibility gate still applies exactly as before.) */
+function preserveLectureStatuses(lec,newDate){
+  if(!newDate||newDate===lec.date) return;
+  var before={};
+  state.students.forEach(function(student){
+    if(student.semesterId===lec.semesterId) before[student.n]=rawStatusIn(lec,student);
+  });
+  lec.date=newDate;
+  state.students.forEach(function(student){
+    if(student.semesterId!==lec.semesterId) return;
+    if(rawStatusIn(lec,student)!==before[student.n])
+      setLectureStatus(lec,student,before[student.n],true);
+  });
+}
+function preserveStudentStatuses(student,mutate){
+  var lectures=state.lectures.filter(function(l){return l.semesterId===student.semesterId;});
+  var before=lectures.map(function(l){return rawStatusIn(l,student);});
+  mutate();
+  lectures.forEach(function(l,i){
+    if(rawStatusIn(l,student)!==before[i]) setLectureStatus(l,student,before[i],true);
+  });
+}
+/* ---------- universal edit-lock + change log ----------
+   Every lecture is treated the same — no student is singled out.
+   Initial marking is free: a lecture being marked for the first time
+   (today's class, or a backfilled past lecture still open from its
+   creation) can be tapped freely and those taps are not logged.
+   Leaving the roster finishes the lecture (finalisedAt); from then
+   on — and for any lecture dated before today — changing marks,
+   details, or cancelling/converting/deleting it asks for the PIN
+   again (one entry unlocks edits for 5 minutes), or, with no PIN
+   set, asks to set one or explicitly continue. Every such change,
+   plus every cancellation, conversion, deletion and day off, is
+   written to state.changeLog (newest last, capped at 1000, included
+   in backups) and shown under More, then Data status, then Change log. Excel
+   always shows exactly the app records — the log never alters marks. */
+function isLectureProtected(lec){
+  if(!lec) return false;
+  if(lec.id===initialLectureId&&lec.id===currentLectureId) return false;
+  return !!lec.finalisedAt||lec.date<todayISO();
+}
+function editUnlocked(){ return Date.now()<editUnlockUntil; }
+function grantEditUnlock(){ editUnlockUntil=Date.now()+5*60*1000; }
+/* Gate one edit action. `lectures` is a lecture or list; the action
+   runs at once when none of them is protected or the 5-minute edit
+   session is live, otherwise after a correct PIN (or, with no PIN,
+   after setting one or explicitly continuing). Cancelling the
+   prompt changes nothing. */
+/* Retroactive-change gate: medical periods, student status /
+   joined / left / reactivate / archive / delete that rewrite
+   counted past lectures, change active membership (immediate,
+   even with a future effective date), or take effect today/past
+   ask for the edit PIN when one is set. Truly inert future-only
+   non-active relabels and no-PIN devices behave exactly as
+   before. Reuses the PIN modal, throttle and forgot flow via a
+   synthetic protected lecture. */
+function studentHasCountedPast(student){
+  return state.lectures.some(function(l){
+    return l.semesterId===student.semesterId&&
+      l.status!=='cancelled'&&l.date<=todayISO()&&
+      statusIn(l,student)!==null;
+  });
+}
+/* Status-change PIN gate. Membership is immediate even when the
+   effective date is future: Active -> Left tomorrow removes the
+   student from Warnings, the active list and today/backfill skip
+   lists at once, and Left (future) -> Active restores them at
+   once — so every active <-> non-active transition gates,
+   whatever the dates. Within non-active, rewriting a status
+   whose old effective date is today/past (or unknown) is
+   retroactive whatever the new status/date is — Left yesterday
+   -> Dropped tomorrow gates — and a new non-active status
+   effective today/past gates. The one ungated case is truly
+   inert: non-active -> non-active with BOTH dates future
+   (Left tomorrow -> Dropped next week): membership, Warnings,
+   skip lists and every counted past lecture are unchanged,
+   because both left dates sit after today. */
+function statusChangeNeedsPin(oldStatus,oldDate,newStatus,newDate){
+  var today=todayISO();
+  if(oldStatus&&newStatus&&
+     (oldStatus==='active')!==(newStatus==='active'))
+    return true;
+  if(oldStatus&&oldStatus!=='active'&&(!oldDate||oldDate<=today))
+    return true;
+  if(newStatus&&newStatus!=='active'&&newDate&&newDate<=today)
+    return true;
+  return false;
+}
+function requireRetroPin(label,needsGate,proceed,onCancel){
+  if(!needsGate||!state.settings.pinHash){ proceed(); return; }
+  requireEditUnlock({date:'2000-01-01',finalisedAt:1},label,
+    proceed,onCancel);
+}
+function requireEditUnlock(lectures,label,proceed,onCancel){
+  var list=(Array.isArray(lectures)?lectures:[lectures])
+    .filter(function(l){ return isLectureProtected(l); });
+  if(!list.length){ proceed(); return; }
+  if(editUnlocked()){ grantEditUnlock(); proceed(); return; }
+  var what=label||'edit this finished lecture';
+  if(state.settings.pinHash){
+    openModal('<h2 id="modalTitle">Edit PIN to '+esc(what)+'</h2>'+
+      '<p class="muted" style="margin-bottom:14px">Unlocks edits for 5 minutes.</p>'+
+      '<div class="field"><label for="editPinInput">Edit PIN</label>'+
+      '<input type="password" id="editPinInput" inputmode="numeric" maxlength="6" autocomplete="off"></div>'+
+      '<p class="small" id="editPinError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+      '<div style="margin:-4px 0 6px"><button class="link-btn" type="button" id="editPinForgot">Forgot PIN?</button></div>'+
+      '<div class="actions"><button class="btn" type="button" id="editPinCancel">Cancel</button>'+
+      '<button class="btn primary" type="button" id="editPinOk">Unlock &amp; continue</button></div>');
+    markConfirmSheet();
+    var tryEditPin=function(){
+      if(typeof lockWaitSeconds==='function'&&lockWaitSeconds()>0){
+        startThrottleCountdown('editPinError',['editPinOk']); return;
+      }
+      verifyPinValue($('editPinInput').value).then(function(ok){
+        if(ok){
+          clearLockFailures();
+          grantEditUnlock();
+          closeModal();
+          proceed();
+        }else{
+          haptic('error');
+          recordLockFailure();
+          var input=$('editPinInput'); if(input) input.value='';
+          if(lockWaitSeconds()>0) startThrottleCountdown('editPinError',['editPinOk']);
+          else $('editPinError').textContent='Incorrect PIN.';
+          if(input) input.focus();
+        }
+      });
+    };
+    $('editPinCancel').onclick=function(){
+      closeModal(); if(onCancel) onCancel();
+    };
+    $('editPinForgot').onclick=function(){
+      forgotPinModal(function(){ grantEditUnlock(); proceed(); },
+        onCancel);
+    };
+    $('editPinOk').onclick=tryEditPin;
+    $('editPinInput').addEventListener('keydown',function(e){
+      if(e.key==='Enter') tryEditPin();
+    });
+    if(typeof startThrottleCountdown==='function')
+      startThrottleCountdown('editPinError',['editPinOk']);
+    setTimeout(function(){ var i=$('editPinInput'); if(i) i.focus(); },60);
+    return;
+  }
+  openModal('<h2 id="modalTitle">Editing a finished lecture</h2>'+
+    '<p class="muted" style="margin-bottom:14px">No edit PIN set yet.</p>'+
+    '<div class="actions"><button class="btn" type="button" id="editNoPinCancel">Cancel</button>'+
+    '<button class="btn" type="button" id="editNoPinContinue">Continue without PIN</button>'+
+    '<button class="btn primary" type="button" id="editNoPinSet">Set an edit PIN</button></div>');
+  markConfirmSheet();
+  $('editNoPinCancel').onclick=function(){
+    closeModal(); if(onCancel) onCancel();
+  };
+  $('editNoPinContinue').onclick=function(){
+    grantEditUnlock(); closeModal(); proceed();
+  };
+  $('editNoPinSet').onclick=function(){
+    pinModal('set',function(){ grantEditUnlock(); proceed(); },
+      null,onCancel);
+  };
+}
+function changeLogList(){
+  if(!Array.isArray(state.changeLog)) state.changeLog=[];
+  return state.changeLog;
+}
+function auditEntry(fields){
+  var entry={id:uid(),at:Date.now(),kind:fields.kind,via:fields.via||'edit',
+    lectureId:fields.lectureId||'',semesterId:fields.semesterId||'',
+    subject:fields.subject||'',date:fields.date||'',time:fields.time||'',
+    roll:fields.roll||'',name:fields.name||'',
+    from:fields.from||null,to:fields.to||null,detail:fields.detail||''};
+  var log=changeLogList();
+  log.push(entry);
+  while(log.length>1000) log.shift();
+  return entry;
+}
+function auditLectureFields(lec){
+  return {lectureId:lec.id,semesterId:lec.semesterId||'',
+    subject:lec.subjectName||'',date:lec.date||'',time:lec.time||''};
+}
+function lectureMarkCounts(lec){
+  var c={P:0,A:0,M:0};
+  lectureRoster(lec).forEach(function(r){
+    if(r.status==='P') c.P++; else if(r.status==='A') c.A++;
+    else if(r.status==='M') c.M++;
+  });
+  return c;
+}
+function countsDetail(lec){
+  var c=lectureMarkCounts(lec);
+  return c.P+' present, '+c.A+' absent'+(c.M?', '+c.M+' medical':'');
+}
+/* Per-student mark changes between two copies of one held lecture. */
+function auditMarkDiff(before,after,via){
+  var beforeRows={},afterRows={};
+  lectureRoster(before).forEach(function(r){ beforeRows[r.n]=r; });
+  lectureRoster(after).forEach(function(r){ afterRows[r.n]=r; });
+  var seen={};
+  Object.keys(beforeRows).concat(Object.keys(afterRows)).forEach(function(n){
+    if(seen[n]) return; seen[n]=true;
+    var b=beforeRows[n],a=afterRows[n];
+    var from=b?b.status:null,to=a?a.status:null;
+    if(from===to) return;
+    var row=a||b;
+    var fields=auditLectureFields(after);
+    fields.kind='mark'; fields.via=via;
+    fields.roll=row.roll; fields.name=row.name;
+    fields.from=from; fields.to=to;
+    auditEntry(fields);
+  });
+}
+/* One lecture-level transition: creation as cancelled, cancellation,
+   conversion back to held, deletion, or an undo of any of those.
+   Held to held mark changes are logged per student when the lecture
+   was protected (or became protected); initial marking never is. */
+function auditLectureTransition(before,after,via){
+  if(!before&&!after) return;
+  if(!before){
+    if(after.status==='cancelled'){
+      var created=auditLectureFields(after);
+      created.kind=via==='undo'?'undo':'cancel'; created.via=via;
+      created.detail=(via==='undo'
+        ? 'Cancelled lecture restored by undo'
+        : via==='backfill'
+        ? 'Missed past lecture recorded as cancelled'
+        : 'Lecture recorded as cancelled')+
+        (after.cancelReason?' — '+after.cancelReason:'');
+      auditEntry(created);
+    }else if(via==='backfill'){
+      var backfilled=auditLectureFields(after);
+      backfilled.kind='lecture-created'; backfilled.via=via;
+      backfilled.detail='Missed past lecture recorded';
+      auditEntry(backfilled);
+    }else if(via==='undo'){
+      var restored=auditLectureFields(after);
+      restored.kind='undo'; restored.via=via;
+      restored.detail='Deleted lecture restored by undo ('+countsDetail(after)+')';
+      auditEntry(restored);
+    }
+    return;
+  }
+  if(!after){
+    var removed=auditLectureFields(before);
+    removed.kind=via==='undo'?'undo':'delete'; removed.via=via;
+    removed.detail=(before.status==='cancelled'
+      ? 'Cancelled lecture '+(via==='undo'?'removed by undo':'deleted')
+      : 'Lecture '+(via==='undo'?'removed by undo':'deleted')+
+        ' ('+countsDetail(before)+')');
+    auditEntry(removed);
+    return;
+  }
+  var wasCancelled=before.status==='cancelled';
+  var isCancelled=after.status==='cancelled';
+  if(wasCancelled!==isCancelled){
+    var fields=auditLectureFields(after);
+    fields.via=via;
+    if(isCancelled){
+      fields.kind=via==='day-off'?'day-off':'cancel';
+      fields.detail='Lecture cancelled'+
+        (after.cancelReason?' — '+after.cancelReason:'')+
+        ' (marks kept inside: '+countsDetail(after)+')';
+    }else{
+      fields.kind='convert';
+      fields.detail='Cancelled lecture converted back to held ('+
+        countsDetail(after)+')';
+    }
+    auditEntry(fields);
+    return;
+  }
+  if(isCancelled){
+    if(via==='day-off'&&(before.cancelReason||'')!==(after.cancelReason||'')){
+      var dayOff=auditLectureFields(after);
+      dayOff.kind='day-off'; dayOff.via=via;
+      dayOff.detail='Already-cancelled lecture included in whole day off'+
+        (after.cancelReason?' — '+after.cancelReason:'');
+      auditEntry(dayOff);
+    }
+    return;
+  }
+  if(isLectureProtected(before)||isLectureProtected(after))
+    auditMarkDiff(before,after,via);
+}
+/* Finishing a lecture: leaving its roster stamps finalisedAt, after
+   which edits are PIN-gated and logged. Idempotent. */
+function finaliseLecture(lec){
+  if(!lec) return false;
+  if(loadProblem||integrityProblem) return false; /* recovery first */
+  if(initialLectureId===lec.id) initialLectureId=null;
+  /* Archived semesters stay byte-for-byte read-only: their lectures
+     are already protected by their past dates. */
+  if(lec.semesterId&&state.currentSemesterId&&
+     lec.semesterId!==state.currentSemesterId) return false;
+  if(lec.finalisedAt) return false;
+  lec.finalisedAt=Date.now();
+  return true;
+}
+function nextSeq(){
+  state.settings.seq=(state.settings.seq||0)+1;
+  return state.settings.seq;
+}
+function stampNewStudent(obj){
+  var n=state.settings.nextStudentN||1;
+  state.settings.nextStudentN=n+1;
+  obj.n=n; obj.addedSeq=nextSeq();
+  return obj;
+}
+function initialSkip(semesterId,date){
+  return state.students.filter(function(student){
+    return student.semesterId===semesterId&&student.status!=='active'&&
+      eligibleOnDate(student,date);
+  }).map(function(student){return student.n;});
+}
+
+/* ---------- secret fields: PIN / recovery-answer eye toggle ----------
+   Every password field in a sheet (unlock gate, set/change/confirm/
+   remove PIN, recovery answers, forgot-PIN answers) gets a bare
+   eye toggle inside its right edge. Default hidden; hidden shows
+   the eye (tap to show), visible shows eye.slash (tap to hide).
+   Toggling touches only that field, keeps its value, focus and
+   caret, and buzzes a tick. A shown secret auto-hides on blur
+   (unless focus is moving to its own eye), on any submit tap or
+   Enter in the sheet, when the sheet closes, and after 10 seconds
+   visible. Visible state lives only in the DOM/timer — never
+   persisted, logged, toasted or put in diagnostics. PIN fields
+   keep inputmode=numeric and autocomplete=off throughout: only
+   the type flips between password and text. */
+var SECRET_EYE_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 12c2.2-3.6 5.4-5.5 9.5-5.5s7.3 1.9 9.5 5.5c-2.2 3.6-5.4 5.5-9.5 5.5S4.7 15.6 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+var SECRET_EYE_SLASH_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 12c2.2-3.6 5.4-5.5 9.5-5.5s7.3 1.9 9.5 5.5c-2.2 3.6-5.4 5.5-9.5 5.5S4.7 15.6 2.5 12Z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>';
+function secretKind(input){
+  return (input.getAttribute('inputmode')==='numeric'||
+          /pin/i.test(input.id||''))?'PIN':'answer';
+}
+function hideSecret(input){
+  if(!input) return;
+  if(input._secretTimer){ clearTimeout(input._secretTimer); input._secretTimer=null; }
+  if(input.type!=='password') input.type='password';
+  var btn=input._secretEye;
+  if(btn){
+    btn.innerHTML=SECRET_EYE_SVG;
+    btn.setAttribute('aria-pressed','false');
+    btn.setAttribute('aria-label','Show '+secretKind(input));
+  }
+}
+function showSecret(input){
+  var btn=input._secretEye;
+  input.type='text';
+  if(btn){
+    btn.innerHTML=SECRET_EYE_SLASH_SVG;
+    btn.setAttribute('aria-pressed','true');
+    btn.setAttribute('aria-label','Hide '+secretKind(input));
+  }
+  if(input._secretTimer) clearTimeout(input._secretTimer);
+  input._secretTimer=setTimeout(function(){ hideSecret(input); },10000);
+}
+function hideAllSecrets(root){
+  (root||document).querySelectorAll('input[data-secret-enhanced]')
+    .forEach(function(input){ hideSecret(input); });
+}
+function enhanceSecretFields(root){
+  if(!root) return;
+  root.querySelectorAll('input[type=password]').forEach(function(input){
+    if(input.dataset.secretEnhanced) return;
+    input.dataset.secretEnhanced='1';
+    input.setAttribute('autocomplete','off');
+    var wrap=document.createElement('span');
+    wrap.className='secret-wrap';
+    input.parentNode.insertBefore(wrap,input);
+    wrap.appendChild(input);
+    var btn=document.createElement('button');
+    btn.type='button';
+    btn.className='secret-eye';
+    btn.setAttribute('aria-pressed','false');
+    btn.setAttribute('aria-label','Show '+secretKind(input));
+    btn.innerHTML=SECRET_EYE_SVG;
+    wrap.appendChild(btn);
+    input._secretEye=btn;
+    /* Keep focus (and the keyboard) in the field on tap; keyboard
+       activation still arrives as a click with focus on the eye. */
+    btn.addEventListener('pointerdown',function(e){ e.preventDefault(); });
+    btn.addEventListener('mousedown',function(e){ e.preventDefault(); });
+    btn.addEventListener('click',function(){
+      var wasFocused=document.activeElement===input||
+                     document.activeElement===btn;
+      var start=null,end=null;
+      try{ start=input.selectionStart; end=input.selectionEnd; }catch(e){}
+      if(input.type==='password') showSecret(input);
+      else hideSecret(input);
+      if(typeof haptic==='function') haptic('tick');
+      if(wasFocused){
+        input.focus();
+        try{
+          if(start!==null) input.setSelectionRange(start,end);
+        }catch(e){}
+      }
+    });
+    input.addEventListener('blur',function(e){
+      if(e.relatedTarget===btn) return;
+      hideSecret(input);
+    });
+  });
+  if(!root._secretSubmitGuard){
+    root._secretSubmitGuard=true;
+    /* Any submit tap (or Enter) in the sheet re-hides first; the
+       capture phase runs before the sheet's own handlers read the
+       value, and flipping type never changes the value. */
+    root.addEventListener('click',function(e){
+      var btn=e.target.closest?e.target.closest('button'):null;
+      if(btn&&!btn.classList.contains('secret-eye')) hideAllSecrets(root);
+    },true);
+    root.addEventListener('keydown',function(e){
+      if(e.key==='Enter') hideAllSecrets(root);
+    },true);
+  }
+}
+
+/* ---------- modal ---------- */
+var modalOnClose=null;
+var modalReturn=null; /* page behind the sheet: scroll + focus */
+/* Dirty-form guard + draft store (UX state contract): an edited
+   form registers guardModalForm(key,collect). Backdrop tap,
+   Escape and Android/browser Back are accidental closes — with
+   unsaved changes they ask Keep editing / Discard over the
+   untouched form; explicit Cancel/Save close as before. The
+   draft is captured into formDrafts on sheet replacement and
+   on persist, so process death refills the form on reopen;
+   explicit Cancel/Save/Discard clears it. PIN/secret fields
+   never register a guard, so secrets are never captured. */
+var modalGuard=null;
+var modalReturnFn=null; /* accidental close returns to parent sheet */
+var formDrafts={};
+function guardModalForm(key,collect,initial,onReturn){
+  /* initial = saved values; a refilled draft differs from them,
+     so it still counts as unsaved until Save/Cancel/Discard. */
+  try{ modalGuard={key:key,collect:collect,
+    initial:JSON.stringify(initial!==undefined?initial:collect())}; }
+  catch(e){ modalGuard=null; }
+  if(onReturn) modalReturnFn=onReturn;
+}
+function setModalReturn(fn){ modalReturnFn=fn||null; }
+function modalFormDirty(){
+  if(!modalGuard) return false;
+  try{ return JSON.stringify(modalGuard.collect())!==
+    modalGuard.initial; }
+  catch(e){ return false; }
+}
+function captureModalGuardDraft(){
+  if(!modalGuard) return;
+  try{ formDrafts[modalGuard.key]=modalGuard.collect(); }
+  catch(e){}
+}
+function hideDiscardGuard(){
+  var g=$('modalDiscardGuard');
+  if(g) g.hidden=true;
+}
+function discardGuardOpen(){
+  var g=$('modalDiscardGuard');
+  return !!(g&&!g.hidden);
+}
+function showDiscardGuard(){
+  var backdrop=$('modalBackdrop'), g=$('modalDiscardGuard');
+  if(!g){
+    g=document.createElement('div');
+    g.id='modalDiscardGuard'; g.className='modal-discard';
+    g.setAttribute('role','alertdialog');
+    g.setAttribute('aria-labelledby','modalDiscardTitle');
+    g.innerHTML='<div class="modal-discard-card">'+
+      '<h2 id="modalDiscardTitle">Discard changes?</h2>'+
+      '<p>Unsaved changes in this form will be lost.</p>'+
+      '<div class="actions">'+
+      '<button class="btn" type="button" id="modalDiscardKeep">'+
+      'Keep editing</button>'+
+      '<button class="btn danger" type="button" '+
+      'id="modalDiscardYes">Discard</button></div></div>';
+    backdrop.appendChild(g);
+    g.addEventListener('click',function(e){
+      if(e.target===g) hideDiscardGuard();
+    });
+    $('modalDiscardKeep').onclick=function(){
+      hideDiscardGuard();
+      var first=$('modalBox').querySelector(
+        'input,textarea,button.picker-field');
+      if(first) focusWithoutScroll(first);
+    };
+    $('modalDiscardYes').onclick=function(){
+      hideDiscardGuard();
+      var ret=modalReturnFn; modalReturnFn=null;
+      closeModal();
+      if(ret) ret();
+    };
+  }
+  g.hidden=false;
+  var keep=$('modalDiscardKeep');
+  if(keep) setTimeout(function(){ focusWithoutScroll(keep); },30);
+}
+/* Accidental close path: backdrop, Escape, Android/browser
+   Back. One press, one layer: guard first, then the sheet. */
+function closeModalAccidental(){
+  if(discardGuardOpen()){ hideDiscardGuard(); return; }
+  if(modalFormDirty()){ showDiscardGuard(); return; }
+  var ret=modalReturnFn; modalReturnFn=null;
+  closeModal();
+  if(ret) ret();
+}
+/* The backfill panel is a live node moved into the modal, not
+   markup: replacing modalBox content (subject picker over the
+   backfill sheet, or closing the sheet) must park it back in
+   #setupCard first, or the node — and every field in it — is
+   destroyed and the next backfill/extra sheet breaks. */
+function rescueBackfillPanel(){
+  var panel=$('backfillPanel'), box=$('modalBox');
+  if(panel&&box&&box.contains(panel)&&typeof parkBackfill==='function')
+    parkBackfill();
+}
+function openModal(html,opts){
+  opts=opts||{};
+  $('modalBackdrop').classList.remove('first-start-open');
+  var replacing=$('modalBackdrop').classList.contains('open');
+  var keepSheetScroll=replacing&&opts.preserveScroll
+    ?$('modalBox').scrollTop:null;
+  /* A guarded form replaced by another sheet (confirm over a
+     form) keeps its draft for reopen; the new sheet registers
+     its own guard/onClose or none — never a stale one. */
+  if(replacing) captureModalGuardDraft();
+  modalGuard=null; modalOnClose=null; modalReturnFn=null;
+  hideDiscardGuard();
+  /* First sheet captures the page behind it; a sheet replacing a
+     sheet (picker over backfill, confirm over menu) keeps the
+     original origin. Closing restores scroll + focus exactly. */
+  if(!replacing&&
+     typeof captureMainScroll==='function'){
+    var popupEl=(typeof openPopupName!=='undefined'&&openPopupName)
+      ?$('popup-'+openPopupName):null;
+    var popupBody=popupEl?popupEl.querySelector('.popup-body'):null;
+    modalReturn={focus:document.activeElement,
+      main:captureMainScroll(document.activeElement,
+        document.getElementById('view-'+
+          (typeof currentView!=='undefined'?currentView:'mark'))),
+      popupBody:popupBody,
+      popup:popupBody?capturePopupBodyScroll(popupBody,
+        document.activeElement):null};
+  }
+  revealChrome(); /* chrome is back when the dialog closes */
+  rescueBackfillPanel();
+  $('modalBox').className='modal'; /* drop per-sheet classes/hooks */
+  $('modalBox')._addStudentsMode=null;
+  $('modalBox').innerHTML=html;
+  /* Help sheets carry an aria-label instead of a duplicate
+     visible title; titled sheets restore the labelledby. */
+  if($('modalBox').querySelector('#modalTitle')){
+    $('modalBackdrop').setAttribute('aria-labelledby','modalTitle');
+    $('modalBackdrop').removeAttribute('aria-label');
+  }
+  /* Paired-action law: Cancel/Back neutral LEFT, primary or
+     destructive RIGHT, side by side at equal size — never a
+     left-aligned primary stacked over a centred Cancel. A third
+     action becomes a full-width secondary above the pair; a
+     single action stays full width. Reordering nodes keeps ids
+     and the handlers wired after openModal returns. Action-sheet
+     menus (.sheet-actions + separate Cancel) are not pairs and
+     keep their grouped-row structure. */
+  $('modalBox').querySelectorAll('.actions').forEach(function(actions){
+    var btns=Array.prototype.filter.call(actions.children,function(el){
+      return el.classList&&el.classList.contains('btn');
+    });
+    if(!btns.length) return;
+    function labelOf(b){ return b.textContent.trim(); }
+    function isNeutral(b){
+      return /^(Cancel|Close|Back)$/.test(labelOf(b));
+    }
+    function isLead(b){
+      return b.classList.contains('primary')||
+        b.classList.contains('danger');
+    }
+    var neutral=btns.filter(isNeutral)[0]||null;
+    var lead=btns.filter(isLead)[0]||null;
+    var rest=btns.filter(function(b){ return b!==neutral&&b!==lead; });
+    var ordered;
+    if(btns.length===1){
+      actions.classList.add('is-single'); ordered=btns;
+    }else if(btns.length===2){
+      actions.classList.add('is-pair');
+      ordered=neutral&&lead?[neutral,lead]
+        :neutral?[neutral].concat(rest)
+        :lead?rest.concat([lead]):btns;
+    }else{
+      actions.classList.add('is-triple');
+      ordered=rest.concat(neutral?[neutral]:[],lead?[lead]:[]);
+      if(!neutral&&rest.length>1){
+        /* No Cancel: last secondary pairs left of the lead. */
+        ordered=rest.slice(0,-1).concat([rest[rest.length-1]],
+          lead?[lead]:[]);
+      }
+    }
+    ordered.forEach(function(b){ actions.appendChild(b); });
+  });
+  enhanceSecretFields($('modalBox'));
+  if(window.initPickers) initPickers($('modalBox'));
+  $('modalBackdrop').classList.add('open');
+  document.body.classList.add('modal-open');
+  if(typeof pendingToast!=='undefined') pendingToast=null;
+  /* Same-sheet re-render (calendar add/delete break, validation)
+     holds the sheet scroll; a new sheet starts at its top. */
+  $('modalBox').scrollTop=keepSheetScroll||0;
+  if(opts.noFocus) return;
+  /* Focus: caller's target, else first field, else the neutral
+     Cancel/Close/Back, else first non-destructive button — a
+     destructive action is never the keyboard's first stop. */
+  var focusEl=null;
+  if(opts.focus)
+    focusEl=typeof opts.focus==='string'?$(opts.focus):opts.focus;
+  if(!focusEl)
+    focusEl=$('modalBox').querySelector(
+      'input:not([type=hidden]),textarea,button.picker-field');
+  if(!focusEl){
+    var btns=$('modalBox').querySelectorAll('button:not([disabled])');
+    for(var i=0;i<btns.length&&!focusEl;i++)
+      if(/^(Cancel|Close|Back)$/.test(btns[i].textContent.trim()))
+        focusEl=btns[i];
+    for(var j=0;j<btns.length&&!focusEl;j++)
+      if(!btns[j].classList.contains('danger')) focusEl=btns[j];
+  }
+  if(focusEl) setTimeout(function(){
+    if(!focusEl.isConnected) return;
+    if(typeof focusWithoutScroll==='function')
+      focusWithoutScroll(focusEl);
+    else focusEl.focus();
+  },50);
+}
+function closeModal(){
+  /* Explicit close (Cancel/Save/Discard): the form draft is
+     settled — never refilled on the next open. */
+  if(modalGuard){ delete formDrafts[modalGuard.key]; modalGuard=null; }
+  modalReturnFn=null;
+  hideDiscardGuard();
+  hideAllSecrets($('modalBox')); /* sheet close re-hides + clears timers */
+  rescueBackfillPanel(); /* before the wipe below destroys it */
+  document.body.classList.remove('modal-open');
+  $('modalBackdrop').classList.remove('open');
+  $('modalBackdrop').classList.remove('first-start-open');
+  $('modalBox').className='modal';
+  $('modalBox')._addStudentsMode=null;
+  $('modalBox').innerHTML='';
+  var ret=modalReturn; modalReturn=null;
+  if(ret&&typeof restoreMainScroll==='function'){
+    if(ret.popupBody&&ret.popup)
+      restorePopupBodyScroll(ret.popupBody,ret.popup);
+    restoreMainScroll(ret.main);
+    if(ret.focus&&ret.focus.isConnected)
+      focusWithoutScroll(ret.focus);
+  }
+  if(modalOnClose){ var f=modalOnClose; modalOnClose=null; f(); }
+  if(typeof flushPendingToast==='function') flushPendingToast();
+}
+$('modalBackdrop').addEventListener('click',function(e){
+  if(e.target===this) closeModalAccidental();
+});
+/* Keyboard: size the sheet backdrops to the visual viewport so a
+   bottom sheet (and its sticky action bar) is never clipped under
+   the on-screen keyboard in browsers that overlay it. WebViews
+   that resize the layout viewport report the same height here. */
+(function(){
+  var vv=window.visualViewport;
+  if(!vv) return;
+  function paintVV(){
+    var h=Math.round(vv.height), top=Math.round(vv.offsetTop||0);
+    [$('modalBackdrop'),
+     document.querySelector('.picker-backdrop'),
+     $('viewerFilterSheet'),$('sheetOptionsSheet')].forEach(function(el){
+      if(!el) return;
+      el.style.height=h+'px';
+      el.style.top=top+'px';
+      el.style.bottom='auto';
+    });
+  }
+  vv.addEventListener('resize',paintVV);
+  vv.addEventListener('scroll',paintVV);
+  paintVV();
+})();
+document.addEventListener('keydown',function(e){
+  if(!$('modalBackdrop').classList.contains('open')) return;
+  if(window.pickerSheetOpen&&pickerSheetOpen()) return;
+  if(e.key==='Escape'){
+    /* One Escape, one layer: discard guard, then the sheet/modal;
+       the popup page underneath stays for the next Escape. */
+    e.preventDefault(); e.stopImmediatePropagation();
+    closeModalAccidental();
+    return;
+  }
+  if(e.key!=='Tab') return;
+  /* Focus stays inside the sheet (guard card while it is up),
+     never on the page behind it. */
+  var root=discardGuardOpen()?$('modalDiscardGuard'):$('modalBox');
+  var focusables=[].filter.call(root.querySelectorAll(
+    'button:not([disabled]),input:not([disabled]),'+
+    'textarea:not([disabled]),a[href],summary,'+
+    '[tabindex]:not([tabindex="-1"])'),
+    function(f){ return f.offsetParent!==null||
+      f===document.activeElement; });
+  if(!focusables.length) return;
+  var first=focusables[0],last=focusables[focusables.length-1];
+  if(e.shiftKey&&document.activeElement===first){
+    e.preventDefault(); last.focus();
+  }else if(!e.shiftKey&&document.activeElement===last){
+    e.preventDefault(); first.focus();
+  }else if(root!==$('modalBox')&&
+     !root.contains(document.activeElement)){
+    e.preventDefault(); first.focus();
+  }
+});
+/* One confirm law app-wide: title + exact object/count + one
+   consequence line + centered equal buttons (.confirm-sheet).
+   Risk facts only — irreversible/no undo, counts, backup first,
+   typed DELETE/CLEAR, share recipient, PIN gate. Training copy
+   belongs in scoped Help, never in a confirm sheet. */
+function markConfirmSheet(){
+  $('modalBox').classList.add('confirm-sheet');
+}
+function confirmModal(opts){
+  openModal('<h2 id="modalTitle">'+esc(opts.title)+'</h2><p class="muted">'+opts.body+'</p>'+
+    '<div class="actions"><button class="btn" type="button" id="mCancel">'+esc(opts.cancel||'Cancel')+'</button>'+
+    '<button class="btn '+(opts.danger?'danger':'primary')+'" type="button" id="mOk">'+esc(opts.ok||'Confirm')+'</button></div>');
+  markConfirmSheet();
+  $('mCancel').onclick=function(){
+    closeModal(); if(opts.onCancel) opts.onCancel();
+  };
+  $('mOk').onclick=function(){ closeModal(); opts.onOk(); };
+}
+
+
+/* ---------- auto-hide chrome + large-title collapse ----------
+   Scrolling down collapses the large title into the sticky strip
+   inside the active page, then rolls the tab bar off the bottom
+   (the left sidebar on wide screens), giving the list the full
+   height. A slight reverse scroll (>=12px accumulated), reaching
+   the top, switching tab, or closing a popup/modal rolls both back.
+   It never hides while a popup page or modal is open
+   (the popup's own header/back button always stays), while a form
+   field is focused (keyboard up), while a global warning is showing,
+   or on a page that barely scrolls. Vertical scroll only — the tab
+   swipe handler's direction lock is untouched.
+
+   Which element scrolls is detected, never assumed: normally it is
+   <main>, but some Android WebViews scroll the document instead
+   (height:100% chain resolving differently), and compositor-driven
+   touch scrolling there can also deliver scroll events late or
+   coalesced. So every candidate scroller is read, scroll is caught
+   in the capture phase on document, and during/after a touch the
+   position is polled per animation frame. All feeds funnel into
+   feedAppScroll(), which dedupes by position — the same y arriving
+   twice is a zero delta, never double-counted. */
+var chromeHidden=false,chromeLastY=0,chromeUpAccum=0,chromeDownAccum=0;
+var scrollCandidatesCache=null;
+function appScrollCandidates(){
+  if(scrollCandidatesCache) return scrollCandidatesCache;
+  var list=[],mainEl=document.querySelector('main');
+  var doc=document.scrollingElement||document.documentElement;
+  if(mainEl) list.push(mainEl);
+  if(doc&&list.indexOf(doc)<0) list.push(doc);
+  if(document.body&&list.indexOf(document.body)<0) list.push(document.body);
+  scrollCandidatesCache=list;
+  return list;
+}
+function appScrollY(){
+  var y=0;
+  appScrollCandidates().forEach(function(el){
+    if(el.scrollTop>y) y=el.scrollTop;
+  });
+  return y;
+}
+var scrollMaxCache=0,scrollMaxAt=0;
+function appScrollMax(force){
+  var now=Date.now();
+  if(!force&&now-scrollMaxAt<300) return scrollMaxCache;
+  var max=0;
+  appScrollCandidates().forEach(function(el){
+    var m=el.scrollHeight-el.clientHeight;
+    if(m>max) max=m;
+  });
+  scrollMaxCache=max; scrollMaxAt=now;
+  return max;
+}
+function setAppScrollY(y){
+  /* Set every candidate; a non-scrolling one simply clamps. */
+  appScrollCandidates().forEach(function(el){ el.scrollTop=y; });
+  chromeLastY=y;
+  paintTitleCollapse(y);
+  /* At rest at the top the bars are always showing — a slide or a
+     scroll restore landing on 0 must not leave the date title
+     tucked under the status bar with the chrome hidden. */
+  if(y===0&&chromeHidden) revealChrome(true);
+}
+/* ---------- scroll restoration: one shared helper, every route ----------
+   Route matrix (origin -> detail -> back must land where left):
+   Today row/hero/Other/backfill/cancelled -> roster -> Today;
+   Past lectures row -> roster -> Past (stack intact);
+   Students search/selection -> student stats -> Students;
+   student stats -> all lectures / Export -> student stats;
+   Subjects search -> subject page -> Subjects;
+   subject Overview/Students -> student stats / Past / Export
+     -> subject page (segment + scroll);
+   More / More search -> any popup -> More (query + results);
+   popup -> popup -> popup underneath (its own scroll);
+   sheets/pickers/modals never move the page behind them.
+   A deliberate tab switch (tap or swipe, either direction) is
+   a new destination: the tab landed on starts at its top and
+   every tab's remembered scroll is forgotten — but search,
+   filter, sort and segment state on each tab is preserved, so
+   returning shows the same narrowed list from its first row.
+   One exception (defect 55): the cached Attendance List keeps
+   its exact scroll + filter across swipe/tap out and back, so
+   rapid in/out never loses the reader's place; re-tapping the
+   active Attendance tab still tops it, and a stale cache
+   (data/filter changed while away) lands at the top.
+   Only Back (on-screen, Android, browser) restores an exact
+   origin, via the captured state above. Cold launch lands
+   Today top; re-tapping the active tab tops it; a recents /
+   process restore returns the exact screen and scroll.
+   A captured state is {y, anchor, rootEl}: the exact offset plus
+   the clicked row's stable selector and viewport top, so when
+   marking/cancelling/deleting changes the height above the row
+   (hero flips, Other hides, a row leaves) the row itself stays
+   put; when the row is gone the offset clamps to the new height.
+   Restores run synchronously after render, before paint. */
+var scrollMemory={mark:0,students:0,subjects:0,more:0,roster:0};
+var scrollAnchorMemory={};
+var lectureReturnOrigin=null; /* where the open roster was entered from */
+function scrollContextKey(){
+  return (typeof currentView!=='undefined'&&currentView==='mark'&&
+    typeof currentLectureId!=='undefined'&&currentLectureId)
+    ?'roster':(typeof currentView!=='undefined'?currentView:'mark');
+}
+function scrollAttrValue(v){
+  return String(v==null?'':v).replace(/\\/g,'\\\\').replace(/"/g,'\\"');
+}
+function captureScrollAnchor(el){
+  if(!el||!el.closest) return null;
+  var row=el.closest('[data-history-lecture]')||
+    el.closest('[data-warning-student]')||
+    el.closest('[data-clash-subject]')||
+    el.closest('[data-context-tt]')||
+    el.closest('[data-student-row]')||
+    el.closest('[data-tt-block]')||
+    el.closest('[data-tt-slot]')||
+    el.closest('[data-tt-subject-row]')||
+    el.closest('[data-subject-row]')||
+    el.closest('[data-attn-student]')||
+    el.closest('[data-student-lecture]')||
+    el.closest('[data-open-lecture]')||
+    el.closest('[data-more-result]')||
+    el.closest('[data-popup]')||el;
+  var d=row.dataset||{}, sel=null;
+  if(d.historyLecture)
+    sel='[data-history-lecture="'+scrollAttrValue(d.historyLecture)+'"]';
+  else if(d.warningStudent)
+    sel='[data-warning-student="'+scrollAttrValue(d.warningStudent)+'"]';
+  else if(d.clashSubject)
+    sel='[data-clash-subject="'+scrollAttrValue(d.clashSubject)+'"]';
+  else if(d.contextTt){
+    /* Hero and its Today's-classes row share the slot id; anchor
+       the row — it survives the hero flipping to next/All done. */
+    var listRow=document.querySelector(
+      '.today-classes [data-context-tt="'+
+      scrollAttrValue(d.contextTt)+'"]');
+    if(listRow) row=listRow;
+    sel='.today-classes [data-context-tt="'+
+      scrollAttrValue(d.contextTt)+'"]';
+  }
+  else if(d.studentRow)
+    sel='[data-student-row="'+scrollAttrValue(d.studentRow)+'"]';
+  else if(d.ttBlock)
+    sel='[data-tt-block="'+scrollAttrValue(d.ttBlock)+'"]';
+  else if(d.ttSlot)
+    sel='[data-tt-slot="'+scrollAttrValue(d.ttSlot)+'"]';
+  else if(d.ttSubjectRow)
+    sel='[data-tt-subject-row="'+
+      scrollAttrValue(d.ttSubjectRow)+'"]';
+  else if(d.subjectRow)
+    sel='[data-subject-row="'+scrollAttrValue(d.subjectRow)+'"]';
+  else if(d.attnStudent)
+    sel='[data-attn-student="'+scrollAttrValue(d.attnStudent)+'"]';
+  else if(d.studentLecture)
+    sel='[data-student-lecture="'+
+      scrollAttrValue(d.studentLecture)+'"]';
+  else if(d.openLecture)
+    sel='[data-open-lecture="'+scrollAttrValue(d.openLecture)+'"]';
+  else if(d.moreResult!==undefined&&d.moreResult!=='')
+    sel='[data-more-result="'+scrollAttrValue(d.moreResult)+'"]';
+  else if(d.popup)
+    sel='[data-popup="'+scrollAttrValue(d.popup)+'"]';
+  else if(row.id)
+    sel='[id="'+scrollAttrValue(row.id)+'"]';
+  if(!sel||!row.getBoundingClientRect) return null;
+  return {selector:sel,top:row.getBoundingClientRect().top};
+}
+function captureMainScroll(el,rootEl){
+  return {y:appScrollY(),anchor:captureScrollAnchor(el),
+    rootEl:rootEl||null};
+}
+function capturePopupBodyScroll(body,el){
+  return {y:body?body.scrollTop:0,anchor:captureScrollAnchor(el),
+    rootEl:body||null};
+}
+function applyMainScroll(state){
+  var y=Math.max(0,state.y||0);
+  setAppScrollY(Math.min(y,Math.max(0,appScrollMax(true))));
+  if(state.anchor&&state.anchor.selector){
+    var root=(state.rootEl&&state.rootEl.isConnected)
+      ?state.rootEl:document;
+    var el=root.querySelector(state.anchor.selector);
+    if(el){
+      var delta=el.getBoundingClientRect().top-state.anchor.top;
+      if(delta) setAppScrollY(Math.max(0,Math.min(
+        appScrollY()+delta,Math.max(0,appScrollMax(true)))));
+    }
+  }
+}
+function restoreMainScroll(state){
+  if(!state) return;
+  applyMainScroll(state);
+  /* A tab swap can be undone by the browser itself a frame later:
+     focus-visible scrolling to the tapped nav button, or a clamp
+     while the destination height was still settling, lands the
+     tab near the top (observed: exact 64px). Re-apply once on the
+     next frame and once after the enter settles — unless the
+     reader has already taken over scrolling. */
+  var userMoved=false;
+  var cancel=function(){ userMoved=true; };
+  ['pointerdown','touchstart','wheel','keydown'].forEach(function(ev){
+    document.addEventListener(ev,cancel,{once:true,passive:true});
+  });
+  var reapply=function(){
+    if(userMoved) return;
+    if(Math.abs(appScrollY()-(state.y||0))>2||
+       (state.anchor&&state.anchor.selector))
+      applyMainScroll(state);
+  };
+  if(window.requestAnimationFrame) requestAnimationFrame(reapply);
+  setTimeout(reapply,80);
+}
+function restorePopupBodyScroll(body,state){
+  if(!body||!state) return;
+  var max=Math.max(0,body.scrollHeight-body.clientHeight);
+  body.scrollTop=Math.max(0,Math.min(state.y||0,max));
+  if(state.anchor&&state.anchor.selector){
+    var el=body.querySelector(state.anchor.selector);
+    if(el){
+      var delta=el.getBoundingClientRect().top-state.anchor.top;
+      if(delta) body.scrollTop=Math.max(0,Math.min(
+        body.scrollTop+delta,
+        Math.max(0,body.scrollHeight-body.clientHeight)));
+    }
+  }
+}
+function rememberScroll(context,state){
+  if(!context||!state) return;
+  scrollMemory[context]=state.y||0;
+  if(state.anchor) scrollAnchorMemory[context]=state;
+  else delete scrollAnchorMemory[context];
+}
+function rememberedScroll(context){
+  return scrollAnchorMemory[context]||
+    {y:scrollMemory[context]||0,anchor:null,rootEl:null};
+}
+function resetScrollMemory(){
+  scrollMemory={mark:0,students:0,subjects:0,more:0,roster:0};
+  scrollAnchorMemory={};
+  if(typeof lectureReturnOrigin!=='undefined')
+    lectureReturnOrigin=null;
+}
+/* Deliberate tab switch / active-tab retap: forget every tab's
+   scroll (and its persisted copy) so no later fallback can
+   resurrect a half-scrolled tab. Captured Back origins
+   (popupReturnState, lectureReturnOrigin) are separate state
+   and deliberately untouched — Back still lands exactly. */
+function clearTabScrollMemory(){
+  scrollMemory={mark:0,students:0,subjects:0,more:0,roster:0};
+  scrollAnchorMemory={};
+  if(typeof uiScrollByContext!=='undefined'&&uiScrollByContext)
+    Object.keys(scrollMemory).forEach(function(k){
+      uiScrollByContext[k]=0;
+    });
+}
+function focusWithoutScroll(el){
+  if(!el||!el.focus) return;
+  try{ el.focus({preventScroll:true}); }
+  catch(e){ try{ el.focus(); }catch(err){} }
+}
+var titleBarEl=null,titleScrolled=null,largeTitleEl=null;
+var titleMetricsKey='',titleLargeH=79;
+var titleSafeTop=0,titlePaintKey='';
+function titleEls(){
+  if(!titleBarEl) titleBarEl=document.querySelector('.topbar');
+  if(!largeTitleEl) largeTitleEl=document.getElementById('largeTitle');
+  return !!(titleBarEl&&largeTitleEl);
+}
+/* Measure the ONE title node at its large size (full date text,
+   34px) so the header's reserved title zone (--zone, its bottom
+   margin) fits title + semester exactly at rest. Runs only when
+   the title text or viewport width changes — never per scroll
+   frame, and the scroll paint below reads no layout at all.
+   --collapse is forced to 0 for the measurement and restored by
+   the paint that follows in the same frame, so nothing flashes. */
+/* Measure the large title's bottom edge inside its in-flow header
+   (offsetTop + offsetHeight). The compact title may only appear
+   once scrolling has carried that bottom edge under the compact
+   bar: scrollY >= titleBottomInHeader, because the header starts
+   exactly one compact-bar height into the page. Runs only when
+   the title text or viewport width changes — never per frame. */

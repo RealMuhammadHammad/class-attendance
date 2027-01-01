@@ -1,0 +1,104 @@
+</head>
+<body>
+<div id="splash" aria-hidden="true">
+  <div class="splash-icon"><svg width="104" height="104" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4.5V3h6v1.5"/><path d="m8.8 13.2 2.3 2.3 4.2-4.6"/></svg></div>
+  <div class="splash-bar" aria-hidden="true"><div class="splash-bar-fill" id="splashBarFill"></div></div>
+</div>
+<script>
+/* Splash: centred bare glyph and a determinate loading bar, no
+   text. About 1200ms on a true cold start, then fade. A tap
+   skips immediately. Runs before the app scripts and never
+   blocks them — records load behind it.
+   Reduced motion: static full bar, same duration, tap to skip.
+   Shows in the APK as well: the native launch screen is plain
+   matching background only, so this designed splash is the one
+   visible loading screen.
+   Cold start only: a recents/process restore that is about to
+   return the exact screen the CR left (see the UI-state module
+   at the end of the body) must not flash a loading screen over
+   it — that reads as "the app reopened" and flickers. The
+   <head> boot script already decided this before first paint
+   (native isRestoreLaunch, or an explicit restore simulation
+   in preview); here it is removed from the DOM. Every fresh
+   cold/launcher open — and every ordinary preview reload —
+   shows the glyph+bar splash, then lands on Today (or the
+   restored screen when #splash forced it over a restore).
+   Preview replay: adding #splash to the URL replays it once
+   (non-APK only; see the <head> boot script). */
+(function(){
+  var GLYPH='<div class="splash-icon"><svg width="104" height="104" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4.5V3h6v1.5"/><path d="m8.8 13.2 2.3 2.3 4.2-4.6"/></svg></div>'+
+    '<div class="splash-bar" aria-hidden="true"><div class="splash-bar-fill"></div></div>';
+  function clearSplashHash(){
+    try{
+      if(location.hash==='#splash'&&window.history&&history.replaceState)
+        history.replaceState(null,'',location.pathname+location.search);
+    }catch(e){}
+  }
+  function arm(el,onDismiss){
+    var done=false;
+    function dismiss(){
+      if(done) return; done=true;
+      if(onDismiss) onDismiss();
+      el.classList.add('gone');
+      clearSplashHash();
+      setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); },200);
+    }
+    el.addEventListener('pointerdown',dismiss);
+    /* Swallow the tap's click too, so skipping never taps through
+       into whatever is underneath the splash. */
+    el.addEventListener('click',function(e){ e.preventDefault(); e.stopPropagation(); });
+    return {dismiss:dismiss,isDone:function(){ return done; }};
+  }
+  /* Replay after the initial splash: rebuild the same bare
+     glyph + bar over the current screen for ~1200ms. */
+  function replay(){
+    try{ if(window.AndroidBridge) return; }catch(e){ return; }
+    if(document.getElementById('splash')) return;
+    var el=document.createElement('div');
+    el.id='splash'; el.setAttribute('aria-hidden','true');
+    el.innerHTML=GLYPH;
+    document.body.appendChild(el);
+    var ctl=arm(el,null);
+    setTimeout(ctl.dismiss,1200);
+  }
+  window.addEventListener('hashchange',function(){
+    try{ if(location.hash==='#splash') replay(); }catch(e){}
+  });
+  try{
+    var el0=document.getElementById('splash');
+    if(el0&&window.__bootRestoring){
+      el0.style.display='none';
+      if(el0.parentNode) el0.parentNode.removeChild(el0);
+      return;
+    }
+  }catch(e){}
+  var el=document.getElementById('splash');
+  if(!el) return;
+  var ctl=arm(el,function(){
+    /* Reveal content in the same frame the fade starts. */
+    if(window.__bootReveal) window.__bootReveal(true,true);
+  });
+  var dismiss=ctl.dismiss;
+  /* The bar itself is a pure CSS scaleX keyframe animation
+     (compositor-driven, exempt from boot-hold): it keeps moving
+     smoothly even while the main thread is busy parsing/booting
+     the app behind the splash, and this script never writes to
+     it per frame. JS only decides when to fade: after the
+     ~1200ms minimum and full load, with a hard cap so a stuck
+     load can never trap the CR here. Tap skips at any moment.
+     Reduced motion: CSS shows the bar full and static. */
+  var start=Date.now(),MIN_MS=1150,MAX_MS=1750,loaded=false;
+  if(document.readyState==='complete') loaded=true;
+  window.addEventListener('load',function(){ loaded=true; });
+  setTimeout(dismiss,MAX_MS+200); /* hard cap */
+  (function tick(){
+    if(ctl.isDone()) return;
+    var elapsed=Date.now()-start;
+    if((elapsed>=MIN_MS&&loaded)||elapsed>=MAX_MS){
+      dismiss();
+      return;
+    }
+    setTimeout(tick,60);
+  })();
+})();
+</script>

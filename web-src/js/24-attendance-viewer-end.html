@@ -1,0 +1,2361 @@
+<script>
+'use strict';
+/* ---------- Attendance Viewer: List | Calendar | Sheet ----------
+   One viewer root lives in the Attendance tab. Subject/student
+   shortcuts move the same root into the Attendance popup so Back
+   returns to their exact page; tab entry moves it home. All counts
+   use countedStatus/sheetStudents — the Excel rule, never a second
+   eligibility implementation. */
+var attendanceView='list';
+var calendarCursor=todayISO();
+var calendarSelected=todayISO();
+var viewerInstructor='all';
+var viewerInstructorAuto='';
+var viewerFrom='', viewerTo='';
+var sheetSort='roll', sheetFilter='all', sheetStudentId='';
+var sheetShowPct=true;
+var sheetSubjectId='', sheetMonth='', sheetOriginView='list';
+var sheetScope='latest'; /* defect 69: latest 20 by default, expand to all */
+var sheetScrollLeft=0, sheetScrollTop=0, sheetRenderQueued=false;
+var viewerInPopup=false;
+var resetSubjectsOnOpen=false;
+
+function viewerRoot(){ return $('attendanceViewerRoot'); }
+function mountViewer(inPopup){
+  var root=viewerRoot(); if(!root) return;
+  var host=inPopup?$('attendancePopupHost'):$('attendanceTabHost');
+  if(host&&root.parentNode!==host) host.appendChild(root);
+  viewerInPopup=!!inPopup;
+}
+function viewerSubjectId(){
+  var el=$('historySubject'); return el?el.value:'all';
+}
+function viewerSearchQuery(){
+  var el=$('historySearch'); return searchNorm(el?el.value:'');
+}
+function viewerLectureMatches(l,includeSearch){
+  if(!l||l.semesterId!==state.selectedSemesterId) return false;
+  var sid=viewerSubjectId();
+  if(sid&&sid!=='all'&&l.subjectId!==sid) return false;
+  if(viewerInstructor&&viewerInstructor!=='all'&&
+     norm(l.instructor)!==viewerInstructor) return false;
+  if(viewerFrom&&l.date<viewerFrom) return false;
+  if(viewerTo&&l.date>viewerTo) return false;
+  if(includeSearch&&typeof historyMatchesSearch==='function'&&
+     !historyMatchesSearch(l,false,viewerSearchQuery())) return false;
+  return true;
+}
+function viewerLectures(includeSearch){
+  return chrono(semesterLectures().filter(function(l){
+    return viewerLectureMatches(l,includeSearch);
+  }));
+}
+function subjectInstructorNames(sid){
+  var names={}, list=[];
+  function add(name){
+    var key=norm(name);
+    if(key&&!names[key]){ names[key]=name; list.push(name); }
+  }
+  if(!sid||sid==='all') return list;
+  var sub=subjectById(sid);
+  if(sub) add(sub.instructor);
+  semesterLectures().forEach(function(l){
+    if(l.subjectId===sid) add(l.instructor);
+  });
+  if(typeof semesterTimetable==='function')
+    semesterTimetable().forEach(function(t){
+      if(t.subjectId===sid) add(t.instructor);
+    });
+  list.sort(naturalCmp);
+  return list;
+}
+function sheetSubjectShortLabel(name){
+  name=String(name||'').trim();
+  if(name.length<=14) return name;
+  var words=name.split(/\s+/).filter(Boolean);
+  if(words.length&&words[0].length>=4) return words[0];
+  return words.map(function(w){return w.charAt(0).toUpperCase();})
+    .join('').slice(0,8)||name;
+}
+function paintSheetSubjectTop(){
+  var el=$('sheetSubjectTop'); if(!el) return;
+  var sub=subjectById(sheetSubjectId);
+  var full=sub?subjectNameText(sub):'';
+  var val=el.querySelector('.pf-value');
+  if(val&&full){
+    val.textContent=sheetSubjectShortLabel(full);
+    val.classList.remove('pf-placeholder');
+  }
+  if(full){
+    el.title=full;
+    el.setAttribute('aria-label','Subject, '+full);
+  }
+}
+function syncViewerControls(){
+  /* Defects 41-42: semester comes from More/archived banner,
+     instructor is never asked in Attendance. Subject-first only:
+     one instructor derives internally for context/export, several
+     instructors means no instructor narrowing at all. */
+  var scopedSid=viewerSubjectId();
+  var scopedList=subjectInstructorNames(scopedSid);
+  viewerInstructor=scopedList.length===1?norm(scopedList[0]):'all';
+  viewerInstructorAuto=viewerInstructor;
+  var from=$('viewerFrom'), to=$('viewerTo');
+  if(from) from.value=viewerFrom;
+  if(to) to.value=viewerTo;
+  var clearDates=$('viewerClearDates');
+  if(clearDates) clearDates.hidden=!(viewerFrom||viewerTo);
+  var sheetSubjEl=$('sheetSubject');
+  if(sheetSubjEl){
+    var sheetSubs=semesterSubjects().filter(function(x){return !x.archived;});
+    var sheetNamesKey=sheetSubs.map(function(x){
+      return x.id+'='+subjectNameText(x);}).join('|');
+    if(sheetSubjEl.dataset.namesKey!==sheetNamesKey){
+      sheetSubjEl.dataset.namesKey=sheetNamesKey;
+      sheetSubjEl.innerHTML=sheetSubs.map(function(x){
+        return '<option value="'+esc(x.id)+'">'+
+          esc(subjectNameText(x))+'</option>';}).join('');
+    }
+    if(sheetSubjectId) sheetSubjEl.value=sheetSubjectId;
+  }
+  var sheetTopEl=$('sheetSubjectTop');
+  if(sheetTopEl&&sheetSubjEl){
+    if(sheetTopEl.dataset.namesKey!==sheetSubjEl.dataset.namesKey){
+      sheetTopEl.dataset.namesKey=sheetSubjEl.dataset.namesKey;
+      sheetTopEl.innerHTML=sheetSubjEl.innerHTML;
+    }
+    if(sheetSubjectId) sheetTopEl.value=sheetSubjectId;
+    paintSheetSubjectTop();
+  }
+  var datesLbl=$('sheetDatesLabel');
+  if(datesLbl) datesLbl.textContent=(viewerFrom||viewerTo)
+    ?(viewerFrom?fmtDayMonth(viewerFrom):'Start')+' – '+
+      (viewerTo?fmtDayMonth(viewerTo):'Now'):'Dates';
+  var sort=$('sheetSort'); if(sort) sort.value=sheetSort;
+  var filter=$('sheetFilter'); if(filter) filter.value=sheetFilter;
+  document.querySelectorAll('[data-attendance-view]').forEach(function(b){
+    b.setAttribute('aria-checked',
+      String(b.dataset.attendanceView===attendanceView));
+  });
+  var btn=$('attendanceViewBtn');
+  var viewLabel=attendanceView.charAt(0).toUpperCase()+
+    attendanceView.slice(1);
+  if(btn) btn.setAttribute('aria-label','Attendance view: '+viewLabel);
+  var viewLbl=$('attendanceViewLabel');
+  if(viewLbl) viewLbl.textContent=viewLabel;
+  var sortWrap=$('historySortWrap');
+  if(sortWrap) sortWrap.hidden=attendanceView!=='list';
+  var search=$('historySearch');
+  if(search) search.placeholder='Search subject, teacher or topic';
+  var active=$('viewerActiveFilters');
+  if(active){
+    var parts=[], sid2=attendanceView==='sheet'?sheetSubjectId:viewerSubjectId();
+    if(sid2&&sid2!=='all'){
+      var sub2=subjectById(sid2);
+      parts.push(sub2?subjectNameText(sub2):'Subject');
+    }
+    var sem2=selectedSemester();
+    if(sem2&&sem2.archived) parts.push(sem2.name+' · Archived · Read-only');
+    if(viewerFrom||viewerTo)
+      parts.push((viewerFrom?fmtDayMonth(viewerFrom):'Start')+' – '+
+        (viewerTo?fmtDayMonth(viewerTo):'Now'));
+    active.textContent=parts.join(' · ');
+    active.title=active.textContent;
+    active.hidden=!parts.length;
+    var fbtn=$('viewerFilterBtn');
+    if(fbtn) fbtn.setAttribute('aria-label',
+      parts.length?'Filter: '+parts.join(', '):'Filter');
+  }
+}
+var viewerPaneRollTimer=0;
+function setAttendanceView(view,opts){
+  opts=opts||{};
+  var prevView=attendanceView;
+  if(view==='sheet'&&prevView!=='sheet') sheetOriginView=prevView;
+  attendanceView=['list','calendar','sheet'].indexOf(view)>=0?view:'list';
+  /* Defect 55: leaving List captures its scroll; returning to a
+     still-valid cached List restores scroll + filter exactly.
+     A cache invalidated by a Calendar/Sheet filter change is a
+     new list and tops instead. */
+  if(prevView==='list'&&attendanceView!=='list'&&
+     typeof captureAttendanceListScroll==='function')
+    captureAttendanceListScroll();
+  if(attendanceView==='list'&&prevView!=='list'&&
+     !(typeof attendanceListCacheValid==='function'&&
+       attendanceListCacheValid())&&
+     typeof attendanceListScrollY!=='undefined')
+    attendanceListScrollY=0;
+  closeAttendanceViewMenu();
+  if(attendanceView==='calendar'&&!opts.keepCalendar){
+    calendarCursor=todayISO();
+    calendarSelected=todayISO();
+  }
+  renderAttendanceViewer();
+  /* Defect 45/55: instant opaque pane swap, no roll/ghost and
+     no placeholder. List restores its place; Calendar/Sheet
+     land at their top unless the caller keeps scroll. */
+  if(!opts.keepScroll){
+    if(attendanceView==='list'&&!viewerInPopup&&
+       currentView==='attendance'&&
+       typeof attendanceListScrollY!=='undefined')
+      setAppScrollY(attendanceListScrollY);
+    else topViewerList();
+  }
+  if(typeof persistUiState==='function') persistUiState();
+}
+function topViewerList(resetListScroll){
+  if(resetListScroll&&
+     typeof attendanceListScrollY!=='undefined')
+    attendanceListScrollY=0;
+  if(viewerInPopup){
+    var body=$('popup-past-lectures')?
+      $('popup-past-lectures').querySelector('.popup-body'):null;
+    if(body) body.scrollTop=0;
+  }else if(currentView==='attendance'){
+    setAppScrollY(0);
+  }
+  sheetScrollLeft=0; sheetScrollTop=0;
+  var sc=$('sheetScroll');
+  if(sc){ sc.scrollLeft=0; sc.scrollTop=0; }
+}
+function openAttendanceViewer(view,opener,opts){
+  if(typeof updateIsBlocked==='function'&&updateIsBlocked()){
+    if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+    return;
+  }
+  opts=opts||{};
+  if(view==='sheet'&&!opts.keepSheetScope) sheetScope='latest';
+  if(opts.subjectId!==undefined){
+    if(typeof renderHistory==='function') renderHistory();
+    var subj=$('historySubject');
+    if(subj) subj.value=opts.subjectId||'all';
+    if(opts.subjectId&&opts.subjectId!=='all')
+      sheetSubjectId=opts.subjectId;
+  }
+  if(opts.studentId!==undefined){
+    sheetStudentId=opts.studentId||'';
+    var ss=$('sheetStudentSearch');
+    if(ss) ss.value='';
+  }
+  if(opts.inPopup||openPopupName){
+    mountViewer(true);
+    attendanceView=view||'list';
+    if(attendanceView==='calendar'){
+      calendarCursor=todayISO(); calendarSelected=todayISO();
+    }
+    openPopup('past-lectures',opener||null);
+    renderAttendanceViewer();
+    topViewerList();
+  }else{
+    mountViewer(false);
+    var wasAttendance=currentView==='attendance';
+    attendanceView=view||'list';
+    if(attendanceView==='calendar'){
+      calendarCursor=todayISO(); calendarSelected=todayISO();
+    }
+    showView('attendance',null,null,{returnToOrigin:!!opts.returnToOrigin,keepViewer:true});
+    /* Defect 55: entry is instant cached/synchronous opaque
+       render. An explicit subject/student shortcut is a new
+       destination and tops; a plain List shortcut keeps the
+       cached scroll/filter. */
+    if(wasAttendance)
+      renderAttendanceViewer();
+    if(attendanceView==='list'&&opts.subjectId===undefined&&
+       opts.studentId===undefined&&
+       typeof attendanceListScrollY!=='undefined')
+      setAppScrollY(attendanceListScrollY);
+    else topViewerList(opts.subjectId!==undefined||
+      opts.studentId!==undefined);
+  }
+  if(typeof persistUiState==='function') persistUiState();
+}
+function closeAttendanceViewMenu(){
+  var menu=$('attendanceViewMenu'), btn=$('attendanceViewBtn');
+  if(menu) menu.hidden=true;
+  if(btn) btn.setAttribute('aria-expanded','false');
+}
+
+function defaultSheetSubjectId(){
+  var best='',bestDate='',bestCount=-1,counts={},latest={};
+  semesterLectures().forEach(function(l){
+    if(typeof exportableLecture==='function'&&!exportableLecture(l)) return;
+    counts[l.subjectId]=(counts[l.subjectId]||0)+1;
+    if(!latest[l.subjectId]||l.date>latest[l.subjectId])
+      latest[l.subjectId]=l.date;
+  });
+  semesterSubjects().forEach(function(sub){
+    if(sub.archived) return;
+    var d=latest[sub.id]||'',c=counts[sub.id]||0;
+    if(d>bestDate||(d===bestDate&&c>bestCount)){
+      best=sub.id;bestDate=d;bestCount=c;
+    }
+  });
+  if(!best){ var subs=semesterSubjects(); if(subs.length) best=subs[0].id; }
+  return best;
+}
+function ensureSheetSubject(force){
+  if(attendanceView!=='sheet'&&!force) return;
+  var subs=semesterSubjects().filter(function(x){return !x.archived;});
+  if(!subs.some(function(x){return x.id===sheetSubjectId;}))
+    sheetSubjectId=defaultSheetSubjectId();
+}
+function renderAttendanceViewer(){
+  var root=viewerRoot(); if(!root) return;
+  closeAttendanceViewMenu();
+  if(typeof closeHistorySortMenu==='function') closeHistorySortMenu();
+  [root,$('viewerListPane'),$('viewerCalendarPane'),
+   $('viewerSheetPane')].forEach(function(el){
+    if(!el) return;
+    el.style.transform=''; el.style.transition='';
+    el.style.animation=''; el.style.willChange='';
+    el.classList.remove('viewer-pane-roll-next','viewer-pane-roll-prev');
+  });
+  ensureSheetSubject();
+  syncViewerControls();
+  root.dataset.viewerMode=attendanceView;
+  document.body.classList.toggle('sheet-immersive',
+    attendanceView==='sheet'&&!viewerInPopup&&
+    typeof currentView!=='undefined'&&currentView==='attendance');
+  var list=$('viewerListPane'), cal=$('viewerCalendarPane'),
+      sheet=$('viewerSheetPane');
+  if(list) list.hidden=attendanceView!=='list';
+  if(cal) cal.hidden=attendanceView!=='calendar';
+  if(sheet) sheet.hidden=attendanceView!=='sheet';
+  /* Defect 55: the bounded windowed List pane is retained as
+     the cache (hidden, display:none, no paint) so tab/view
+     re-entry is instant with scroll/filter intact. Calendar
+     and the Sheet matrix are still destroyed when inactive —
+     retaining those is the paint/memory cost the whole app
+     would pay on every swipe. */
+  if(attendanceView!=='calendar'&&cal&&cal.innerHTML) cal.innerHTML='';
+  if(attendanceView!=='sheet'){
+    detachSheetDomCache();
+    if(typeof sheetWindow!=='undefined')
+      sheetWindow={firstCol:0,firstRow:0,key:''};
+  }
+  if(attendanceView==='list'){
+    /* Cache hit: zero row rebuild, instant opaque swap. Cache
+       miss: synchronous windowed render before paint. Either
+       way the first painted frame is real rows — no shell. */
+    if(!(typeof attendanceListCacheValid==='function'&&
+         attendanceListCacheValid())&&
+       typeof renderHistoryListOnly==='function')
+      renderHistoryListOnly();
+  }else if(attendanceView==='calendar'){
+    renderAttendanceCalendar();
+  }else{
+    renderAttendanceSheet();
+  }
+  /* Defect 69: after Attendance entry (List/Calendar), idle-
+     prewarm the default Sheet table detached, in chunks, so the
+     Sheet tap is a cache swap instead of a 1s synchronous build. */
+  if(attendanceView!=='sheet'&&!viewerInPopup&&
+     typeof currentView!=='undefined'&&currentView==='attendance')
+    scheduleSheetPrewarm();
+}
+/* ----- Calendar ----- */
+function isoAddDays(iso,n){
+  var p=iso.split('-'), d=new Date(+p[0],+p[1]-1,+p[2]+n);
+  return isoOf(d);
+}
+function isoAddMonths(iso,n){
+  var p=iso.split('-'), d=new Date(+p[0],+p[1]-1+n,1);
+  return isoOf(d);
+}
+function weekStartISO(iso){
+  var p=iso.split('-'), d=new Date(+p[0],+p[1]-1,+p[2]);
+  var shift=(d.getDay()+6)%7;
+  return isoAddDays(iso,-shift);
+}
+function calendarRange(){
+  var first=calendarCursor.slice(0,8)+'01';
+  var start=weekStartISO(first);
+  return {start:start,end:isoAddDays(start,41),days:42};
+}
+function calendarPhaseLabel(date){
+  var cal=selectedCalendar();
+  if(!cal||typeof academicPhase!=='function') return '';
+  var phase=academicPhase(cal,date).kind;
+  if(phase==='break'){
+    var b=typeof breakOnDate==='function'?breakOnDate(cal,date):null;
+    return b&&b.label?b.label:'Break';
+  }
+  if(phase==='mid') return 'Mid exams';
+  if(phase==='final') return 'Final exams';
+  if(phase==='afterTeaching') return 'Teaching ended';
+  if(phase==='before') return 'Before classes';
+  return '';
+}
+function scheduledBlocksForDate(date){
+  if(date<todayISO()||isReadOnly()) return [];
+  var cal=selectedCalendar();
+  if(cal&&typeof isTeachingDate==='function'&&!isTeachingDate(cal,date))
+    return [];
+  var p=date.split('-'), weekday=new Date(+p[0],+p[1]-1,+p[2]).getDay();
+  if(typeof resolveSlotsForDate!=='function') return [];
+  var sid=viewerSubjectId(), q=viewerSearchQuery();
+  return resolveSlotsForDate(date,weekday).filter(function(x){
+    if(x.resolved||x.lec||x.skipped) return false;
+    var sub=x.sub||subjectById(x.t.subjectId);
+    if(!sub||sub.archived) return false;
+    if(sid&&sid!=='all'&&sub.id!==sid) return false;
+    if(viewerInstructor&&viewerInstructor!=='all'&&
+       norm(x.t.instructor||sub.instructor)!==viewerInstructor)
+      return false;
+    if(viewerFrom&&date<viewerFrom) return false;
+    if(viewerTo&&date>viewerTo) return false;
+    if(q){
+      var text=searchNorm(subjectNameText(sub)+' '+
+        (x.t.instructor||sub.instructor));
+      if(!q.split(' ').every(function(t){return text.indexOf(t)>=0;}))
+        return false;
+    }
+    return true;
+  }).map(function(x){
+    var sub=x.sub||subjectById(x.t.subjectId);
+    return {date:date,start:x.t.start,end:x.t.end,
+      subjectId:sub.id,subjectName:subjectNameText(sub),
+      instructor:x.t.instructor||sub.instructor};
+  });
+}
+function calendarDayData(date,lecturesByDate){
+  var lectures=lecturesByDate[date]||[];
+  var held=lectures.filter(function(l){
+    return l.status!=='cancelled'&&l.date<=todayISO();
+  }).length;
+  var cancelled=lectures.filter(function(l){
+    return l.status==='cancelled';
+  }).length;
+  var future=lectures.filter(function(l){
+    return l.status!=='cancelled'&&l.date>todayISO();
+  }).length;
+  var scheduled=scheduledBlocksForDate(date).length;
+  return {lectures:lectures,held:held,cancelled:cancelled,
+    future:future,scheduled:scheduled,phase:calendarPhaseLabel(date)};
+}
+function renderAttendanceCalendar(){
+  var pane=$('viewerCalendarPane'); if(!pane) return;
+  var range=calendarRange();
+  var allViewerLectures=viewerLectures(true);
+  var lectures=allViewerLectures.filter(function(l){
+    return l.date>=range.start&&l.date<=range.end;
+  });
+  var byDate={};
+  lectures.forEach(function(l){
+    (byDate[l.date]=byDate[l.date]||[]).push(l);
+  });
+  var p=calendarCursor.split('-');
+  var title=new Date(+p[0],+p[1]-1,1).toLocaleDateString(undefined,
+    {month:'long',year:'numeric'});
+  var cells='';
+  for(var i=0;i<range.days;i++){
+    var date=isoAddDays(range.start,i);
+    var data=calendarDayData(date,byDate);
+    var outside=date.slice(0,7)!==calendarCursor.slice(0,7);
+    var meta=[];
+    if(data.held) meta.push(plural(data.held,'lecture'));
+    if(data.cancelled) meta.push(data.cancelled+' cancelled');
+    if(data.future) meta.push(data.future+' future');
+    if(data.scheduled) meta.push(data.scheduled+' scheduled');
+    var dots='';
+    if(data.held) dots+='<span class="calendar-dot is-held"></span>';
+    if(data.cancelled||data.future)
+      dots+='<span class="calendar-dot is-cancelled"></span>';
+    if(data.scheduled) dots+='<span class="calendar-dot is-scheduled"></span>';
+    cells+='<button type="button" class="calendar-day'+
+      (outside?' is-outside':'')+
+      (date===todayISO()?' is-today':'')+
+      (date===calendarSelected?' is-selected':'')+
+      '" data-calendar-date="'+date+'" aria-label="'+
+      esc(fmtDate(date)+(meta.length?'. '+meta.join(', '):'')+
+        (data.phase?'. '+data.phase:''))+'">'+
+      '<span class="calendar-day-num">'+(+date.slice(8,10))+'</span>'+
+      (data.phase?'<span class="calendar-day-phase">'+
+        esc(data.phase)+'</span>':'')+
+      (dots?'<span class="calendar-dots" aria-hidden="true">'+dots+
+        '</span>':'')+
+      '</button>';
+  }
+  var selectedLectures=allViewerLectures.filter(function(l){
+    return l.date===calendarSelected;
+  });
+  var scheduled=scheduledBlocksForDate(calendarSelected);
+  var phase=calendarPhaseLabel(calendarSelected);
+  var rows=selectedLectures.map(function(l){
+    var sub=subjectById(l.subjectId);
+    var name=sub?subjectNameText(sub):'Subject';
+    var counts=lectureCounts(l);
+    var state=l.status==='cancelled'?'Cancelled'
+      :l.date>todayISO()?'Future':'Held';
+    var detail=l.status==='cancelled'
+      ?(l.cancelReason||'Did not happen')
+      :l.date>todayISO()?'Not counted yet'
+      :counts.P+' present · '+counts.A+' absent'+
+        (counts.M?' · '+counts.M+' medical':'');
+    return '<button type="button" class="calendar-row" '+
+      'data-calendar-lecture="'+esc(l.id)+'" aria-label="'+
+      esc(name+', '+fmtTime(l.time)+', '+state+'. '+detail)+'">'+
+      '<span class="calendar-row-main">'+
+      '<span class="calendar-row-title">'+esc(name)+'</span>'+
+      '<span class="calendar-row-sub">'+esc(fmtTime(l.time)+
+        (l.endTime?'–'+fmtTime(l.endTime):'')+' · '+l.instructor+
+        ' · '+detail)+'</span></span>'+
+      '<span class="calendar-row-state is-'+state.toLowerCase()+'">'+
+      state+'</span></button>';
+  }).join('');
+  rows+=scheduled.map(function(b){
+    return '<button type="button" class="calendar-row" '+
+      'data-calendar-scheduled="'+esc(b.subjectId)+'" aria-label="'+
+      esc(b.subjectName+', '+fmtTime(b.start)+', scheduled')+'">'+
+      '<span class="calendar-row-main">'+
+      '<span class="calendar-row-title">'+esc(b.subjectName)+'</span>'+
+      '<span class="calendar-row-sub">'+esc(fmtTime(b.start)+'–'+
+        fmtTime(b.end)+' · '+b.instructor)+
+      '</span></span>'+
+      '<span class="calendar-row-state is-scheduled">Scheduled</span>'+
+      '</button>';
+  }).join('');
+  pane.innerHTML=
+    '<div class="calendar-toolbar">'+
+    '<button type="button" class="icon-btn" data-calendar-nav="-1" '+
+      'aria-label="Previous month">'+
+      icon('back',20)+'</button>'+
+    '<h3>'+esc(title)+'</h3>'+
+    '<button type="button" class="link-btn" data-calendar-today>Today</button>'+
+    '<button type="button" class="icon-btn" data-calendar-nav="1" '+
+      'aria-label="Next month">'+
+      icon('next',20)+'</button>'+
+    '</div>'+
+    '<div class="calendar-weekdays" aria-hidden="true">'+
+    '<span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span>'+
+    '<span>Fri</span><span>Sat</span><span>Sun</span></div>'+
+    '<div class="calendar-grid" id="calendarGrid">'+cells+'</div>'+
+    '<div class="calendar-detail"><h3>'+esc(fmtDate(calendarSelected))+
+    (phase?' · '+esc(phase):'')+'</h3>'+
+    (rows?'<div class="calendar-list">'+rows+'</div>'
+      :'<div class="calendar-empty-row">No lectures on this day.</div>')+
+    '</div>';
+  var count=$('historyCount');
+  if(count) count.textContent=plural(
+    allViewerLectures.length,'lecture');
+}
+/* ----- Sheet ----- */
+var sheetDataCache={key:'',value:null};
+function sheetData(){
+  var cacheKey=[typeof dataVersion!=='undefined'?dataVersion:0,
+    state.selectedSemesterId,sheetSubjectId,
+    viewerFrom,viewerTo,sheetSort,sheetFilter,sheetStudentId,
+    searchNorm($('sheetStudentSearch')?$('sheetStudentSearch').value:''),
+    state.lectures.length,state.students.length].join('|');
+  if(sheetDataCache.key===cacheKey&&sheetDataCache.value)
+    return sheetDataCache.value;
+  ensureSheetSubject();
+  var lectures=chrono(semesterLectures().filter(function(l){
+    return l.subjectId===sheetSubjectId&&
+      (!viewerFrom||l.date>=viewerFrom)&&
+      (!viewerTo||l.date<=viewerTo);
+  })).filter(exportableLecture);
+  var range={from:viewerFrom,to:viewerTo};
+  var students=sheetStudents(lectures,range);
+  var q=searchNorm($('sheetStudentSearch')?
+    $('sheetStudentSearch').value:'');
+  var rules=attendanceRules();
+  var rows=students.map(function(st){
+    var present=0,absent=0,medical=0;
+    lectures.forEach(function(l){
+      var v=countedStatus(l,st);
+      if(v==='P') present++;
+      else if(v==='A') absent++;
+      else if(v==='M') medical++;
+    });
+    var held=present+absent;
+    return {student:st,present:present,absent:absent,medical:medical,
+      held:held,pct:held?present/held:null,
+      below:isBelowEligibility(present,held),
+      warning:held>0&&!isBelowEligibility(present,held)&&
+        isWarningLevel(present,held)};
+  }).filter(function(r){
+    if(sheetStudentId&&r.student.id!==sheetStudentId) return false;
+    if(q){
+      var text=searchNorm(r.student.name+' '+r.student.roll+' '+
+        (r.student.rollDisplay||''));
+      if(!q.split(' ').every(function(t){return text.indexOf(t)>=0;}))
+        return false;
+    }
+    if(sheetFilter==='below') return r.below;
+    if(sheetFilter==='warning') return r.warning;
+    return true;
+  });
+  rows.sort(function(a,b){
+    if(sheetSort==='name')
+      return naturalCmp(a.student.name,b.student.name)||
+        rollCmp(a.student.roll,b.student.roll);
+    if(sheetSort==='worst'){
+      if(a.held&&b.held){
+        var cross=a.present*b.held-b.present*a.held;
+        if(cross) return cross;
+      }else if(a.held!==b.held) return a.held?-1:1;
+      return b.held-a.held||rollCmp(a.student.roll,b.student.roll);
+    }
+    return rollCmp(a.student.roll,b.student.roll)||
+      naturalCmp(a.student.name,b.student.name);
+  });
+  var lectureMeta={};
+  lectures.forEach(function(l){
+    var sub=subjectById(l.subjectId);
+    lectureMeta[l.id]={name:sub?subjectNameText(sub):'Subject',
+      instructor:l.instructor||(sub?sub.instructor:'')};
+  });
+  var value={lectures:lectures,rows:rows,rules:rules,
+    lectureMeta:lectureMeta};
+  sheetDataCache={key:cacheKey,value:value};
+  return value;
+}
+function sheetCellValue(lecture,student){
+  if(lecture.status==='cancelled'){
+    return eligibleOnDate(student,lecture.date)?'Cancelled':'';
+  }
+  var v=countedStatus(lecture,student);
+  if(v==='P') return 'P';
+  if(v==='A') return 'A';
+  if(v==='M') return 'Medical leave';
+  return '';
+}
+var sheetWindow={firstCol:0,firstRow:0,key:''};
+/* Defect 69 architecture: Sheet tap must never synchronously
+   build the whole matrix (120 x 41 = 4,920 plain td cells froze
+   the phone for ~1s). Three layers, in order:
+   1. Default scope is the latest 20 lectures (explicit From-To
+      overrides; Show all expands, >62 columns paginate by month).
+   2. The table DOM is cached detached per subject/date/sort/
+      filter/search/%/scope (LRU 2) and idle-prewarmed after
+      Attendance entry, so the tap is a node swap.
+   3. Defects 71-77: rows render complete in one table insert
+      (partial chunk paint + content-visibility broke WebView
+      table painting). Latest-20 bounds the default matrix and
+      prewarm/cache keeps the normal tap a node swap.
+   Cells stay plain td (defect 64); no recycling/ghosting. */
+function sheetDisplayLectures(lectures){
+  var months=[];
+  lectures.forEach(function(l){
+    var m=l.date.slice(0,7);
+    if(months.indexOf(m)<0) months.push(m);
+  });
+  months.sort();
+  if(!viewerFrom&&!viewerTo&&sheetScope!=='all'&&lectures.length>20)
+    return {lectures:lectures.slice(-20),month:'',months:months,
+      scope:'latest',total:lectures.length,limited:true};
+  var paginate=lectures.length>62;
+  if(!paginate||months.length<2)
+    return {lectures:lectures,month:'',months:months,
+      scope:(viewerFrom||viewerTo)?'range':'all',
+      total:lectures.length,limited:false};
+  if(months.indexOf(sheetMonth)<0) sheetMonth=months[months.length-1];
+  return {lectures:lectures.filter(function(l){
+      return l.date.slice(0,7)===sheetMonth; }),
+    month:sheetMonth,months:months,scope:'month',
+    total:lectures.length,limited:false};
+}
+function sheetMonthLabel(month){
+  var p=month.split('-');
+  return new Date(+p[0],+p[1]-1,1).toLocaleDateString(undefined,
+    {month:'long',year:'numeric'});
+}
+var sheetDomCache=[];
+var sheetPerf={cacheHits:0,cacheMisses:0,prewarms:0,chunks:0,
+  maxChunkMs:0,lastFirstRowsMs:null,lastCompleteMs:null,
+  firstChunkRows:0};
+function sheetDomCacheKey(){
+  var rules=attendanceRules();
+  return [typeof dataVersion!=='undefined'?dataVersion:0,
+    state.selectedSemesterId,state.currentSemesterId,sheetSubjectId,
+    viewerFrom,viewerTo,sheetSort,sheetFilter,sheetStudentId,
+    searchNorm($('sheetStudentSearch')?$('sheetStudentSearch').value:''),
+    sheetShowPct?1:0,sheetScope,sheetMonth,todayISO(),
+    rules.eligibility,rules.warning,rules.minLectures,
+    state.lectures.length,state.students.length].join('|');
+}
+function sheetCacheFind(key){
+  for(var i=0;i<sheetDomCache.length;i++){
+    if(sheetDomCache[i].key===key){
+      var entry=sheetDomCache.splice(i,1)[0];
+      sheetDomCache.push(entry);
+      return entry;
+    }
+  }
+  return null;
+}
+function sheetCacheStore(entry){
+  sheetDomCache.push(entry);
+  while(sheetDomCache.length>2){
+    var victim=null;
+    for(var i=0;i<sheetDomCache.length;i++){
+      if(sheetDomCache[i]!==entry&&!sheetDomCache[i].node.parentNode){
+        victim=sheetDomCache.splice(i,1)[0]; break;
+      }
+    }
+    if(!victim) break;
+    victim.cancelled=true;
+  }
+}
+function detachSheetDomCache(){
+  var host=$('sheetHost'); if(!host) return;
+  var node=host.querySelector('.sheet-cache-node');
+  if(!node){ if(host.innerHTML) host.innerHTML=''; return; }
+  var entry=sheetCacheFind(node.dataset.sheetCacheKey);
+  var sc=node.querySelector('#sheetScroll');
+  if(entry&&sc){
+    entry.scrollLeft=sc.scrollLeft; entry.scrollTop=sc.scrollTop;
+  }
+  host.removeChild(node);
+  /* Finish a partial table detached during idle so returning
+     to Sheet is a complete cache hit, unless state moved on. */
+  if(entry&&!entry.complete&&!entry.cancelled)
+    scheduleSheetChunk(entry);
+}
+function sheetRowHtml(row,lectures,data){
+  /* Defect 99 (external QA NO-GO): visible columns may be the
+     latest 20 / one month, but totals, %, colour and the
+     Below/Warning filter are the FULL row sheetData counted
+     over every lecture in scope — same oracle as Excel and
+     Warnings. Never recount the visible cells. */
+  var st=row.student, cells='';
+  var present=row.present, absent=row.absent, medical=row.medical;
+  var held=row.held, pct=row.pct;
+  var below=row.below, warning=row.warning;
+  lectures.forEach(function(lec){
+    var val=sheetCellValue(lec,st);
+    var cls=val==='P'?' is-p':val==='A'?' is-a':
+      val==='Medical leave'?' is-m':val==='Cancelled'?' is-c':'';
+    /* Plain td only: no button/role/tabindex/aria matrix. The
+       delegated click on [data-sheet-lecture] opens the roster;
+       name + date header + P/A text carry the meaning. */
+    cells+='<td class="sheet-cell-btn'+cls+
+      '" data-sheet-lecture="'+esc(lec.id)+'">'+esc(val)+'</td>';
+  });
+  return '<tr><td class="sheet-name"><button type="button" '+
+    'class="sheet-student-btn" data-sheet-student="'+esc(st.id)+
+    '" aria-label="View stats for '+esc(st.name)+'">'+
+    '<span class="sheet-student-name">'+esc(st.name)+'</span>'+
+    '<span class="sheet-student-roll">'+
+    esc(st.rollDisplay||st.roll)+'</span></button></td>'+cells+
+    '<td class="sheet-total">'+present+'</td>'+
+    '<td class="sheet-total">'+absent+'</td>'+
+    '<td class="sheet-total">'+medical+'</td>'+
+    (sheetShowPct?'<td class="sheet-pct sheet-total'+
+      (below?' is-red':warning?' is-amber':'')+
+      '" aria-label="Attendance '+esc(pctText(pct))+'">'+
+      esc(pctText(pct))+'</td>':'')+'</tr>';
+}
+function appendSheetChunk(entry,opts){
+  opts=opts||{};
+  if(entry.complete||entry.cancelled||!entry.job) return;
+  var job=entry.job, start=performance.now();
+  var minRows=opts.minRows||4, maxRows=opts.maxRows||16;
+  var budget=opts.budgetMs||8, html='', built=0;
+  while(job.index<job.rows.length&&built<maxRows){
+    html+=sheetRowHtml(job.rows[job.index],job.lectures,job.data);
+    job.index++; built++;
+    if(built>=minRows&&performance.now()-start>=budget) break;
+  }
+  if(html) job.tbody.insertAdjacentHTML('beforeend',html);
+  entry.rowsRendered=job.index;
+  var ms=performance.now()-start;
+  sheetPerf.chunks++;
+  if(ms>sheetPerf.maxChunkMs) sheetPerf.maxChunkMs=Math.round(ms*10)/10;
+  if(opts.first) sheetPerf.firstChunkRows=built;
+  if(job.index>=job.rows.length){
+    entry.complete=true; entry.job=null;
+    sheetPerf.lastCompleteMs=Math.round(performance.now()-entry.startedAt);
+    var sc=entry.node.querySelector('#sheetScroll');
+    if(sc&&entry.node.parentNode){
+      sc.scrollLeft=entry.scrollLeft||0;
+      sc.scrollTop=entry.scrollTop||0;
+    }
+  }
+}
+function scheduleSheetChunk(entry){
+  if(!entry||entry.complete||entry.cancelled||entry.scheduled) return;
+  entry.scheduled=true;
+  var run=function(){
+    entry.scheduled=false;
+    if(entry.cancelled||entry.complete) return;
+    if(!entry.node.parentNode&&entry.key!==sheetDomCacheKey()){
+      entry.cancelled=true;
+      sheetDomCache=sheetDomCache.filter(function(x){return x!==entry;});
+      return;
+    }
+    appendSheetChunk(entry,entry.node.parentNode
+      ?{minRows:4,maxRows:16,budgetMs:8}
+      :{minRows:4,maxRows:12,budgetMs:12});
+    if(!entry.complete) scheduleSheetChunk(entry);
+  };
+  if(entry.node.parentNode){
+    requestAnimationFrame(function(){ setTimeout(run,0); });
+  }else if(window.requestIdleCallback){
+    requestIdleCallback(run,{timeout:700});
+  }else{
+    setTimeout(run,32);
+  }
+}
+function updateSheetChrome(sid,data,display,rows,lectures){
+  paintSheetSubjectTop();
+  var context=$('sheetContext'), count=$('historyCount');
+  var summary=$('sheetSummary');
+  if(summary) summary.textContent=plural(rows.length,'student')+' · '+
+    plural(lectures.length,'lecture');
+  if(context){
+    var ctxSub=subjectById(sid);
+    var ctxParts=[ctxSub?subjectNameText(ctxSub):'Subject'];
+    var ctxNames=subjectInstructorNames(sid);
+    if(ctxNames.length===1) ctxParts.push(ctxNames[0]);
+    else if(ctxNames.length>1) ctxParts.push(ctxNames.join(', '));
+    if(display.limited) ctxParts.push('Latest 20 of '+plural(display.total,'lecture')+', totals full subject');
+    else if(display.month) ctxParts.push(sheetMonthLabel(display.month));
+    ctxParts.push(plural(rows.length,'student'));
+    ctxParts.push(plural(lectures.length,'lecture'));
+    context.textContent=ctxParts.join(' · ');
+    context.title=context.textContent;
+  }
+  var pctToggle=$('sheetPctToggle');
+  if(pctToggle){
+    pctToggle.setAttribute('aria-pressed',String(sheetShowPct));
+    var pctVal=pctToggle.querySelector('.pf-value');
+    if(pctVal) pctVal.textContent=sheetShowPct?'End':'Hidden';
+  }
+  if(count){
+    var countSub=subjectById(sid);
+    count.textContent=(countSub?subjectNameText(countSub)+' · ':'')+
+      plural(lectures.length,'lecture');
+    count.title=count.textContent;
+  }
+  var searchEl=$('sheetStudentSearch'), topbar=$('sheetTopbar');
+  if(topbar&&searchEl&&searchEl.value) topbar.classList.add('search-open');
+}
+/* Defect 59: Sheet options must never freeze on the table
+   rebuild. Option taps paint their own state immediately and
+   schedule the render after the next frame, coalesced so rapid
+   taps pay one rebuild, not one per tap. */
+var sheetRenderToken=0;
+function scheduleSheetRender(){
+  var token=++sheetRenderToken;
+  requestAnimationFrame(function(){
+    setTimeout(function(){
+      if(token!==sheetRenderToken) return;
+      if(typeof attendanceView!=='undefined'&&
+         attendanceView==='sheet')
+        renderAttendanceSheet();
+    },0);
+  });
+}
+var sheetPrewarmTimer=0, sheetPrewarmIdle=0, sheetPrewarmKey='';
+function cancelSheetPrewarm(){
+  clearTimeout(sheetPrewarmTimer); sheetPrewarmTimer=0;
+  sheetPrewarmKey='';
+  if(sheetPrewarmIdle&&window.cancelIdleCallback)
+    cancelIdleCallback(sheetPrewarmIdle);
+  sheetPrewarmIdle=0;
+}
+function scheduleSheetPrewarm(){
+  if(viewerInPopup||document.hidden||
+     typeof currentView==='undefined'||currentView!=='attendance'||
+     attendanceView==='sheet') return;
+  ensureSheetSubject(true);
+  if(!sheetSubjectId) return;
+  var prewarmKey=sheetDomCacheKey();
+  if(sheetCacheFind(prewarmKey)) return;
+  if((sheetPrewarmTimer||sheetPrewarmIdle)&&
+     sheetPrewarmKey===prewarmKey) return;
+  cancelSheetPrewarm();
+  sheetPrewarmKey=prewarmKey;
+  var run=function(){
+    sheetPrewarmTimer=0; sheetPrewarmIdle=0; sheetPrewarmKey='';
+    if(viewerInPopup||document.hidden||currentView!=='attendance'||
+       attendanceView==='sheet'||
+       document.body.classList.contains('swipe-active')) return;
+    var modal=$('modalBackdrop');
+    if((typeof openPopupName!=='undefined'&&openPopupName)||
+       (modal&&modal.classList.contains('open'))) return;
+    ensureSheetSubject(true);
+    if(!sheetSubjectId||sheetCacheFind(sheetDomCacheKey())) return;
+    sheetPerf.prewarms++;
+    renderAttendanceSheet({prewarm:true});
+  };
+  if(window.requestIdleCallback)
+    sheetPrewarmIdle=requestIdleCallback(run,{timeout:900});
+  else sheetPrewarmTimer=setTimeout(run,140);
+}
+function renderAttendanceSheet(opts){
+  opts=opts||{};
+  var startedAt=performance.now();
+  if(!opts.prewarm){ sheetRenderToken++; cancelSheetPrewarm(); }
+  var pane=$('viewerSheetPane'); if(!pane) return null;
+  ensureSheetSubject(true);
+  var host=$('sheetHost'); if(!host) return null;
+  var sid=sheetSubjectId;
+  if(!sid){
+    if(!opts.prewarm){
+      detachSheetDomCache();
+      host.innerHTML='<div class="viewer-empty">No subjects yet.</div>';
+      var context0=$('sheetContext'), count0=$('historyCount');
+      if(context0) context0.textContent='Choose a subject';
+      if(count0) count0.textContent='Sheet';
+    }
+    return null;
+  }
+  var key=sheetDomCacheKey();
+  var cached=sheetCacheFind(key);
+  if(cached){
+    sheetPerf.cacheHits++;
+    if(!opts.prewarm){
+      var current=host.querySelector('.sheet-cache-node');
+      if(current!==cached.node){
+        detachSheetDomCache();
+        host.appendChild(cached.node);
+      }
+      var dataHit=sheetData();
+      var displayHit=sheetDisplayLectures(dataHit.lectures);
+      updateSheetChrome(sid,dataHit,displayHit,dataHit.rows,
+        displayHit.lectures);
+      var scHit=cached.node.querySelector('#sheetScroll');
+      if(scHit){
+        scHit.scrollLeft=cached.scrollLeft||sheetScrollLeft||0;
+        scHit.scrollTop=cached.scrollTop||sheetScrollTop||0;
+      }
+      sheetPerf.lastFirstRowsMs=Math.round(performance.now()-startedAt);
+      if(!cached.complete) scheduleSheetChunk(cached);
+    }
+    return cached;
+  }
+  sheetPerf.cacheMisses++;
+  var data=sheetData();
+  var allLectures=data.lectures, rows=data.rows;
+  var display=sheetDisplayLectures(allLectures);
+  var lectures=display.lectures;
+  /* Month normalisation may have settled sheetMonth; re-key so
+     the stored entry is findable by the next tap/prewarm. */
+  key=sheetDomCacheKey();
+  var raced=sheetCacheFind(key);
+  if(raced&&!opts.prewarm) return renderAttendanceSheet(opts);
+  if(raced) return raced;
+  var node=document.createElement('div');
+  node.className='sheet-cache-node';
+  node.dataset.sheetCacheKey=key;
+  var entry={key:key,node:node,complete:false,cancelled:false,
+    scheduled:false,rowsRendered:0,totalRows:rows.length,
+    scrollLeft:sheetScrollLeft||0,scrollTop:sheetScrollTop||0,
+    startedAt:startedAt,job:null};
+  sheetCacheStore(entry);
+  if(!opts.prewarm){
+    detachSheetDomCache();
+    host.appendChild(node);
+    updateSheetChrome(sid,data,display,rows,lectures);
+  }
+  if(!rows.length||!lectures.length){
+    node.innerHTML='<div class="viewer-empty">'+
+      (!lectures.length?'No lectures in this view.':'No students match.')+'</div>';
+    entry.complete=true;
+    sheetWindow={firstCol:0,firstRow:0,key:'empty'};
+    if(!opts.prewarm)
+      sheetPerf.lastFirstRowsMs=Math.round(performance.now()-startedAt);
+    return entry;
+  }
+  var labels=['Present','Absent','Medical leave'];
+  /* Defect 57 density: Name 112, dates/totals/% 52, rows 44. */
+  var width=112+lectures.length*52+3*52+(sheetShowPct?52:0);
+  var html='';
+  if(display.limited){
+    html+='<div class="sheet-scope-bar"><strong>Latest 20 of '+
+      display.total+' lectures · Totals: full subject</strong>'+
+      '<button type="button" class="link-btn" data-sheet-scope="all">Show all</button></div>';
+  }else if(display.scope==='all'&&display.total>20){
+    html+='<div class="sheet-scope-bar"><strong>All '+
+      display.total+' lectures · Totals: full subject</strong>'+
+      '<button type="button" class="link-btn" data-sheet-scope="latest">Latest 20</button></div>';
+  }
+  if(display.month){
+    var mi=display.months.indexOf(display.month);
+    html+='<div class="sheet-month-bar">'+
+      '<button type="button" class="link-btn" data-sheet-month="-1"'+
+      (mi<=0?' disabled':'')+' aria-label="Previous month">‹ Prev</button>'+
+      '<strong>'+esc(sheetMonthLabel(display.month))+
+      ' · Totals: full subject</strong>'+
+      '<button type="button" class="link-btn" data-sheet-month="1"'+
+      (mi>=display.months.length-1?' disabled':'')+
+      ' aria-label="Next month">Next ›</button>'+
+      (!viewerFrom&&!viewerTo
+        ?'<button type="button" class="link-btn" data-sheet-scope="latest">Latest 20</button>'
+        :'')+'</div>';
+  }
+  if(display.scope==='range'&&!display.month){
+    html+='<div class="sheet-scope-bar"><strong>'+
+      plural(display.total,'lecture')+
+      ' · Totals: selected dates</strong></div>';
+  }
+  html+='<div class="sheet-scroll" id="sheetScroll" tabindex="0" '+
+    'aria-label="Attendance sheet"><table class="sheet-table" '+
+    'id="sheetTable" style="width:'+width+'px"><colgroup>'+
+    '<col class="sheet-col-name" style="width:112px">'+
+    lectures.map(function(){
+      return '<col class="sheet-col-date" style="width:52px">';}).join('')+
+    '<col class="sheet-col-total" style="width:52px">'+
+    '<col class="sheet-col-total" style="width:52px">'+
+    '<col class="sheet-col-total" style="width:52px">'+
+    (sheetShowPct?'<col class="sheet-col-pct" style="width:52px">':'')+
+    '</colgroup><thead><tr>'+
+    '<th class="sheet-name" scope="col">Name</th>'+
+    lectures.map(function(l){
+      var meta=data.lectureMeta[l.id]||{};
+      return '<th class="sheet-date-head" scope="col" title="'+
+        esc((meta.name||'Subject')+' · '+(meta.instructor||''))+
+        '" aria-label="'+esc(fmtDate(l.date)+', '+fmtTime(l.time)+', '+
+        (meta.name||'Subject')+', '+(meta.instructor||''))+'">'+
+        esc(fmtDayMonth(l.date))+'</th>';
+    }).join('')+
+    labels.map(function(x){
+      return '<th class="sheet-total-head" scope="col" title="'+x+
+        ' — full subject total" aria-label="'+x+
+        ', full subject total">'+x+'</th>';
+    }).join('')+
+    (sheetShowPct?'<th class="sheet-pct" scope="col" '+
+      'title="Attendance % — full subject" '+
+      'aria-label="Attendance %, full subject">%</th>':'')+
+    '</tr></thead><tbody>'+
+    rows.map(function(row){
+      return sheetRowHtml(row,lectures,data); }).join('')+
+    '</tbody></table></div>';
+  /* Defects 71-77: complete rows in one insert, never partial
+     chunk paint. Latest-20 scope bounds the default matrix;
+     cache/prewarm keeps the tap a node swap. */
+  node.innerHTML=html;
+  entry.complete=true; entry.rowsRendered=rows.length;
+  entry.job=null;
+  sheetPerf.chunks++;
+  sheetPerf.firstChunkRows=rows.length;
+  sheetPerf.lastCompleteMs=Math.round(performance.now()-startedAt);
+  var sc=node.querySelector('#sheetScroll');
+  if(sc){
+    sc.addEventListener('scroll',function(){
+      entry.scrollLeft=sc.scrollLeft; entry.scrollTop=sc.scrollTop;
+      if(node.parentNode){
+        sheetScrollLeft=sc.scrollLeft; sheetScrollTop=sc.scrollTop;
+      }
+    },{passive:true});
+    if(!opts.prewarm){
+      sc.scrollLeft=entry.scrollLeft; sc.scrollTop=entry.scrollTop;
+    }
+  }
+  sheetWindow={firstCol:0,firstRow:0,
+    key:'native|'+sid+'|'+display.month+'|'+rows.length+'x'+lectures.length};
+  if(!opts.prewarm)
+    sheetPerf.lastFirstRowsMs=Math.round(performance.now()-startedAt);
+  return entry;
+}
+function openViewerExport(opener){
+  if(!sheetStudentId&&(sheetFilter!=='all'||
+     ($('sheetStudentSearch')&&$('sheetStudentSearch').value.trim()))){
+    toast('Clear student filter to export this sheet','error',
+      'Excel cannot match a student subset yet.');
+    return;
+  }
+  var sid=sheetSubjectId;
+  if(sheetStudentId){
+    var student=studentById(sheetStudentId);
+    if(student){
+      batchMode=false;
+      if($('studentAttSearch')) $('studentAttSearch').value='';
+      if($('studentAttSelect')) $('studentAttSelect').value=student.id;
+      if($('studentAttSubject'))
+        $('studentAttSubject').value=sid||'all';
+      if(viewerFrom||viewerTo){
+        if(typeof setStudentPreset==='function') setStudentPreset('custom');
+        if($('studentAttFrom')) $('studentAttFrom').value=viewerFrom;
+        if($('studentAttTo')) $('studentAttTo').value=viewerTo;
+      }else if(typeof setStudentPreset==='function'){
+        setStudentPreset('semester');
+      }
+      openPopup('export',opener||null);
+      if(typeof renderStudentAttendance==='function')
+        renderStudentAttendance();
+      return;
+    }
+  }
+  if(typeof renderExport==='function') renderExport();
+  var scope=sid?'subj:'+sid:'all-instructors';
+  if($('exportScope')) $('exportScope').value=scope;
+  if(viewerFrom||viewerTo){
+    if(typeof setExportPreset==='function') setExportPreset('custom');
+    if($('exportFrom')) $('exportFrom').value=viewerFrom;
+    if($('exportTo')) $('exportTo').value=viewerTo;
+  }else if(typeof setExportPreset==='function'){
+    setExportPreset('semester');
+  }
+  openPopup('export',opener||null);
+  if(typeof updateExportPreview==='function') updateExportPreview();
+}
+/* ----- wiring ----- */
+(function(){
+  var root=viewerRoot(); if(!root) return;
+  root.addEventListener('click',function(e){
+    var viewBtn=e.target.closest('#attendanceViewBtn');
+    if(viewBtn){
+      syncViewerControls(); /* check marks current view (defect 36) */
+      var menu=$('attendanceViewMenu');
+      var open=menu&&menu.hidden;
+      if(menu) menu.hidden=!open;
+      viewBtn.setAttribute('aria-expanded',String(!!open));
+      return;
+    }
+    if(e.target.closest('#sheetBackBtn')){
+      if(viewerInPopup){ if(typeof handleAndroidBack==='function') handleAndroidBack(); }
+      else setAttendanceView(sheetOriginView||'list');
+      return;
+    }
+    if(e.target.closest('#sheetDatesBtn')||
+       e.target.closest('#sheetFilterBtn')){
+      /* Defect 63: filter backdrop lives outside .viewer-controls
+         (immersive Sheet hides that ancestor); open instantly. */
+      if(document.activeElement) document.activeElement.blur();
+      var dfsheet=$('viewerFilterSheet');
+      if(dfsheet) dfsheet.hidden=false;
+      ['sheetFilterBtn','sheetDatesBtn','viewerFilterBtn'].forEach(
+        function(id){ var b=$(id);
+          if(b) b.setAttribute('aria-expanded','true'); });
+      return;
+    }
+    if(e.target.closest('#sheetSearchToggle')){
+      var tb=$('sheetTopbar'), si=$('sheetStudentSearch');
+      var open=tb&&!tb.classList.contains('search-open');
+      if(tb) tb.classList.toggle('search-open',!!open);
+      var searchToggle=e.target.closest('#sheetSearchToggle');
+      searchToggle.setAttribute('aria-expanded',String(!!open));
+      searchToggle.setAttribute('aria-label',
+        open?'Close student search':'Search students');
+      if(open&&si) si.focus();
+      else if(si) si.blur();
+      return;
+    }
+    var scopeBtn=e.target.closest('[data-sheet-scope]');
+    if(scopeBtn){
+      sheetScope=scopeBtn.dataset.sheetScope==='all'?'all':'latest';
+      sheetMonth=''; sheetScrollLeft=0;
+      /* Cache hit swaps instantly; miss paints first rows in
+         this frame and chunks the rest (defect 69). */
+      renderAttendanceSheet();
+      return;
+    }
+    var monthBtn=e.target.closest('[data-sheet-month]');
+    if(monthBtn&&!monthBtn.disabled){
+      var months=sheetDisplayLectures(sheetData().lectures).months;
+      var idx=months.indexOf(sheetMonth)+(+monthBtn.dataset.sheetMonth);
+      if(idx>=0&&idx<months.length){
+        sheetMonth=months[idx]; sheetScrollLeft=0;
+        scheduleSheetRender();
+      }
+      return;
+    }
+    if(e.target.closest('#sheetOptionsBtn')){
+      if(document.activeElement) document.activeElement.blur();
+      var osheet=$('sheetOptionsSheet');
+      if(osheet) osheet.hidden=false;
+      var obtn=$('sheetOptionsBtn');
+      if(obtn) obtn.setAttribute('aria-expanded','true');
+      return;
+    }
+    if(e.target.closest('#sheetOptionsClose')||
+       e.target.id==='sheetOptionsSheet'){
+      var osheet2=$('sheetOptionsSheet');
+      if(osheet2) osheet2.hidden=true;
+      var obtn2=$('sheetOptionsBtn');
+      if(obtn2) obtn2.setAttribute('aria-expanded','false');
+      return;
+    }
+    if(e.target.closest('#sheetPctToggle')){
+      sheetShowPct=!sheetShowPct;
+      /* Paint the toggle value now; rebuild table off the tap. */
+      var pctBtn=e.target.closest('#sheetPctToggle');
+      pctBtn.setAttribute('aria-pressed',String(sheetShowPct));
+      var pctVal2=pctBtn.querySelector('.pf-value');
+      if(pctVal2) pctVal2.textContent=sheetShowPct?'End':'Hidden';
+      scheduleSheetRender();
+      if(typeof persistUiState==='function') persistUiState();
+      return;
+    }
+    if(e.target.closest('#viewerFilterBtn')){
+      if(document.activeElement) document.activeElement.blur();
+      var fsheet=$('viewerFilterSheet');
+      if(fsheet) fsheet.hidden=false;
+      var fbtn2=$('viewerFilterBtn');
+      if(fbtn2) fbtn2.setAttribute('aria-expanded','true');
+      return;
+    }
+    if(e.target.closest('#viewerFilterApply')||
+       e.target.id==='viewerFilterSheet'){
+      var fsheet2=$('viewerFilterSheet');
+      if(fsheet2) fsheet2.hidden=true;
+      ['sheetFilterBtn','sheetDatesBtn','viewerFilterBtn'].forEach(
+        function(id){ var b=$(id);
+          if(b) b.setAttribute('aria-expanded','false'); });
+      return;
+    }
+    if(e.target.closest('#viewerFilterClear')){
+      /* Sheet subject is mandatory: Clear resets dates only there. */
+      if(attendanceView!=='sheet'){
+        var subjEl=$('historySubject'); if(subjEl) subjEl.value='all';
+      }
+      sheetMonth=''; sheetScope='latest';
+      viewerInstructor='all'; viewerFrom=''; viewerTo='';
+      if(attendanceView==='sheet') scheduleSheetRender();
+      else renderAttendanceViewer();
+      if(typeof persistUiState==='function') persistUiState();
+      return;
+    }
+    var view=e.target.closest('[data-attendance-view]');
+    if(view){ setAttendanceView(view.dataset.attendanceView); return; }
+    var nav=e.target.closest('[data-calendar-nav]');
+    if(nav){
+      var n=+nav.dataset.calendarNav;
+      calendarCursor=isoAddMonths(calendarCursor,n);
+      calendarSelected=calendarCursor.slice(0,8)+
+        String(Math.min(28,+calendarSelected.slice(8,10)))
+          .padStart(2,'0');
+      renderAttendanceCalendar();
+      return;
+    }
+    if(e.target.closest('[data-calendar-today]')){
+      calendarCursor=todayISO(); calendarSelected=todayISO();
+      renderAttendanceCalendar(); return;
+    }
+    var day=e.target.closest('[data-calendar-date]');
+    if(day){
+      calendarSelected=day.dataset.calendarDate;
+      calendarCursor=calendarSelected;
+      renderAttendanceCalendar(); return;
+    }
+    var lec=e.target.closest('[data-calendar-lecture]');
+    if(lec){
+      var lecture=lectureById(lec.dataset.calendarLecture);
+      if(lecture&&lecture.date>todayISO()&&
+         lecture.status!=='cancelled'){
+        toast("We don't believe in time travel.",'error',
+          "Future lectures can't be marked yet.");
+        return;
+      }
+      if(openLecture(lec.dataset.calendarLecture,lec)!==false)
+        showView('mark');
+      return;
+    }
+    var sched=e.target.closest('[data-calendar-scheduled]');
+    if(sched){
+      var sub=subjectById(sched.dataset.calendarScheduled);
+      if(sub&&typeof subjectSummaryModal==='function')
+        subjectSummaryModal(sub,sched);
+      return;
+    }
+    var cell=e.target.closest('[data-sheet-lecture]');
+    if(cell){
+      if(openLecture(cell.dataset.sheetLecture,cell)!==false)
+        showView('mark');
+      return;
+    }
+    var stu=e.target.closest('[data-sheet-student]');
+    if(stu){ openStudentStats(stu.dataset.sheetStudent,stu); return; }
+    if(e.target.closest('#sheetExportBtn')){
+      openViewerExport(e.target.closest('#sheetExportBtn')); return;
+    }
+    if(e.target.closest('#viewerClearDates')){
+      viewerFrom=''; viewerTo=''; sheetScope='latest';
+      renderAttendanceViewer();
+      if(typeof persistUiState==='function') persistUiState();
+      return;
+    }
+  });
+  root.addEventListener('keydown',function(e){
+    var cell=e.target.closest&&e.target.closest('[data-sheet-lecture]');
+    if(cell&&(e.key==='Enter'||e.key===' ')){
+      e.preventDefault(); cell.click();
+    }
+  });
+  root.addEventListener('change',function(e){
+    if(e.target.id==='sheetSubject'||e.target.id==='sheetSubjectTop'){
+      sheetSubjectId=e.target.value; sheetMonth=''; sheetScope='latest';
+      sheetScrollLeft=0; sheetScrollTop=0;
+      scheduleSheetRender();
+      if(typeof persistUiState==='function') persistUiState();
+      return;
+    }
+    if(e.target.id==='historySubject') return;
+    if(e.target.id==='viewerFrom'){
+      viewerFrom=e.target.value;
+      if(viewerFrom&&viewerTo&&viewerFrom>viewerTo) viewerTo=viewerFrom;
+      if(attendanceView==='sheet') scheduleSheetRender();
+      else renderAttendanceViewer();
+    }else if(e.target.id==='viewerTo'){
+      viewerTo=e.target.value;
+      if(viewerFrom&&viewerTo&&viewerTo<viewerFrom) viewerFrom=viewerTo;
+      if(attendanceView==='sheet') scheduleSheetRender();
+      else renderAttendanceViewer();
+    }else if(e.target.id==='sheetSort'){
+      sheetSort=e.target.value; scheduleSheetRender();
+    }else if(e.target.id==='sheetFilter'){
+      sheetFilter=e.target.value; scheduleSheetRender();
+    }else return;
+    if(typeof persistUiState==='function') persistUiState();
+  });
+  var studentSearch=$('sheetStudentSearch');
+  if(studentSearch) studentSearch.addEventListener('input',
+    debouncedRender(function(){
+      sheetStudentId=''; sheetScrollTop=0;
+      if(attendanceView==='sheet') scheduleSheetRender();
+      if(typeof persistUiState==='function') persistUiState();
+    }));
+  var touch=null;
+  root.addEventListener('touchstart',function(e){
+    if(attendanceView!=='calendar'||e.touches.length!==1) return;
+    if(e.target.closest('input,textarea,.sheet-scroll')) return;
+    touch={x:e.touches[0].clientX,y:e.touches[0].clientY};
+  },{passive:true});
+  root.addEventListener('touchend',function(e){
+    if(!touch||attendanceView!=='calendar') return;
+    var t=e.changedTouches[0], dx=t.clientX-touch.x,
+        dy=t.clientY-touch.y;
+    touch=null;
+    if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy)*1.5) return;
+    var n=dx<0?1:-1;
+    calendarCursor=isoAddMonths(calendarCursor,n);
+    calendarSelected=calendarCursor;
+    renderAttendanceCalendar();
+  },{passive:true});
+  /* Defects 96-98: dropdowns never survive a scroll — the
+     sticky stack moves under the compact bar and a menu left
+     open paints as a fragment over the list. Nested Sheet
+     table scroll and menu-internal scroll do not close. */
+  document.addEventListener('scroll',function(e){
+    var t=e.target;
+    if(t&&t.closest&&t.closest('.sheet-scroll,.viewer-menu,.sort-menu'))
+      return;
+    closeAttendanceViewMenu();
+    if(typeof closeHistorySortMenu==='function')
+      closeHistorySortMenu();
+  },{passive:true,capture:true});
+  document.addEventListener('click',function(e){
+    if(e.target.closest('[data-popup="subjects"]'))
+      resetSubjectsOnOpen=true;
+    if(!e.target.closest('#attendanceViewerRoot .viewer-menu-wrap'))
+      closeAttendanceViewMenu();
+    var subjectBtn=e.target.closest('[data-view-attendance-subject]');
+    if(subjectBtn){
+      sheetMonth='';
+      openAttendanceViewer('sheet',subjectBtn,
+        {subjectId:subjectBtn.dataset.viewAttendanceSubject,
+         studentId:'',inPopup:true});
+      return;
+    }
+    var studentBtn=e.target.closest('[data-view-attendance-student]');
+    if(studentBtn){
+      sheetMonth='';
+      openAttendanceViewer('sheet',studentBtn,
+        {subjectId:'all',
+         studentId:studentBtn.dataset.viewAttendanceStudent,
+         inPopup:true});
+    }
+  });
+})();
+</script>
+
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- UI state: cold = Today, recents = exact screen ----------
+   Launch rule: a fresh cold/launcher open always lands on the
+   Today tab (splash first), never on the persisted More/last
+   tab, popup or roster. Only a recents/process restore — native
+   isRestoreLaunch true, or an explicit restore simulation in
+   preview (see the <head> boot script) — returns the exact
+   previous screen, silently: no splash, no slide/fade, no
+   haptic, no toast, no focus/keyboard.
+
+   Either way a lightweight snapshot of where he is — tab, open
+   roster lecture, popup stack + origin, selected subject,
+   searches/filters, scroll positions, Past grouping, Export
+   segment/presets, unsaved drafts — is persisted continuously
+   and on pagehide/visibility-hidden, in its own localStorage
+   key (never in records, never in backups). On a cold landing
+   the persisted popup/roster/view are cleared by the landing's
+   own persist; drafts, Students search and field state survive,
+   and records/autosaved marks are never touched. Modals, PIN
+   entry and toasts are never restored — only the screen
+   underneath them, plus draft text in Add students / subject.
+
+   Resume (same process) changes nothing: visibility/focus/
+   pageshow only run the day-rollover check, which never yanks
+   an open roster (see checkDayRollover). */
+var UI_STATE_KEY='cr-attendance-ui-v1';
+var UI_RESTORE_MAX_AGE=48*60*60*1000; /* older: a fresh start, drafts kept */
+var uiReady=false;      /* persist only after boot restore has run */
+var uiRestoring=false;  /* restore itself must not overwrite the snapshot */
+var uiScrollByContext={};
+var subjectDraft={name:'',instructor:''};
+var uiPersistTimer=0;
+
+function uiVal(id){ var el=$(id); return el?el.value:''; }
+function uiSetVal(id,v){ var el=$(id); if(el&&typeof v==='string') el.value=v; }
+function uiScrollContext(){
+  return (currentView==='mark'&&currentLectureId)?'roster':currentView;
+}
+function captureModalDrafts(){
+  /* Guarded edit forms (student/subject/slot/lecture/calendar/
+     semester/status) capture their exact draft for process
+     death. PIN/secret sheets never register a guard. */
+  if(typeof captureModalGuardDraft==='function')
+    captureModalGuardDraft();
+  var backdrop=$('modalBackdrop');
+  if(!backdrop||!backdrop.classList.contains('open')) return;
+  var titleEl=$('modalTitle');
+  var title=titleEl?titleEl.textContent:'';
+  if(title==='Add students'){
+    if($('sfRoll')) addStudentsDraft.roll=$('sfRoll').value;
+    if($('sfName')) addStudentsDraft.name=$('sfName').value;
+    if($('sfJoined')) addStudentsDraft.joined=$('sfJoined').value;
+    if($('rangeFrom')&&typeof rangeDraft==='function'){
+      var rd=rangeDraft();
+      rd.from=$('rangeFrom').value; rd.to=$('rangeTo').value;
+      if($('rangeOutsiders')) rd.outsiders=$('rangeOutsiders').value;
+      if($('rangeExcluded')) rd.excluded=$('rangeExcluded').value;
+      if($('rangeNames')) rd.names=$('rangeNames').value;
+    }
+  }else if(title==='Add subject'){
+    if($('subName')) subjectDraft.name=$('subName').value;
+    if($('subInstructor')) subjectDraft.instructor=$('subInstructor').value;
+  }
+  /* PIN fields, edit forms, confirm dialogs: never captured. */
+}
+function persistUiState(){
+  if(!uiReady||uiRestoring) return;
+  /* Never during a tab drag: the snapshot walk + sync
+     localStorage write would land on the gesture's frames.
+     showView persists after the enter; pagehide during a drag
+     still flushes via the same call after swipe-active clears,
+     and records are unaffected. */
+  if(document.body.classList.contains('swipe-active')){
+    schedulePersistUiState(320);
+    return;
+  }
+  if(loadProblem||integrityProblem) return; /* recovery owns the screen */
+  try{
+    captureModalDrafts();
+    var curScrollCtx=uiScrollContext();
+    uiScrollByContext[curScrollCtx]=appScrollY();
+    /* Other contexts ride along for a process-death restore of
+       the exact screen (incl. a roster's origin tab). The
+       current context is never overwritten by stale memory,
+       and cleared (zero) memory propagates: after a tab switch
+       the snapshot holds tops, not resurrected offsets. */
+    if(typeof scrollMemory!=='undefined')
+      Object.keys(scrollMemory).forEach(function(k){
+        if(k!==curScrollCtx)
+          uiScrollByContext[k]=scrollMemory[k]||0;
+      });
+    var popupScroll={};
+    document.querySelectorAll('.popup-page').forEach(function(el){
+      var body=el.querySelector('.popup-body');
+      if(body&&body.scrollTop>0)
+        popupScroll[el.id.replace(/^popup-/,'')]=body.scrollTop;
+    });
+    if(typeof popupStack!=='undefined')
+      popupStack.forEach(function(l){
+        if(l.scrollState&&l.scrollState.y>0&&
+           popupScroll[l.name]===undefined)
+          popupScroll[l.name]=l.scrollState.y;
+      });
+    function serScroll(st){
+      return st?{y:st.y||0,anchorSel:st.anchorSel||null,
+        anchorTop:typeof st.anchorTop==='number'?st.anchorTop:null}
+        :null;
+    }
+    var lectureOrigin=(typeof lectureReturnOrigin!=='undefined'&&
+      lectureReturnOrigin)?{
+        kind:lectureReturnOrigin.kind,
+        originView:lectureReturnOrigin.originView||'mark',
+        returnState:serScroll(lectureReturnOrigin.returnState),
+        stack:(lectureReturnOrigin.stack||[]).map(function(l){
+          return {name:l.name,scrollState:serScroll(l.scrollState)};
+        }),
+        topState:serScroll(lectureReturnOrigin.topState)}:null;
+    var lec=state.lectures.find(function(l){return l.id===currentLectureId;})||null;
+    var ui={
+      v:1, savedAt:Date.now(), day:todayISO(),
+      view:currentView,
+      semesterId:state.selectedSemesterId||null,
+      lecture:lec?{id:lec.id,subjectId:lec.subjectId,date:lec.date,
+        initial:initialLectureId===lec.id,origin:lectureOrigin}:null,
+      roster:{search:uiVal('rosterSearch'),filter:rosterFilter},
+      popup:openPopupName?{
+        stack:popupStack.map(function(l){return l.name;}),
+        top:openPopupName,origin:popupOriginView||currentView,
+        returnScroll:popupReturnScroll||0,
+        returnState:serScroll(typeof popupReturnState!=='undefined'
+          ?popupReturnState:null)}:null,
+      mark:{quickPickId:quickPickId,quickPickTouched:!!quickPickTouched,
+        subjectId:uiVal('markSubject'),date:uiVal('markDate'),
+        dateManual:!!markDateManual,time:uiVal('markTime'),
+        endTime:uiVal('markEndTime'),
+        topic:uiVal('markTopic'),instructor:uiVal('markInstructor'),
+        backfillOpen:!!(typeof backfillInSheet!=='undefined'&&backfillInSheet),
+        backfillExplicit:!!(typeof backfillExplicitSecond!=='undefined'&&backfillExplicitSecond),
+        backfillLocked:!!(typeof backfillSubjectLocked!=='undefined'&&backfillSubjectLocked),
+        backfillManual:!!(typeof backfillTimeManual!=='undefined'&&backfillTimeManual),
+        backfillTitle:(typeof backfillSheetTitle!=='undefined'?backfillSheetTitle:'')},
+      subjects:{search:uiVal('subjectSearch'),
+        segment:(typeof subjectsSegment!=='undefined'
+          ?subjectsSegment:'subjects'),
+        timetableView:(typeof timetableView!=='undefined'
+          ?timetableView:'day'),
+        timetableDay:(typeof timetableDay!=='undefined'
+          ?timetableDay:new Date().getDay())},
+      more:{search:uiVal('moreSearch')},
+      students:{search:uiVal('studentSearch'),
+        statsId:(typeof currentStudentStatsId!=='undefined'
+          ?currentStudentStatsId:null)},
+      history:{search:uiVal('historySearch'),subject:uiVal('historySubject'),
+        group:historyGroup,
+        view:(typeof attendanceView!=='undefined'?attendanceView:'list'),
+        calendarCursor:(typeof calendarCursor!=='undefined'?calendarCursor:''),
+        calendarSelected:(typeof calendarSelected!=='undefined'?calendarSelected:''),
+        instructor:(typeof viewerInstructor!=='undefined'?viewerInstructor:'all'),
+        from:(typeof viewerFrom!=='undefined'?viewerFrom:''),
+        to:(typeof viewerTo!=='undefined'?viewerTo:''),
+        sheetSort:(typeof sheetSort!=='undefined'?sheetSort:'roll'),
+        sheetShowPct:(typeof sheetShowPct!=='undefined'?sheetShowPct:true),
+        sheetFilter:(typeof sheetFilter!=='undefined'?sheetFilter:'all'),
+        sheetStudentId:(typeof sheetStudentId!=='undefined'?sheetStudentId:''),
+        sheetStudentSearch:uiVal('sheetStudentSearch'),
+        sheetScrollLeft:(typeof sheetScrollLeft!=='undefined'?sheetScrollLeft:0),
+        sheetScrollTop:(typeof sheetScrollTop!=='undefined'?sheetScrollTop:0)},
+      warnings:{search:uiVal('warningsSearch'),
+        filter:(typeof warningsFilter!=='undefined'?warningsFilter:'all'),
+        sort:(typeof warningsSort!=='undefined'?warningsSort:'worst')},
+      export:{mode:exportMode,preset:exportPreset,
+        studentPreset:studentPreset,scope:uiVal('exportScope'),
+        from:uiVal('exportFrom'),to:uiVal('exportTo'),
+        studentSearch:uiVal('studentAttSearch'),
+        studentId:uiVal('studentAttSelect'),
+        studentSubject:uiVal('studentAttSubject'),
+        studentFrom:uiVal('studentAttFrom'),studentTo:uiVal('studentAttTo'),
+        batchMode:!!(typeof batchMode!=='undefined'&&batchMode),
+        batchSelected:(typeof batchSelected!=='undefined'
+          ?Object.keys(batchSelected).filter(function(id){
+              return batchSelected[id]; })
+          :[])},
+      drafts:{addStudents:{roll:addStudentsDraft.roll||'',
+          name:addStudentsDraft.name||'',joined:addStudentsDraft.joined||'',
+          range:(typeof rangeDraft==='function'?rangeDraft():null)},
+        preferences:(typeof prefDraft!=='undefined'?prefDraft:null),
+        studentSelect:(typeof studentSelectMode!=='undefined'&&
+          studentSelectMode)?{selected:Object.keys(studentSelected)
+            .filter(function(id){return studentSelected[id];}),
+            scrollY:(typeof studentSelectScrollY!=='undefined'
+              ?studentSelectScrollY:0)}:null,
+        subject:{name:subjectDraft.name||'',
+          instructor:subjectDraft.instructor||'',
+          pendingSlots:subjectDraft.pendingSlots||[]},
+        forms:(typeof formDrafts!=='undefined'?formDrafts:{})},
+      scroll:{main:appScrollY(),byContext:uiScrollByContext,
+        popup:popupScroll}
+    };
+    localStorage.setItem(UI_STATE_KEY,JSON.stringify(ui));
+  }catch(e){ /* UI state is a convenience; records are unaffected */ }
+}
+function schedulePersistUiState(ms){
+  clearTimeout(uiPersistTimer);
+  uiPersistTimer=setTimeout(persistUiState,ms||0);
+}
+/* Continuous capture: every interaction that can move the screen,
+   plus scroll (debounced). Explicit hooks in showView/openPopup/
+   closePopup/openLecture/closeLecture cover programmatic moves
+   (Android back, deep links) that produce no click. */
+['click','change','touchend','pointerup'].forEach(function(ev){
+  document.addEventListener(ev,function(){ schedulePersistUiState(0); },false);
+});
+document.addEventListener('input',function(){ schedulePersistUiState(120); },false);
+document.addEventListener('scroll',function(){ schedulePersistUiState(250); },
+  {passive:true,capture:true});
+window.addEventListener('resize',function(){ schedulePersistUiState(250); });
+/* Leaving: flush synchronously before the process can be killed. */
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='hidden') persistUiState();
+});
+window.addEventListener('pagehide',persistUiState);
+document.addEventListener('freeze',persistUiState);
+/* Returning in the same process (incl. BFCache): the screen is
+   already exactly as left — only the calendar may have moved.
+   No splash, no re-render, no reset. Transitions/animations are
+   held for two frames so a resume repaint (recents, Home return)
+   can never replay a chrome/tab animation as a flicker. */
+function holdResumeAnimations(){
+  var root=document.documentElement;
+  root.classList.add('resume-hold');
+  var release=function(){ root.classList.remove('resume-hold'); };
+  if(window.requestAnimationFrame)
+    requestAnimationFrame(function(){ requestAnimationFrame(release); });
+  else setTimeout(release,50);
+}
+window.addEventListener('pageshow',function(e){
+  if(e.persisted){
+    holdResumeAnimations();
+    if(typeof checkDayRollover==='function') checkDayRollover();
+  }
+});
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible') holdResumeAnimations();
+});
+
+function readUiState(){
+  try{
+    var ui=JSON.parse(localStorage.getItem(UI_STATE_KEY)||'null');
+    return (ui&&ui.v===1&&typeof ui.savedAt==='number')?ui:null;
+  }catch(e){ return null; }
+}
+function validDateStr(s){ return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s); }
+function restoreUiState(){
+  /* Cold/launcher open always lands on the CURRENT semester's
+     Today, even if an archived semester was being viewed when the
+     app was left — daily tabs never wake up read-only by accident.
+     A recents/process restore keeps the archived context exactly,
+     banner and all. */
+  if(!window.__bootRestoring&&!loadProblem&&!integrityProblem&&
+     state.currentSemesterId&&
+     state.selectedSemesterId!==state.currentSemesterId){
+    state.selectedSemesterId=state.currentSemesterId;
+    save(false);
+    renderAll();
+  }
+  var ui=readUiState();
+  if(!ui){ uiReady=true; if(window.__bootReveal) window.__bootReveal(); return; }
+  /* Drafts are kept however old; the screen only within the window. */
+  if(ui.drafts){
+    if(ui.drafts.addStudents){
+      addStudentsDraft.roll=ui.drafts.addStudents.roll||'';
+      addStudentsDraft.name=ui.drafts.addStudents.name||'';
+      addStudentsDraft.joined=ui.drafts.addStudents.joined||'';
+      if(ui.drafts.addStudents.range&&
+         typeof ui.drafts.addStudents.range==='object')
+        addStudentsDraft.range=ui.drafts.addStudents.range;
+    }
+    if(ui.drafts.preferences&&typeof ui.drafts.preferences==='object')
+      prefDraft=ui.drafts.preferences;
+    if(ui.drafts.studentSelect&&
+       Array.isArray(ui.drafts.studentSelect.selected)){
+      studentSelectMode=true;
+      studentSelected={};
+      ui.drafts.studentSelect.selected.forEach(function(id){
+        var st=studentById(id);
+        if(st&&st.semesterId===state.selectedSemesterId)
+          studentSelected[id]=true;
+      });
+      studentSelectScrollY=ui.drafts.studentSelect.scrollY||0;
+      if(!Object.keys(studentSelected).length)
+        studentSelectMode=false;
+    }
+    if(ui.drafts.subject){
+      subjectDraft.name=ui.drafts.subject.name||'';
+      subjectDraft.instructor=ui.drafts.subject.instructor||'';
+      subjectDraft.pendingSlots=
+        Array.isArray(ui.drafts.subject.pendingSlots)
+          ?ui.drafts.subject.pendingSlots:[];
+    }
+    if(ui.drafts.forms&&typeof ui.drafts.forms==='object'&&
+       !Array.isArray(ui.drafts.forms))
+      formDrafts=ui.drafts.forms;
+  }
+  if(loadProblem||integrityProblem||Date.now()-ui.savedAt>UI_RESTORE_MAX_AGE){
+    uiReady=true; if(window.__bootReveal) window.__bootReveal(); return;
+  }
+  uiRestoring=true;
+  try{
+    if(ui.scroll&&ui.scroll.byContext)
+      uiScrollByContext=ui.scroll.byContext;
+    /* --- field-level state first: renderers preserve/read these --- */
+    if(ui.subjects){
+      uiSetVal('subjectSearch',ui.subjects.search||'');
+      if(['subjects','timetable'].indexOf(ui.subjects.segment)>=0)
+        subjectsSegment=ui.subjects.segment;
+      if(['day','subject'].indexOf(ui.subjects.timetableView)>=0)
+        timetableView=ui.subjects.timetableView;
+      if(typeof ui.subjects.timetableDay==='number'&&
+         ui.subjects.timetableDay>=0&&ui.subjects.timetableDay<=6)
+        timetableDay=ui.subjects.timetableDay;
+    }
+    if(ui.more) uiSetVal('moreSearch',ui.more.search||'');
+    if(typeof renderMoreSearch==='function') renderMoreSearch();
+    if(typeof syncSearchClears==='function') syncSearchClears();
+    if(ui.students){
+      uiSetVal('studentSearch',ui.students.search||'');
+      /* Students has no sort/filter controls any more; any old
+         persisted sort/filter value is ignored — the list is
+         always roll order, narrowed by search alone. */
+      var statsStudent=ui.students.statsId
+        ?studentById(ui.students.statsId):null;
+      currentStudentStatsId=(statsStudent&&
+        statsStudent.semesterId===state.selectedSemesterId)
+        ?statsStudent.id:null;
+    }
+    if(ui.history){
+      if(['date','subject','instructor'].indexOf(ui.history.group)>=0)
+        historyGroup=ui.history.group;
+      uiSetVal('historySearch',ui.history.search||'');
+      if(ui.history.subject) uiSetVal('historySubject',ui.history.subject);
+      if(typeof attendanceView!=='undefined'&&
+         ['list','calendar','sheet'].indexOf(ui.history.view)>=0)
+        attendanceView=ui.history.view;
+      if(typeof calendarCursor!=='undefined'&&
+         validDateStr(ui.history.calendarCursor))
+        calendarCursor=ui.history.calendarCursor;
+      if(typeof calendarSelected!=='undefined'&&
+         validDateStr(ui.history.calendarSelected))
+        calendarSelected=ui.history.calendarSelected;
+      if(typeof viewerInstructor!=='undefined')
+        viewerInstructor='all'; /* derived from subject in sync */
+      if(typeof viewerFrom!=='undefined'&&validDateStr(ui.history.from))
+        viewerFrom=ui.history.from;
+      if(typeof viewerTo!=='undefined'&&validDateStr(ui.history.to))
+        viewerTo=ui.history.to;
+      if(typeof sheetSort!=='undefined'&&
+         ['roll','name','worst'].indexOf(ui.history.sheetSort)>=0)
+        sheetSort=ui.history.sheetSort;
+      if(typeof sheetFilter!=='undefined'&&
+         ['all','below','warning'].indexOf(ui.history.sheetFilter)>=0)
+        sheetFilter=ui.history.sheetFilter;
+      if(typeof sheetShowPct!=='undefined'&&
+         typeof ui.history.sheetShowPct==='boolean')
+        sheetShowPct=ui.history.sheetShowPct;
+      if(typeof sheetStudentId!=='undefined'&&
+         typeof ui.history.sheetStudentId==='string')
+        sheetStudentId=ui.history.sheetStudentId;
+      uiSetVal('sheetStudentSearch',ui.history.sheetStudentSearch||'');
+      if(typeof sheetScrollLeft!=='undefined'&&
+         typeof ui.history.sheetScrollLeft==='number')
+        sheetScrollLeft=Math.max(0,ui.history.sheetScrollLeft);
+      if(typeof sheetScrollTop!=='undefined'&&
+         typeof ui.history.sheetScrollTop==='number')
+        sheetScrollTop=Math.max(0,ui.history.sheetScrollTop);
+    }
+    if(ui.warnings){
+      if(['below','warning','all'].indexOf(ui.warnings.filter)>=0)
+        warningsFilter=ui.warnings.filter;
+      if(['worst','most','name','roll'].indexOf(ui.warnings.sort)>=0)
+        warningsSort=ui.warnings.sort;
+      uiSetVal('warningsSearch',ui.warnings.search||'');
+    }
+    if(ui.export){
+      if(['custom','week','semester'].indexOf(ui.export.preset)>=0)
+        exportPreset=ui.export.preset;
+      if(['custom','week','semester'].indexOf(ui.export.studentPreset)>=0)
+        studentPreset=ui.export.studentPreset;
+      uiSetVal('exportScope',ui.export.scope||'');
+      if(validDateStr(ui.export.from)) uiSetVal('exportFrom',ui.export.from);
+      if(validDateStr(ui.export.to)) uiSetVal('exportTo',ui.export.to);
+      uiSetVal('studentAttSearch',ui.export.studentSearch||'');
+      uiSetVal('studentAttSelect',ui.export.studentId||'');
+      uiSetVal('studentAttSubject',ui.export.studentSubject||'');
+      if(validDateStr(ui.export.studentFrom))
+        uiSetVal('studentAttFrom',ui.export.studentFrom);
+      if(validDateStr(ui.export.studentTo))
+        uiSetVal('studentAttTo',ui.export.studentTo);
+      /* Batch ticks survive process death, scoped to students
+         still in the selected semester. */
+      if(typeof batchMode!=='undefined'){
+        batchMode=!!ui.export.batchMode;
+        batchSelected={};
+        (Array.isArray(ui.export.batchSelected)
+          ?ui.export.batchSelected:[]).forEach(function(id){
+          var st=studentById(id);
+          if(st&&st.semesterId===state.selectedSemesterId)
+            batchSelected[id]=true;
+        });
+        if(!Object.keys(batchSelected).length) batchMode=false;
+      }
+    }
+    if(ui.mark){
+      var qp=ui.mark.quickPickId&&subjectById(ui.mark.quickPickId);
+      if(qp&&qp.semesterId===state.selectedSemesterId){
+        quickPickId=qp.id; quickPickTouched=!!ui.mark.quickPickTouched;
+        /* A restored pick is not an explicit choice in this session:
+           no hero-family exemption survives a restart, so renderToday
+           auto-advances a restored AICTL beside an AICT hero — and
+           any restored pick already marked/cancelled today, to the
+           next unmarked subject (or hides Other subject). A restored
+           unrecorded non-family pick is kept exactly as left. */
+        quickPickExplicitHeroKey=null;
+      }
+      var ms=ui.mark.subjectId&&subjectById(ui.mark.subjectId);
+      if(ms&&ms.semesterId===state.selectedSemesterId)
+        uiSetVal('markSubject',ms.id);
+      /* A merely-defaulted date advances with the calendar; a date
+         picked by hand is kept exactly as left. */
+      if(ui.mark.dateManual&&validDateStr(ui.mark.date)){
+        uiSetVal('markDate',ui.mark.date); markDateManual=true;
+      }else{
+        uiSetVal('markDate',todayISO()); markDateManual=false;
+      }
+      if(/^\d{2}:\d{2}$/.test(ui.mark.time||''))
+        uiSetVal('markTime',ui.mark.time);
+      if(/^\d{2}:\d{2}$/.test(ui.mark.endTime||''))
+        uiSetVal('markEndTime',ui.mark.endTime);
+      if(typeof backfillExplicitSecond!=='undefined')
+        backfillExplicitSecond=!!ui.mark.backfillExplicit;
+      if(typeof backfillTimeManual!=='undefined')
+        backfillTimeManual=!!ui.mark.backfillManual||backfillExplicitSecond;
+      if(typeof backfillSheetTitle!=='undefined'&&ui.mark.backfillTitle)
+        backfillSheetTitle=String(ui.mark.backfillTitle).slice(0,80);
+      uiSetVal('markTopic',ui.mark.topic||'');
+      uiSetVal('markInstructor',ui.mark.instructor||'');
+      $('backfillPanel').hidden=true;
+    }
+    renderMarkSetup(); renderToday();
+    if(ui.mark&&ui.mark.backfillOpen&&typeof openBackfill==='function')
+      openBackfill({title:backfillSheetTitle,
+        explicitSecond:backfillExplicitSecond,
+        lockSubject:!!ui.mark.backfillLocked,preserveManual:true});
+    renderStudents(); renderHistory();
+    renderExport(); renderStudentAttendance();
+    if(ui.export&&exportPreset==='custom'){
+      if(validDateStr(ui.export.from)) uiSetVal('exportFrom',ui.export.from);
+      if(validDateStr(ui.export.to)) uiSetVal('exportTo',ui.export.to);
+      updateExportPreview();
+    }
+    if(ui.export&&studentPreset==='custom'){
+      if(validDateStr(ui.export.studentFrom))
+        uiSetVal('studentAttFrom',ui.export.studentFrom);
+      if(validDateStr(ui.export.studentTo))
+        uiSetVal('studentAttTo',ui.export.studentTo);
+      renderStudentAttendance();
+    }
+    /* --- the screen itself --- */
+    if(!window.__bootRestoring){
+      /* Cold/launcher landing: Today, top, no popup, no roster —
+         whatever was persisted. The persist at the end of this
+         function rewrites the snapshot as exactly this landing,
+         clearing the stored popup/roster/view; drafts, Students
+         search and field state above survive, records and
+         autosaved marks are untouched. */
+      uiScrollByContext={mark:0,students:0,attendance:0,more:0,
+        roster:0};
+      /* Cold open: Subjects segment and timetable weekday start
+         fresh (Subjects / today); Lectures view/search survive
+         for a manual switch during the visit. A recents/process
+         restore above keeps the exact segment instead. */
+      subjectsSegment='subjects';
+      timetableDay=new Date().getDay();
+      if(typeof attendanceView!=='undefined') attendanceView='list';
+      if(typeof mountViewer==='function') mountViewer(false);
+      timetableReturnOrigin=null;
+      if(typeof resetScrollMemory==='function') resetScrollMemory();
+      if(typeof lectureReturnOrigin!=='undefined')
+        lectureReturnOrigin=null;
+      showView('mark',null,null,{restore:true});
+      setAppScrollY(0);
+      if(ui.export) setExportMode(ui.export.mode);
+    }else{
+    var lec=ui.lecture?lectureById(ui.lecture.id):null;
+    /* Lecture must still exist in the semester being viewed; a
+       deleted lecture or a semester switch drops the roster, not
+       the whole restore. */
+    if(lec&&lec.semesterId!==state.selectedSemesterId) lec=null;
+    var popupNames=[];
+    if(ui.popup&&Array.isArray(ui.popup.stack))
+      popupNames=ui.popup.stack.filter(function(n){return !!POPUP_TITLES[n];});
+    if(ui.popup&&POPUP_TITLES[ui.popup.top]) popupNames.push(ui.popup.top);
+    var origin=(ui.popup&&NAV_ORDER.indexOf(ui.popup.origin)>=0)
+      ?ui.popup.origin:(ui.popup&&ui.popup.origin==='subjects'?'more':null);
+    var view=NAV_ORDER.indexOf(ui.view)>=0?ui.view:'mark';
+    if(ui.view==='subjects'&&!popupNames.length){
+      view='more'; popupNames=['subjects'];
+    }
+    if(lec) view='mark';
+    if(popupNames.length&&origin) view=origin;
+    /* Seed scroll memory from the snapshot so the restored
+       screen (and Back from it) lands exactly; a tab switch
+       after restore still tops the destination tab. */
+    if(typeof scrollMemory!=='undefined')
+      Object.keys(uiScrollByContext).forEach(function(k){
+        if(typeof uiScrollByContext[k]==='number')
+          scrollMemory[k]=uiScrollByContext[k];
+      });
+    showView(view,null,null,{restore:true});
+    if(lec){
+      /* Still today's in-progress marking: keep it ungated, exactly
+         as if the process had lived. A previous day's roster comes
+         back as history/edit context (Finished, PIN-gated) while
+         the Today landing behind it shows the new date. */
+      initialLectureId=(ui.lecture.initial&&lec.date>=todayISO()&&
+        !lec.finalisedAt)?lec.id:null;
+      openLecture(lec.id);
+      /* Exact origin across process death: back from the restored
+         roster returns to the tab/popup stack it was opened from. */
+      var savedOrigin=ui.lecture.origin;
+      if(savedOrigin&&!popupNames.length&&
+         typeof lectureReturnOrigin!=='undefined'){
+        lectureReturnOrigin={
+          kind:savedOrigin.kind==='popup'?'popup':'tab',
+          originView:NAV_ORDER.indexOf(savedOrigin.originView)>=0
+            ?savedOrigin.originView:'mark',
+          returnState:savedOrigin.returnState||null,
+          stack:(savedOrigin.stack||[]).filter(function(l){
+            return l&&POPUP_TITLES[l.name];
+          }).map(function(l){
+            return {name:l.name,scrollState:l.scrollState||null};
+          }),
+          topState:savedOrigin.topState||null,
+          focusEl:null};
+        if(lectureReturnOrigin.kind==='popup'&&
+           !lectureReturnOrigin.stack.length)
+          lectureReturnOrigin.kind='tab';
+      }
+      $('rosterList').classList.remove('stagger');
+      if(ui.roster){
+        if(['all','P','A','M'].indexOf(ui.roster.filter)>=0)
+          rosterFilter=ui.roster.filter;
+        uiSetVal('rosterSearch',ui.roster.search||'');
+      }
+      renderMarking();
+    }
+    if(popupNames.length){
+      popupNames.forEach(function(name){
+        openPopup(name,null,{restore:true});
+      });
+      popupReturnScroll=(ui.popup&&ui.popup.returnScroll)||0;
+      if(typeof popupReturnState!=='undefined')
+        popupReturnState=(ui.popup&&ui.popup.returnState)||
+          {y:popupReturnScroll};
+      popupReturnFocus=null; /* never steal focus/keyboard on restore */
+      if(ui.export) setExportMode(ui.export.mode);
+      var popupScroll=(ui.scroll&&ui.scroll.popup)||{};
+      Object.keys(popupScroll).forEach(function(name){
+        var el=$('popup-'+name);
+        var body=el?el.querySelector('.popup-body'):null;
+        if(body) body.scrollTop=popupScroll[name]||0;
+      });
+      if(typeof popupStack!=='undefined')
+        popupStack.forEach(function(l){
+          if(popupScroll[l.name]!==undefined)
+            l.scrollState={y:popupScroll[l.name]||0};
+        });
+    }else if(ui.export){
+      setExportMode(ui.export.mode);
+    }
+    }
+    /* --- scroll, once layout has the restored content --- */
+    var targetY=uiScrollByContext[uiScrollContext()];
+    if(typeof targetY!=='number')
+      targetY=(ui.scroll&&ui.scroll.main)||0;
+    var userMoved=false;
+    var cancelScroll=function(){ userMoved=true; };
+    ['pointerdown','touchstart','wheel','keydown'].forEach(function(ev){
+      document.addEventListener(ev,cancelScroll,{once:true,passive:true});
+    });
+    var applyScroll=function(){
+      if(window.__bootRestoring&&!userMoved) setAppScrollY(targetY);
+    };
+    if(window.requestAnimationFrame) requestAnimationFrame(applyScroll);
+    setTimeout(applyScroll,250); /* fonts/images settling */
+    if(typeof positionNavPill==='function') positionNavPill(true);
+  }catch(e){ /* a bad snapshot must never block boot */ }
+  uiRestoring=false;
+  uiReady=true;
+  persistUiState(); /* refresh savedAt/day for the next death */
+  /* Restored DOM (tab/popup/roster/scroll) is ready: reveal once.
+     The scroll-restore rAF was queued before this, so the first
+     visible frame is already at the restored scroll position. */
+  if(window.__bootReveal) window.__bootReveal();
+  if(typeof scheduleWarmAdjacent==='function') scheduleWarmAdjacent(400);
+}
+/* ---------- browser Back sentinel + Escape mirror ----------
+   Picker, popup and Students selection push their own history
+   entries and consume Back first (their popstate handlers run
+   before this one and stop the event). Every other layer —
+   modal/sheet over a tab, roster, focused search, a non-Today
+   tab — had no entry, so browser Back left the app from a form.
+   One base sentinel under all of them runs the exact
+   handleAndroidBack hierarchy: a consumed press re-arms the
+   sentinel; only Today with nothing open lets Back exit. */
+var backSentinelArmed=false, backSentinelSuppress=false;
+function armBackSentinel(){
+  if(backSentinelArmed) return;
+  try{
+    history.pushState({crBase:1},'');
+    backSentinelArmed=true;
+  }catch(e){ backSentinelArmed=false; }
+}
+window.addEventListener('popstate',function(e){
+  if(backSentinelSuppress){
+    backSentinelSuppress=false;
+    e.stopImmediatePropagation();
+    return;
+  }
+  /* An upper layer already handled this press. */
+  if(e.defaultPrevented) return;
+  backSentinelArmed=false;
+  var consumed=false;
+  try{ consumed=window.handleAndroidBack&&handleAndroidBack(); }
+  catch(err){ consumed=false; }
+  if(consumed){ armBackSentinel(); return; }
+  /* Root: actually leave. If there is nowhere to leave to
+     (fresh tab), re-arm so later layers stay protected; a
+     BFCache return re-arms on pageshow below. */
+  backSentinelSuppress=true;
+  try{ history.back(); }catch(err){}
+  setTimeout(function(){
+    backSentinelSuppress=false;
+    armBackSentinel();
+  },350);
+});
+window.addEventListener('pageshow',function(e){
+  if(e.persisted) armBackSentinel();
+});
+armBackSentinel();
+restoreUiState();
+/* Escape mirrors Back for the layers with no Escape handler of
+   their own: focused field blurs, roster returns to its origin,
+   a non-Today tab goes home. Picker/modal/popup/selection/
+   sort-menu handlers run first and stop or prevent the event. */
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Escape'||e.defaultPrevented) return;
+  if(window.pickerSheetOpen&&pickerSheetOpen()) return;
+  if($('modalBackdrop').classList.contains('open')) return;
+  if(typeof openPopupName!=='undefined'&&openPopupName) return;
+  if(typeof studentSelectMode!=='undefined'&&studentSelectMode)
+    return;
+  var ae=document.activeElement;
+  if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&
+     ae.offsetParent!==null){
+    e.preventDefault(); ae.blur(); return;
+  }
+  if(currentView==='mark'&&currentLectureId&&
+     typeof leaveLectureToMark==='function'){
+    e.preventDefault(); leaveLectureToMark(); return;
+  }
+  if(typeof popupSubLayerOpen==='function'&&popupSubLayerOpen()){
+    e.preventDefault(); closePopupSubLayer(popupSubLayerOpen()); return;
+  }
+  if(currentView!=='mark'){
+    e.preventDefault(); showView('mark');
+  }
+});
+
+/* Defect 136: Apple search component + loupe behaviour.
+   One enhancer owns every search input, including picker/modal
+   searches created later. Picker search keeps the sheet's own
+   Cancel (no duplicate); every other search gets Cancel beside
+   the field while focused or holding a query. */
+(function(){
+  var MAG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '+
+    'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" '+
+    'aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/>'+
+    '<path d="m20 20-3.8-3.8"/></svg>';
+  var CLEAR='<svg width="18" height="18" viewBox="0 0 24 24" '+
+    'fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.7 12.3a.9.9 0 0 1-1.4 1.4L12 13.4l-2.3 2.3a.9.9 0 1 1-1.4-1.4L10.6 12 8.3 9.7a.9.9 0 1 1 1.4-1.4L12 10.6l2.3-2.3a.9.9 0 1 1 1.4 1.4L13.4 12z" opacity=".55"/></svg>';
+  function syncSearch(input){
+    if(!input||!input.classList) return;
+    var wrap=input.closest('.search-wrap'); if(!wrap) return;
+    var clear=wrap.querySelector('.search-clear');
+    if(clear) clear.hidden=!input.value;
+    var cancel=wrap.querySelector('.search-cancel');
+    if(cancel) cancel.hidden=!(document.activeElement===input||input.value);
+    wrap.classList.toggle('search-active',
+      document.activeElement===input||!!input.value);
+    /* Defect 152: host pins only while searching; otherwise
+       the search scrolls over with the page. */
+    var host=wrap.closest('.viewer-sticky-stack,.field,'+
+      '.viewer-controls,.subjects-search-field,.more-search-field');
+    if(host) host.classList.toggle('search-host-active',
+      document.activeElement===input||!!input.value);
+  }
+  function syncAllSearches(){
+    document.querySelectorAll('input[type=search]').forEach(syncSearch);
+  }
+  function enhanceSearch(input){
+    if(!input||input.dataset.appleSearch) return;
+    input.dataset.appleSearch='1';
+    input.setAttribute('enterkeyhint',
+      input.getAttribute('enterkeyhint')||'search');
+    var wrap=input.closest('.search-wrap');
+    if(!wrap){
+      wrap=document.createElement('div'); wrap.className='search-wrap';
+      input.parentNode.insertBefore(wrap,input); wrap.appendChild(input);
+    }
+    var inner=document.createElement('div');
+    inner.className='search-field-inner';
+    wrap.insertBefore(inner,input); inner.appendChild(input);
+    var icon=document.createElement('span');
+    icon.className='search-magnifier'; icon.setAttribute('aria-hidden','true');
+    icon.innerHTML=MAG; inner.insertBefore(icon,input);
+    var clear=wrap.querySelector('.search-clear');
+    if(clear&&clear.parentNode!==inner) inner.appendChild(clear);
+    if(!clear){
+      clear=document.createElement('button');
+      clear.className='search-clear'; clear.type='button';
+      clear.setAttribute('aria-label','Clear search');
+      clear.innerHTML=CLEAR; clear.hidden=true; inner.appendChild(clear);
+      clear.addEventListener('click',function(){
+        input.value='';
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        syncSearch(input);
+        if(typeof focusWithoutScroll==='function')
+          focusWithoutScroll(input); else input.focus();
+      });
+    }
+    if(input.id!=='pickerSearch'){
+      var cancel=document.createElement('button');
+      cancel.className='search-cancel'; cancel.type='button';
+      cancel.textContent='Cancel'; cancel.hidden=true;
+      cancel.setAttribute('aria-label','Cancel search');
+      wrap.appendChild(cancel);
+      cancel.addEventListener('mousedown',function(e){e.preventDefault();});
+      cancel.addEventListener('click',function(){
+        var wasSheet=input.id==='sheetStudentSearch';
+        input.value='';
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        if(wasSheet){
+          var bar=document.getElementById('sheetTopbar');
+          var toggle=document.getElementById('sheetSearchToggle');
+          if(bar) bar.classList.remove('search-open');
+          if(toggle) toggle.setAttribute('aria-expanded','false');
+        }
+        var next=document.getElementById(input.id)||input;
+        if(next&&next.blur) next.blur();
+        syncAllSearches();
+      });
+    }
+    ['focus','input','keyup','change'].forEach(function(ev){
+      input.addEventListener(ev,function(){syncSearch(input);});
+    });
+    input.addEventListener('blur',function(){
+      setTimeout(function(){syncSearch(input);},0);
+    });
+    syncSearch(input);
+  }
+  function enhanceAllSearches(root){
+    (root||document).querySelectorAll('input[type=search]')
+      .forEach(enhanceSearch);
+    syncAllSearches();
+  }
+  window.enhanceAppleSearch=enhanceSearch;
+  window.syncAppleSearches=syncAllSearches;
+  enhanceAllSearches(document);
+  if(window.MutationObserver){
+    new MutationObserver(function(muts){
+      var needed=false;
+      muts.forEach(function(m){
+        m.addedNodes.forEach(function(n){
+          if(n.nodeType!==1) return;
+          if(n.matches&&n.matches('input[type=search]')) needed=true;
+          if(n.querySelector&&n.querySelector('input[type=search]'))
+            needed=true;
+        });
+      });
+      if(needed) enhanceAllSearches(document);
+    }).observe(document.body,{childList:true,subtree:true});
+  }
+
+  /* Apple loupe: touch-and-hold typed text only. Empty search
+     drag gets no preview and no page/tab swipe. The loupe text
+     window and the real selection index are the same index, so
+     the preview can never drift from the cursor it places. */
+  var loupe=document.createElement('div');
+  loupe.className='apple-loupe'; loupe.hidden=true;
+  loupe.setAttribute('aria-hidden','true');
+  document.body.appendChild(loupe);
+  var press=null,lastTap={el:null,time:0};
+  var measureCanvas=document.createElement('canvas');
+  function editable(el){
+    if(!el||el.disabled||el.readOnly) return false;
+    if(el.tagName==='TEXTAREA') return true;
+    if(el.tagName!=='INPUT') return false;
+    var t=(el.type||'text').toLowerCase();
+    return ['text','search','email','tel','url'].indexOf(t)>=0;
+  }
+  function inputIndex(el,x){
+    var rect=el.getBoundingClientRect(),cs=getComputedStyle(el);
+    var pad=parseFloat(cs.paddingLeft)||0;
+    var target=x-rect.left-pad+(el.scrollLeft||0);
+    var ctx=measureCanvas.getContext('2d');
+    ctx.font=cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;
+    var spacing=parseFloat(cs.letterSpacing)||0,value=el.value||'';
+    function width(n){
+      return ctx.measureText(value.slice(0,n)).width+spacing*n;
+    }
+    var lo=0,hi=value.length;
+    while(lo<hi){
+      var mid=Math.ceil((lo+hi)/2);
+      if(width(mid)<=target) lo=mid; else hi=mid-1;
+    }
+    if(lo<value.length){
+      var before=width(lo),after=width(lo+1);
+      if(Math.abs(target-after)<Math.abs(target-before)) lo++;
+    }
+    return lo;
+  }
+  function textareaIndex(el,x,y){
+    var rect=el.getBoundingClientRect(),cs=getComputedStyle(el);
+    var mirror=document.createElement('div');
+    ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight',
+     'letterSpacing','paddingTop','paddingRight','paddingBottom',
+     'paddingLeft','textAlign','direction','unicodeBidi']
+      .forEach(function(k){mirror.style[k]=cs[k];});
+    mirror.style.cssText+=';position:fixed;left:-9999px;top:0;'+
+      'visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;'+
+      'box-sizing:border-box;width:'+rect.width+'px';
+    mirror.textContent=(el.value||'')+'\u200b';
+    document.body.appendChild(mirror);
+    var node=mirror.firstChild,best=0,bestScore=Infinity;
+    var range=document.createRange();
+    for(var i=0;i<=(el.value||'').length;i++){
+      try{
+        range.setStart(node,i); range.setEnd(node,i);
+        var r=range.getBoundingClientRect();
+        var cx=rect.left+(r.left-mirror.getBoundingClientRect().left);
+        var cy=rect.top+(r.top-mirror.getBoundingClientRect().top)-
+          (el.scrollTop||0);
+        var score=Math.abs(y-(cy+r.height/2))*1000+Math.abs(x-cx);
+        if(score<bestScore){bestScore=score;best=i;}
+      }catch(e){}
+    }
+    mirror.remove();
+    return best;
+  }
+  function indexAt(el,x,y){
+    return el.tagName==='TEXTAREA'?textareaIndex(el,x,y):inputIndex(el,x);
+  }
+  function setCaret(el,index){
+    index=Math.max(0,Math.min((el.value||'').length,index));
+    try{el.setSelectionRange(index,index);}catch(e){}
+    return index;
+  }
+  function showLoupe(el,index,x,y){
+    var value=el.value||'';
+    var start=Math.max(0,index-14),end=Math.min(value.length,index+14);
+    if(el.tagName==='TEXTAREA'){
+      var lineStart=value.lastIndexOf('\n',Math.max(0,index-1))+1;
+      var lineEnd=value.indexOf('\n',index);
+      if(lineEnd<0) lineEnd=value.length;
+      start=Math.max(lineStart,index-14);
+      end=Math.min(lineEnd,index+14);
+    }
+    loupe.textContent='';
+    loupe.appendChild(document.createTextNode(
+      value.slice(start,index).replace(/\n/g,' ')));
+    var caret=document.createElement('span');
+    caret.className='loupe-caret'; loupe.appendChild(caret);
+    loupe.appendChild(document.createTextNode(
+      value.slice(index,end).replace(/\n/g,' ')));
+    loupe.hidden=false;
+    var w=loupe.offsetWidth,h=loupe.offsetHeight;
+    var left=Math.max(8,Math.min(window.innerWidth-w-8,x-w/2));
+    var top=y-h-28;
+    if(top<8) top=Math.min(window.innerHeight-h-8,y+34);
+    loupe.style.left=left+'px'; loupe.style.top=top+'px';
+  }
+  function hideLoupe(){loupe.hidden=true;}
+  function wordRange(value,index){
+    if(!value) return [0,0];
+    var i=Math.min(index,value.length-1);
+    if(/\s/.test(value[i])&&i>0) i--;
+    var a=i,b=i+1;
+    while(a>0&&!/\s/.test(value[a-1])) a--;
+    while(b<value.length&&!/\s/.test(value[b])) b++;
+    return [a,b];
+  }
+  document.addEventListener('pointerdown',function(e){
+    if(e.pointerType==='mouse') return;
+    var el=e.target;
+    if(!editable(el)) return;
+    var now=Date.now();
+    var isDouble=lastTap.el===el&&now-lastTap.time<350;
+    press={el:el,x:e.clientX,y:e.clientY,time:now,active:false,
+      empty:!el.value,isDouble:isDouble,timer:null,moved:false};
+    el.classList.add('loupe-candidate');
+    if(el.value&&!isDouble){
+      press.timer=setTimeout(function(){
+        if(!press||press.el!==el||press.moved) return;
+        press.active=true;
+        if(document.activeElement!==el){
+          try{el.focus({preventScroll:true});}catch(err){el.focus();}
+        }
+        var idx=setCaret(el,indexAt(el,press.x,press.y));
+        showLoupe(el,idx,press.x,press.y);
+      },340);
+    }
+  },true);
+  document.addEventListener('pointermove',function(e){
+    if(!press||e.pointerType==='mouse') return;
+    var dx=e.clientX-press.x,dy=e.clientY-press.y;
+    if(Math.abs(dx)>12||Math.abs(dy)>12) press.moved=true;
+    if(press.active){
+      e.preventDefault();
+      var idx=setCaret(press.el,indexAt(press.el,e.clientX,e.clientY));
+      showLoupe(press.el,idx,e.clientX,e.clientY);
+    }else if(press.moved&&press.timer&&
+        (Math.abs(dx)>14||Math.abs(dy)>14)){
+      clearTimeout(press.timer); press.timer=null;
+      /* A quick drag is not a hold: no loupe. Single-line fields
+         move the caret with the finger instead of selecting. */
+      if(press.el.tagName==='INPUT'&&press.el.value&&
+          Math.abs(dx)>Math.abs(dy)){
+        setCaret(press.el,indexAt(press.el,e.clientX,e.clientY));
+      }
+    }
+  },true);
+  document.addEventListener('touchmove',function(e){
+    if(!press) return;
+    var t=e.touches&&e.touches[0]; if(!t) return;
+    var dx=t.clientX-press.x,dy=t.clientY-press.y;
+    if(press.active){e.preventDefault();return;}
+    if(press.empty&&press.el.type==='search'&&
+        Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy)){
+      e.preventDefault(); return;
+    }
+    if(press.el.tagName==='INPUT'&&Math.abs(dx)>10&&
+        Math.abs(dx)>Math.abs(dy)) e.preventDefault();
+  },{capture:true,passive:false});
+  function endPress(e){
+    if(!press) return;
+    var p=press; press=null;
+    if(p.timer) clearTimeout(p.timer);
+    var quick=Date.now()-p.time<350&&!p.moved;
+    if(p.active){
+      var idx=setCaret(p.el,indexAt(p.el,e.clientX,e.clientY));
+      hideLoupe();
+      if(document.activeElement!==p.el){
+        try{p.el.focus({preventScroll:true});}catch(err){p.el.focus();}
+        setCaret(p.el,idx);
+      }
+      lastTap={el:null,time:0};
+    }else if(quick){
+      if(p.isDouble&&p.el.value){
+        var range=wordRange(p.el.value,
+          indexAt(p.el,e.clientX,e.clientY));
+        try{p.el.setSelectionRange(range[0],range[1]);}catch(err){}
+        lastTap={el:null,time:0};
+      }else{
+        lastTap={el:p.el,time:Date.now()};
+      }
+    }
+    setTimeout(function(){p.el.classList.remove('loupe-candidate');},60);
+    hideLoupe();
+  }
+  document.addEventListener('pointerup',endPress,true);
+  document.addEventListener('pointercancel',endPress,true);
+  document.addEventListener('contextmenu',function(e){
+    if(press&&(press.active||press.empty||press.el.value))
+      e.preventDefault();
+  },true);
+  window.__appleLoupeState=function(){
+    return {visible:!loupe.hidden,
+      text:loupe.textContent,
+      active:!!(press&&press.active)};
+  };
+})();
+</script>
+</body>
+</html>

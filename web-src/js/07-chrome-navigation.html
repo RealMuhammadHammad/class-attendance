@@ -1,0 +1,1388 @@
+var titleBottomInHeader=84, compactTitleEl=null, reducedMotionMq=null;
+function ensureTitleMetrics(){
+  var key=largeTitleEl.textContent+'|'+window.innerWidth;
+  if(key===titleMetricsKey) return;
+  if(document.body.classList.contains('roster-open')) return;
+  titleMetricsKey=key;
+  var btn=document.getElementById('markMoreBtn');
+  if(!btn||btn.hidden) btn=document.getElementById('helpBtn');
+  if(btn&&!btn.hidden) titleSafeTop=Math.max(0,
+    btn.getBoundingClientRect().top-
+    titleBarEl.getBoundingClientRect().top-4);
+  titleLargeH=largeTitleEl.offsetHeight||40;
+  titleBottomInHeader=largeTitleEl.offsetTop+titleLargeH;
+  titlePaintKey='';
+}
+/* Roll-to-fade paint. Writes only two custom properties
+   (--fade-o for the gradient material, --compact-o for the
+   compact title) plus a visibility class; reads no layout.
+   - Gradient fades in over the first 36px of scroll, fully
+     opaque at the top before any content reaches the fade zone.
+   - Compact title stays opacity 0 / hidden until the large
+     title's bottom passes under the compact bar, then fades
+     and rises 4px over the next 16px. The large title is under
+     the opaque part of the gradient by then, so the two are
+     never readable together and never overlap.
+   - Roster open: large header hidden, compact title (lecture
+     subject) shown with the gradient on.
+   - Reduced motion: instant opacity, no slide (CSS drops the
+     transform; here the fade becomes a step). */
+function paintTitleCollapse(y){
+  if(!titleEls()) return;
+  ensureTitleMetrics();
+  if(!compactTitleEl) compactTitleEl=document.getElementById('compactTitle');
+  if(!reducedMotionMq&&window.matchMedia)
+    reducedMotionMq=window.matchMedia('(prefers-reduced-motion: reduce)');
+  var reduced=!!(reducedMotionMq&&reducedMotionMq.matches);
+  var roster=document.body.classList.contains('roster-open');
+  var fadeO, compactO;
+  if(roster){ fadeO=1; compactO=1; }
+  else if(reduced){
+    fadeO=y>6?1:0;
+    compactO=y>=titleBottomInHeader?1:0;
+  }else{
+    /* Defect 137 soft roll-over: edge fades in over the first
+       24px; compact title rises/fades over the last 20px as the
+       large title rolls under the soft edge. The gradient is
+       near-opaque at title height by then, so titles never read
+       as a doubled pair and content never blade-clips. */
+    fadeO=Math.min(1,Math.max(0,y/24));
+    compactO=Math.min(1,Math.max(0,
+      (y-(titleBottomInHeader-18))/20));
+  }
+  if(roster&&compactTitleEl){
+    var lt=document.getElementById('lectureTitle');
+    var want=(lt&&lt.textContent.trim())||todayHeadingShortText();
+    if(compactTitleEl.textContent!==want){
+      compactTitleEl.textContent=want; compactTitleEl.title=want;
+    }
+  }
+  var scrolled=y>8;
+  if(scrolled!==titleScrolled){
+    titleScrolled=scrolled;
+    titleBarEl.classList.toggle('scrolled',scrolled);
+  }
+  var key=Math.round(fadeO*1000)+'|'+Math.round(compactO*1000)+'|'+
+    titleMetricsKey+'|'+(roster?1:0);
+  if(key===titlePaintKey) return;
+  titlePaintKey=key;
+  titleBarEl.style.setProperty('--fade-o',fadeO.toFixed(3));
+  titleBarEl.style.setProperty('--compact-o',compactO.toFixed(3));
+  titleBarEl.classList.toggle('compact-on',compactO>0);
+}
+function measureChrome(){
+  var top=document.querySelector('.topbar'),nav=document.querySelector('.bottomnav'),
+      root=document.documentElement.style;
+  var wide=window.matchMedia&&window.matchMedia('(min-width:920px)').matches;
+  if(top) root.setProperty('--chrome-top',(52+titleSafeTop)+'px');
+  if(nav) root.setProperty('--chrome-bottom',(wide?0:nav.offsetHeight)+'px');
+  /* Alerts live in flow inside the active page now; they reserve
+     no fixed chrome space. */
+  root.setProperty('--alerts-h','0px');
+}
+function chromeBlocked(maxScroll){
+  if(typeof openPopupName!=='undefined'&&openPopupName) return true;
+  if($('modalBackdrop').classList.contains('open')) return true;
+  if(window.pickerSheetOpen&&pickerSheetOpen()) return true;
+  var a=document.activeElement;
+  if(a&&a.matches&&a.matches('input,textarea,[contenteditable="true"],.picker-field')) return true;
+  var alerts=$('globalAlerts');
+  if(alerts&&alerts.childElementCount&&alerts.textContent.trim()) return true;
+  /* Defect 93: even a short page rolls its nav away. More's whole
+     scroll range is ~64px on a tall phone; the old 48px floor
+     plus a y>160 hide line meant it never hid there and About
+     sat under the floating nav. Only a page that cannot travel
+     the 28px hide accumulation at all keeps its bars. */
+  if(maxScroll<28) return true;
+  return false;
+}
+function hideChrome(){
+  if(chromeHidden) return;
+  /* Defect 93: Sheet immersive owns the full page and already
+     hides the nav outright; the scroll roll never applies. */
+  if(document.body.classList.contains('sheet-immersive')) return;
+  /* A focused header/nav button would lose focus to <body> when the
+     chrome becomes visibility:hidden; blur it deliberately instead.
+     Form fields never reach here — they block hiding outright. */
+  var a=document.activeElement;
+  if(a&&a.closest&&a.closest('.topbar,.bottomnav')&&a.blur) a.blur();
+  chromeHidden=true;
+  document.body.classList.add('chrome-hidden');
+}
+function revealChrome(instant){
+  /* Tab landings reveal instantly: a sliding/fading nav over the
+     incoming page reads as a duplicated bar. Scroll-driven
+     reveals keep their animation. */
+  var bars=instant?document.querySelectorAll('.topbar,.bottomnav'):null;
+  if(bars) bars.forEach(function(b){ b.style.transition='none'; });
+  chromeHidden=false;
+  document.body.classList.remove('chrome-hidden');
+  chromeUpAccum=0; chromeDownAccum=0;
+  chromeLastY=appScrollY();
+  if(bars){
+    void document.body.offsetWidth;
+    bars.forEach(function(b){ b.style.transition=''; });
+  }
+}
+function feedAppScroll(){
+  /* During a tab swipe the scroller is locked and the pages move
+     by transform only; reading scroll positions and repainting
+     the title collapse (--collapse) every frame is
+     exactly the heaviness the swipe must not pay for. The swipe
+     handler re-feeds once when it settles. */
+  if(document.body.classList.contains('swipe-active')) return;
+  /* Defect 93: Sheet immersive scroll (the matrix) never rolls
+     the nav; it is already hidden there. */
+  if(document.body.classList.contains('sheet-immersive')){
+    if(chromeHidden) revealChrome(true);
+    chromeLastY=appScrollY();
+    return;
+  }
+  var y=appScrollY();
+  if(y<0) y=0; /* rubber-band overscroll */
+  /* Same position as last feed and bars showing: nothing to decide.
+     (Bars hidden still falls through, so a popup/modal/alert that
+     blocks hiding can reveal them without a scroll.) */
+  if(y===chromeLastY&&!chromeHidden){ paintTitleCollapse(y); return; }
+  paintTitleCollapse(y);
+  var dy=y-chromeLastY;
+  chromeLastY=y;
+  /* Defect 93: at the top the nav always shows — never a missing
+     tab bar at rest or on landing. */
+  if(y<=24){
+    chromeUpAccum=0; chromeDownAccum=0;
+    if(chromeHidden) revealChrome();
+    return;
+  }
+  var maxScroll=appScrollMax();
+  if(chromeBlocked(maxScroll)){ if(chromeHidden) revealChrome(); return; }
+  if(dy>0){
+    chromeUpAccum=0;
+    chromeDownAccum+=dy;
+    /* Past the hide line and still heading down. The accumulated
+       downward travel is the hysteresis: after a reverse-scroll
+       reveal deep in a list, a small downward drift must not
+       instantly re-hide the chrome the CR just asked back. The
+       hide line scales down on short pages (see chromeBlocked). */
+    /* Defect 93 hysteresis: 28px of accumulated downward travel
+       past the large-title zone rolls the nav down and away on
+       every main tab, short pages (More, ~64px range) included.
+       The accumulation is the guard: after a reverse-scroll
+       reveal deep in a list, a small downward drift must not
+       instantly re-hide the nav just asked back. */
+    if(y>56&&chromeDownAccum>=28) hideChrome();
+  }else if(dy<0){
+    chromeDownAccum=0;
+    chromeUpAccum+=-dy;
+    /* Slight reverse scroll (12px accumulated) brings it back;
+       the reveal transition itself is the slow part (480ms). */
+    if(chromeUpAccum>=12) revealChrome();
+  }
+}
+(function(){
+  var mainEl=document.querySelector('main');
+  if(!mainEl) return;
+  measureChrome();
+  window.addEventListener('load',measureChrome);
+  window.addEventListener('resize',function(){
+    measureChrome();
+    if(chromeBlocked(appScrollMax())) revealChrome();
+    feedAppScroll();
+  });
+  window.addEventListener('orientationchange',function(){
+    measureChrome(); revealChrome();
+  });
+  if(window.MutationObserver){
+    new MutationObserver(function(){
+      measureChrome();
+      var alerts=$('globalAlerts');
+      if(alerts&&alerts.textContent.replace(/\s+/g,'').length) revealChrome();
+    }).observe($('globalAlerts'),{childList:true,subtree:true,characterData:true});
+  }
+  document.addEventListener('focusin',function(e){
+    if(e.target&&e.target.matches&&
+       e.target.matches('input,textarea,[contenteditable="true"],.picker-field'))
+      revealChrome();
+  });
+  /* Capture phase on document: element scroll does not bubble, but
+     it does capture — so this sees <main> scrolling, document
+     scrolling, and body scrolling alike, whichever the WebView
+     picked. Nested scrollers (popup body, modal, wide tables,
+     previews) are ignored: they never roll the tab chrome. */
+  document.addEventListener('scroll',function(e){
+    var t=e.target;
+    if(t===document||t===window||t===mainEl||
+       t===document.documentElement||t===document.body)
+      feedAppScroll();
+  },{passive:true,capture:true});
+  window.addEventListener('scroll',feedAppScroll,{passive:true});
+  /* Touch poll: Android WebView compositor scrolling can run ahead
+     of scroll events (or coalesce them until the finger lifts), so
+     while a finger is down — and through the momentum glide after
+     it lifts — read the position every frame and feed it through
+     the same deduping path. Stops once the position is stable. */
+  var pollRaf=0,pollUntil=0,pollLastY=-1,pollStableSince=0;
+  function pollScroll(){
+    pollRaf=0;
+    if(document.body.classList.contains('swipe-active')) return;
+    feedAppScroll();
+    var y=appScrollY(),now=Date.now();
+    if(y!==pollLastY){ pollLastY=y; pollStableSince=now; }
+    if(now-pollStableSince<250)
+      pollRaf=requestAnimationFrame(pollScroll);
+  }
+  function kickScrollPoll(ms){
+    pollUntil=Math.max(pollUntil,Date.now()+ms);
+    if(!pollRaf) pollRaf=requestAnimationFrame(pollScroll);
+  }
+  function touchInPage(t){
+    /* Form controls included: a scroll/swipe may now start on the
+       picker select or a field, and the chrome roll should track it
+       like any other start. The poll only reads scroll position. */
+    return t&&t.closest&&t.closest('main')&&
+      !t.closest('.popup-page,.modal-backdrop,.picker-backdrop,.bottomnav,'+
+        '.table-scroll,.preview,.sheet-scroll,#rosterFilter.can-scroll');
+  }
+  document.addEventListener('touchstart',function(e){
+    /* Cached max only: a forced scrollHeight read here is a
+       synchronous layout at the exact moment the finger lands. */
+    if(touchInPage(e.target)){ appScrollMax(); kickScrollPoll(900); }
+  },{passive:true});
+  document.addEventListener('touchmove',function(e){
+    if(pollRaf){ pollUntil=Math.max(pollUntil,Date.now()+900); }
+    else if(touchInPage(e.target)) kickScrollPoll(900);
+  },{passive:true});
+  document.addEventListener('touchend',function(){
+    kickScrollPoll(900); /* momentum glide after the finger lifts */
+  },{passive:true});
+  document.addEventListener('touchcancel',function(){
+    kickScrollPoll(900);
+  },{passive:true});
+  if(document.fonts&&document.fonts.ready)
+    document.fonts.ready.then(function(){
+      titleMetricsKey=''; paintTitleCollapse(appScrollY()); });
+  feedAppScroll();
+})();
+
+/* ---------- navigation ---------- */
+var VIEW_TITLES={mark:'Today',students:'Students',attendance:'Attendance',more:'More'};
+var NAV_ORDER=['mark','students','attendance','more'];
+var VIEW_ALIASES={history:'attendance',records:'attendance',past:'attendance',export:'more'};
+var currentView='mark';
+/* Subjects tab organisation: directory or timetable, timetable
+   by day (today first) or by subject. Entering/re-entering the
+   Subjects tab (tap, swipe, cold open then switch, active retap)
+   always lands on the Subjects segment at the top; Lectures is
+   chosen explicitly during that visit. Detail/popup Back from a
+   Lectures origin returns to that exact Lectures state, and a
+   recents/process restore keeps the exact screen. Lectures
+   search/view survive a manual re-switch in the same visit;
+   the weekday does not — every deliberate Subjects-tab entry
+   and every explicit Lectures entry starts on today, while an
+   explicit weekday choice survives detail Back in that visit. */
+var subjectsSegment='subjects';
+var timetableView='day';
+var timetableDay=new Date().getDay();
+var timetableReturnOrigin=null; /* More search -> Timetable Back */
+var suppressSwipeUntil=0; /* roster long-press owns the touch */
+/* Shared hold gesture (Today class blocks, Subjects rows): ~500ms,
+   one haptic at the threshold, movement/scroll/swipe cancels,
+   release click swallowed — same discipline as the roster and
+   student-selection holds. Right-click and ContextMenu/Shift+F10
+   are the desktop/keyboard equivalents. */
+function attachLongPress(root,selector,onFire,enabled){
+  if(!root) return;
+  var press=null, suppressClickUntil=0, lastPointerType='';
+  function fade(el){
+    if(!el||!el.classList||!el.classList.contains('pressing')) return;
+    el.classList.remove('pressing'); el.classList.add('press-fade');
+    setTimeout(function(){ el.classList.remove('press-fade'); },280);
+  }
+  function endPress(cancelled){
+    if(!press) return;
+    clearTimeout(press.timer); clearTimeout(press.visualTimer);
+    fade(press.el);
+    if(press.fired||press.moved||cancelled){
+      suppressClickUntil=Date.now()+400;
+      suppressSwipeUntil=Date.now()+30;
+    }
+    press=null;
+  }
+  function killPress(){
+    if(!press||press.fired||press.moved) return;
+    clearTimeout(press.timer); clearTimeout(press.visualTimer);
+    fade(press.el); press.moved=true;
+  }
+  root.addEventListener('pointerdown',function(e){
+    lastPointerType=e.pointerType||'';
+    if(e.button>0||press||e.isPrimary===false) return;
+    var el=e.target.closest?e.target.closest(selector):null;
+    if(!el||(enabled&&!enabled(el))) return;
+    suppressClickUntil=0;
+    el.classList.remove('pressing','press-fade');
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,el:el,
+      fired:false,moved:false,
+      visualTimer:setTimeout(function(){
+        if(press&&press.el===el&&!press.fired&&!press.moved)
+          el.classList.add('pressing');
+      },120),
+      timer:setTimeout(function(){
+        if(!press||press.fired||press.moved) return;
+        press.fired=true;
+        suppressClickUntil=Infinity;
+        suppressSwipeUntil=Infinity;
+        fade(press.el);
+        if(typeof haptic==='function') haptic('tick');
+        onFire(el);
+      },500)};
+  });
+  root.addEventListener('pointermove',function(e){
+    if(!press||press.fired||press.moved||e.pointerId!==press.id) return;
+    var dx=e.clientX-press.x, dy=e.clientY-press.y;
+    if((Math.abs(dx)>6&&Math.abs(dx)>Math.abs(dy)*0.6)||
+       Math.abs(dy)>10||Math.hypot(dx,dy)>14) killPress();
+  });
+  document.addEventListener('scroll',function(){
+    if(press&&!press.fired) killPress();
+  },true);
+  document.addEventListener('pointerup',function(e){
+    if(press&&e.pointerId===press.id) endPress(false);
+  },true);
+  document.addEventListener('pointercancel',function(e){
+    if(press&&e.pointerId===press.id) endPress(true);
+  },true);
+  window.addEventListener('blur',function(){ endPress(true); });
+  root.addEventListener('contextmenu',function(e){
+    var el=e.target.closest?e.target.closest(selector):null;
+    if(!el) return;
+    e.preventDefault();
+    if(lastPointerType==='mouse'&&(!enabled||enabled(el))) onFire(el);
+  });
+  root.addEventListener('selectstart',function(e){
+    if(e.target.closest&&e.target.closest(selector)) e.preventDefault();
+  });
+  root.addEventListener('keydown',function(e){
+    if(e.key!=='ContextMenu'&&!(e.key==='F10'&&e.shiftKey)) return;
+    var el=e.target.closest?e.target.closest(selector):null;
+    if(!el||(enabled&&!enabled(el))) return;
+    e.preventDefault(); onFire(el);
+  });
+  document.addEventListener('pointerdown',function(){
+    if(!press) suppressClickUntil=0;
+  },true);
+  document.addEventListener('click',function(e){
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+}
+/* Nav pill: ONE element, constant width/height (the tab slot),
+   moved by transform translateX only between slots over 180ms.
+   It never stretches, merges, or animates width/height, and it
+   does not move during a swipe drag — only at commit, together
+   with the instant icon+label colour switch (CSS, no colour
+   transition). Size is written only when the slot itself changes
+   size (resize/font scale), never on a tab switch, so sampled
+   pill width is constant through every transition. Positioned
+   instantly on first paint/resize; animated on tab change. */
+var navPillGeoCache=null;
+function positionNavPill(instant){
+  var inner=document.querySelector('.bottomnav-inner');
+  if(!inner) return;
+  var pill=inner.querySelector('.nav-pill');
+  var active=inner.querySelector('.nav-btn[aria-current=page]');
+  if(!pill||!active) return;
+  /* Defect 44: commit frame must not read layout. Geometry is
+     measured once per viewport size and reused transform-only;
+     resize/orientation/font observers clear the cache below. */
+  var vw=window.innerWidth||0, vh=window.innerHeight||0;
+  var slot=active.dataset.view||'';
+  if(navPillGeoCache&&navPillGeoCache.vw===vw&&
+     navPillGeoCache.vh===vh&&navPillGeoCache.slots[slot]){
+    var g=navPillGeoCache.slots[slot];
+    if(pill._slotW!==g.w||pill._slotH!==g.h){
+      pill._slotW=g.w; pill._slotH=g.h;
+      pill.style.width=g.w+'px'; pill.style.height=g.h+'px';
+    }
+    if(instant){
+      pill.style.transition='none';
+      pill.style.transform='translate3d('+g.x+'px,'+g.y+'px,0)';
+      pill.style.transition='';
+    }else{
+      pill.style.transform='translate3d('+g.x+'px,'+g.y+'px,0)';
+    }
+    inner.classList.add('pill-ready');
+    return;
+  }
+  if(getComputedStyle(pill).display==='none') return;
+  var w=active.offsetWidth,h=active.offsetHeight;
+  var x=active.offsetLeft,y=active.offsetTop;
+  if(window.innerWidth>=920){
+    var pillH=Math.min(54,Math.max(0,h-8));
+    w=Math.max(0,w-8); x+=4; y+=(h-pillH)/2; h=pillH;
+  }
+  if(w>0&&h>0){
+    if(!navPillGeoCache||navPillGeoCache.vw!==vw||navPillGeoCache.vh!==vh)
+      navPillGeoCache={vw:vw,vh:vh,slots:{}};
+    navPillGeoCache.slots[slot]={w:w,h:h,x:x,y:y};
+  }
+  if(pill._slotW!==w||pill._slotH!==h){
+    pill._slotW=w; pill._slotH=h;
+    pill.style.width=w+'px'; pill.style.height=h+'px';
+  }
+  if(instant){
+    pill.style.transition='none';
+    pill.style.transform='translate3d('+x+'px,'+y+'px,0)';
+    void pill.offsetWidth;
+    pill.style.transition='';
+  }else{
+    pill.style.transform='translate3d('+x+'px,'+y+'px,0)';
+  }
+  inner.classList.add('pill-ready');
+}
+/* The one header node (+ alerts) lives inside the active page.
+   Moving it into the destination view on commit — in the same
+   frame the outgoing page is removed — means the title,
+   semester and ?/ellipsis can never float over, overlap, or
+   ghost through another page. There is exactly one title node
+   in the DOM at all times. */
+function mountHeaderIn(view){
+  if(!view) return;
+  var header=document.querySelector('.topbar');
+  var large=document.getElementById('largeHeader');
+  var alerts=$('globalAlerts');
+  if(header&&header.parentNode!==view)
+    view.insertBefore(header,view.firstChild);
+  if(large&&header&&large.parentNode!==view)
+    view.insertBefore(large,header.nextSibling);
+  if(alerts&&large&&alerts.parentNode!==view)
+    view.insertBefore(alerts,large.nextSibling);
+  /* The archived banner travels with the header too, so every tab
+     (Today, Students, Subjects, More) carries the same
+     Archived · Read-only context + Return action while an old
+     semester is being viewed — never just Today. */
+  var banner=$('readonlyBanner');
+  if(banner&&alerts&&banner.parentNode!==view)
+    view.insertBefore(banner,alerts.nextSibling);
+  /* Title text/width may be unchanged but the header just moved
+     into a fresh page: force a remeasure + repaint. */
+  titleMetricsKey=''; titlePaintKey='';
+}
+/* Commit-time chrome: title text, ? vs ellipsis, aria-current
+   (instant colour switch) and the pill glide swap together, in
+   the commit frame — never during a drag, never half-mixed. */
+/* Bare header + : Students/Subjects only, never in selection
+   mode, never in an archived (read-only) semester, and hidden
+   while the tab is empty — the empty state carries the primary
+   Add button there. */
+function syncHeaderAdd(){
+  var ro=typeof isReadOnly==='function'&&isReadOnly();
+  var semId=state?state.selectedSemesterId:null;
+  var hasStudents=!!(state&&state.students.some(function(x){
+    return x.semesterId===semId;
+  }));
+  var hasSubjects=!!(state&&state.subjects.some(function(x){
+    return x.semesterId===semId;
+  }));
+  var selecting=typeof studentSelectMode!=='undefined'&&studentSelectMode;
+  var a=$('addStudentBtn'), b=$('addSubjectBtn');
+  if(a) a.hidden=!(currentView==='students'&&!ro&&hasStudents&&!selecting);
+  if(b) b.hidden=true; /* Add subject lives in More → Subjects */
+}
+function applyTabChrome(name,instantPill){
+  var largeEl=$('largeTitle');
+  if(largeEl){
+    largeEl.textContent=name==='mark'?todayHeadingShortText()
+      :(VIEW_TITLES[name]||'Today');
+    if(name==='mark') largeEl.setAttribute('aria-label',todayHeadingText());
+    else largeEl.removeAttribute('aria-label');
+    largeEl.classList.toggle('is-date',name==='mark');
+  }
+  var compactEl=$('compactTitle');
+  if(compactEl) compactEl.textContent=name==='mark'
+    ?todayHeadingShortText():(VIEW_TITLES[name]||'Today');
+  titleMetricsKey=''; titlePaintKey='';
+  $('helpBtn').hidden=name==='mark'||name==='more';
+  $('markMoreBtn').hidden=name!=='mark';
+  syncHeaderAdd();
+  /* Semester subtitle is Today-only; selection count is the
+     Students exception. Repaint the slot on every tab commit. */
+  if(typeof paintHeaderSubtitle==='function') paintHeaderSubtitle();
+  document.querySelectorAll('.nav-btn').forEach(function(b){
+    b.style.color='';
+    if(b.dataset.view===name) b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  });
+  positionNavPill(!!instantPill);
+}
+/* Incoming-page enter: 24px / opacity .96 -> 0 / 1 over 160ms,
+   incoming page only (the outgoing page is already gone).
+   Rapid taps/swipes cancel the prior enter; latest target wins,
+   no stacked layers. */
+var pageEnterTimer=0;
+function cancelPageEnter(){
+  clearTimeout(pageEnterTimer); pageEnterTimer=0;
+  document.querySelectorAll('.view').forEach(function(v){
+    v.classList.remove('page-enter-next','page-enter-prev');
+    v.style.transform=''; v.style.transition='';
+    v.style.animation=''; v.style.willChange='';
+  });
+}
+function enterPage(view,dir){
+  /* Defects 32+43: smooth roll without ghosting. Incoming view
+     only, opaque surface, 14px spring, class + will-change always
+     cleaned up; rapid taps/swipes cancel via cancelPageEnter. */
+  cancelPageEnter();
+  if(!view||!dir) return;
+  if(window.matchMedia&&
+     window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    return;
+  var cls=dir==='next'?'page-enter-next':'page-enter-prev';
+  view.classList.add(cls);
+  pageEnterTimer=setTimeout(function(){
+    view.classList.remove(cls);
+    view.style.transform=''; view.style.transition='';
+    view.style.animation=''; view.style.willChange='';
+    pageEnterTimer=0;
+  },210);
+}
+/* ---------- adjacent-tab pre-render (commit perf) ----------
+   Neighbouring tabs are RENDERED ahead of time during idle
+   moments (content only, while display:none — no layout, no
+   mount, no second visible layer), so a swipe/tap commit does
+   not pay render cost on the swap frame. Freshness is tracked
+   against dataVersion (bumped by every successful save); a
+   stale destination renders on commit instead, so correctness
+   never depends on the pre-render having run. Never during a
+   drag, with a popup/modal open, or while the page is hidden. */
+var dataVersion=0;
+var warmedAtVersion={};
+var warmTimer=0,warmIdle=0;
+function renderTabContent(name){
+  if(name==='mark'){
+    renderMarkSetup(); renderToday();
+    if(currentLectureId&&typeof renderMarking==='function') renderMarking();
+  }else if(name==='students'){
+    renderStudents();
+  }else if(name==='attendance'){
+    /* Defect 55: only the windowed List pane is idle-warmed,
+       invisibly, so entry swaps to real cached rows. Calendar
+       and Sheet are never pre-rendered. */
+    if(typeof warmAttendanceListCache==='function')
+      warmAttendanceListCache();
+    return;
+  }else if(name==='more'){
+    if(typeof renderExport==='function') renderExport();
+    if(typeof renderWarnings==='function') renderWarnings();
+    renderDataStatus(); renderBackupFolder();
+  }
+  warmedAtVersion[name]=dataVersion;
+}
+function tabIsWarm(name){ return warmedAtVersion[name]===dataVersion; }
+/* Strip any legacy pager classes/inline geometry from a view.
+   Inactive views are display:none by CSS regardless; this keeps
+   no stale transform alive if a switch interrupts a drag. */
+function clearViewSurface(view){
+  if(!view) return;
+  view.classList.remove('warm-mount','swipe-page','page-surface');
+  view.removeAttribute('aria-hidden');
+  try{ view.inert=false; }catch(e){}
+  view.style.left=''; view.style.top='';
+  view.style.width=''; view.style.height='';
+  view.style.paddingTop=''; view.style.paddingLeft='';
+  view.style.paddingRight=''; view.style.paddingBottom='';
+  view.style.transform=''; view.style.transition='';
+  view.style.animation=''; view.style.willChange='';
+  view.style.opacity='';
+}
+function unmountWarm(view){ clearViewSurface(view); }
+function warmAdjacentTabs(){
+  warmIdle=0;
+  if(document.hidden||document.body.classList.contains('swipe-active')||
+     (typeof openPopupName!=='undefined'&&openPopupName)){
+    scheduleWarmAdjacent(1000); return;
+  }
+  var modal=$('modalBackdrop');
+  if(modal&&modal.classList.contains('open')){
+    scheduleWarmAdjacent(1000); return;
+  }
+  var idx=NAV_ORDER.indexOf(currentView);
+  if(idx<0) return;
+  var neighbours=[NAV_ORDER[idx-1],NAV_ORDER[idx+1]].filter(Boolean);
+  /* The cached Attendance List is a background job from any tab
+     (Today included), after true neighbours: its heavy compute
+     happens invisibly here, never as a placeholder on entry. */
+  if(currentView!=='attendance'&&neighbours.indexOf('attendance')<0)
+    neighbours.push('attendance');
+  /* One job per idle slice: rendering everything at once is the
+     same long task the commit used to pay, just moved. */
+  for(var i=0;i<neighbours.length;i++){
+    var warm=neighbours[i]==='attendance'
+      ?(typeof attendanceListCacheValid==='function'&&
+        attendanceListCacheValid())
+      :tabIsWarm(neighbours[i]);
+    if(!warm){
+      renderTabContent(neighbours[i]);
+      scheduleWarmAdjacent(60);
+      return;
+    }
+  }
+}
+function scheduleWarmAdjacent(delay){
+  clearTimeout(warmTimer);
+  warmTimer=setTimeout(function(){
+    if(window.requestIdleCallback)
+      warmIdle=requestIdleCallback(warmAdjacentTabs,{timeout:1200});
+    else warmAdjacentTabs();
+  },delay==null?350:delay);
+}
+window.addEventListener('resize',function(){
+  scheduleWarmAdjacent(400);
+});
+
+/* Defect 55: Attendance List is cached real DOM, never a
+   placeholder. The rendered pane (windowed rows, count, empty
+   state) plus its filter/search/group/dates, visible limit and
+   scroll survive swipe/tap out and back, Calendar/Sheet visits,
+   and popup mounting. Heavy compute is deferred only invisibly:
+   idle warm-up builds/refreshes the cache while another tab is
+   showing. Entry with a valid cache is an instant opaque swap
+   with zero row rebuilding; a stale cache re-renders the
+   windowed List synchronously before paint. Calendar/Sheet DOM
+   is still destroyed when inactive/leaving — only the bounded
+   List pane is retained. */
+var attendanceListCacheKey='',attendanceListCacheRows=-1;
+var attendanceListScrollY=0;
+function attendanceListStateKey(){
+  var sel=document.getElementById('historySubject');
+  var search=document.getElementById('historySearch');
+  var selSem=(typeof selectedSemester==='function')
+    ?selectedSemester():null;
+  return [typeof dataVersion!=='undefined'?dataVersion:0,
+    typeof state!=='undefined'?state.selectedSemesterId:'',
+    typeof state!=='undefined'?state.currentSemesterId:'',
+    sel?sel.value:'all',
+    search?(typeof historySearchNormalize==='function'
+      ?historySearchNormalize(search.value):search.value):'',
+    typeof viewerInstructor!=='undefined'?viewerInstructor:'',
+    typeof viewerFrom!=='undefined'?viewerFrom:'',
+    typeof viewerTo!=='undefined'?viewerTo:'',
+    typeof historyGroup!=='undefined'?historyGroup:'date',
+    typeof isReadOnly==='function'&&isReadOnly()?1:0,
+    typeof historyVisibleLimit!=='undefined'?historyVisibleLimit:24,
+    typeof todayISO==='function'?todayISO():''
+  ].join('|');
+}
+function markAttendanceListCache(){
+  var hl=document.getElementById('historyList');
+  attendanceListCacheKey=attendanceListStateKey();
+  attendanceListCacheRows=hl
+    ?hl.querySelectorAll('[data-history-lecture]').length
+    :-1;
+  if(typeof warmedAtVersion!=='undefined'&&
+     typeof dataVersion!=='undefined')
+    warmedAtVersion.attendance=dataVersion;
+}
+function attendanceListCacheValid(){
+  if(!attendanceListCacheKey||attendanceListCacheRows<0) return false;
+  var hl=document.getElementById('historyList');
+  if(!hl) return false;
+  if(hl.querySelectorAll(
+      '[data-history-lecture]').length!==
+      attendanceListCacheRows)
+    return false;
+  return attendanceListCacheKey===attendanceListStateKey();
+}
+function captureAttendanceListScroll(){
+  if(typeof currentView!=='undefined'&&currentView==='attendance'&&
+     typeof attendanceView!=='undefined'&&attendanceView==='list'&&
+     !(typeof viewerInPopup!=='undefined'&&viewerInPopup)&&
+     typeof appScrollY==='function')
+    attendanceListScrollY=appScrollY();
+}
+function destroyAttendanceHeavyDom(){
+  /* Calendar/Sheet only. The cached List pane is the defect-55
+     fix: destroying it on every exit forced the placeholder. */
+  var calPane=document.getElementById('viewerCalendarPane');
+  if(calPane&&calPane.innerHTML) calPane.innerHTML='';
+  /* Defect 69: Sheet table DOM is detached into its cache, not
+     destroyed, so re-entry is an instant node swap. */
+  if(typeof detachSheetDomCache==='function') detachSheetDomCache();
+  else { var shEl=document.getElementById('sheetHost');
+    if(shEl&&shEl.innerHTML) shEl.innerHTML=''; }
+  if(typeof sheetWindow!=='undefined')
+    sheetWindow={firstCol:-1,firstRow:-1,key:''};
+  document.body.classList.remove('sheet-immersive');
+}
+function warmAttendanceListCache(){
+  if(typeof currentView!=='undefined'&&currentView==='attendance')
+    return attendanceListCacheValid();
+  if(document.hidden||
+     document.body.classList.contains('swipe-active')||
+     (typeof openPopupName!=='undefined'&&openPopupName))
+    return false;
+  var modal=document.getElementById('modalBackdrop');
+  if(modal&&modal.classList.contains('open')) return false;
+  var root=document.getElementById('attendanceViewerRoot');
+  var host=document.getElementById('attendanceTabHost');
+  if(!root||!host||root.parentNode!==host) return false;
+  if(attendanceListCacheValid()) return true;
+  /* Data/filter changed while away: the refreshed list is a new
+     destination, so it lands at its top, not a stale offset. */
+  attendanceListScrollY=0;
+  if(typeof syncViewerControls==='function') syncViewerControls();
+  if(typeof renderHistoryListOnly==='function')
+    renderHistoryListOnly();
+  return attendanceListCacheValid();
+}
+function showView(name,dir,swipe,opts){
+  if(!(opts&&opts.restore)&&typeof updateIsBlocked==='function'&&
+     updateIsBlocked()){
+    if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+    return;
+  }
+  if(name==='subjects'){
+    if(typeof openSubjectsPage==='function'){
+      openSubjectsPage(null,opts); return;
+    }
+    name='more';
+  }
+  name=VIEW_ALIASES[name]||name;
+  var restoring=!!(opts&&opts.restore); /* silent cold-restart restore */
+  /* A changed view that is neither a process restore nor a Back
+     return to a captured origin is a deliberate tab switch. */
+  var deliberateSwitch=!restoring&&currentView!==name&&
+    !(opts&&opts.returnToOrigin);
+  /* A deliberate destination ends any More-search -> Timetable
+     Back origin; only Back itself consumes it. */
+  if(deliberateSwitch&&typeof timetableReturnOrigin!=='undefined')
+    timetableReturnOrigin=null;
+  /* Main-tab entry to Subjects lands on Subjects, never a
+     remembered Lectures segment or weekday. Back returns
+     (returnToOrigin) and process restore are the exceptions;
+     the explicit openTimetableView deep link sets Lectures +
+     today after this call. Search/view stay this visit. */
+  if(deliberateSwitch&&name==='attendance'&&
+     !(opts&&opts.keepViewer)&&typeof attendanceView!=='undefined'){
+    attendanceView='list';
+    if(typeof closeAttendanceViewMenu==='function')
+      closeAttendanceViewMenu();
+  }
+  /* Defect 55: leaving Attendance captures the cached List
+     scroll before anything can move the page; the pane DOM and
+     filter stay exactly as left for instant re-entry. */
+  if(currentView==='attendance'&&name!=='attendance'&&
+     typeof captureAttendanceListScroll==='function')
+    captureAttendanceListScroll();
+  var mainEl=document.querySelector('main');
+  /* Latest target wins: a tap/programmatic switch cancels any
+     running enter transition and aborts any drag in progress. */
+  cancelPageEnter();
+  if(!swipe&&mainEl&&mainEl._abortDrag) mainEl._abortDrag();
+  /* Outgoing scroll is captured only for a Back return that did
+     not already capture its origin. A deliberate tab switch
+     forgets tab scroll instead (at landing, below): returning
+     to a tab starts at its top, search/filter/sort preserved. */
+  if(!restoring&&!deliberateSwitch&&currentView!==name&&
+     !(opts&&opts.preserveOutgoingScroll))
+    rememberScroll(scrollContextKey(),captureMainScroll(null,
+      document.getElementById('view-'+currentView)));
+  if(!swipe&&pendingRosterClose){
+    pendingRosterClose=false;
+    if(name!=='mark'&&typeof closeLecture==='function')
+      closeLecture({warn:false,returnToOrigin:false});
+  }
+  revealChrome(true);
+  /* Leaving the roster finishes the lecture (edit-lock + change
+     log from then on). Tap closes immediately; a swipe commit
+     defers the close/save until after the 160ms enter so the
+     swap frame stays clean — returning to Mark first cancels it,
+     the roster stays open. */
+  if(name==='mark') pendingRosterClose=false;
+  if(!restoring&&currentView==='mark'&&name!=='mark'&&currentLectureId&&
+     typeof closeLecture==='function'){
+    if(swipe){
+      pendingRosterClose=true;
+      setTimeout(function(){
+        if(pendingRosterClose&&currentView!=='mark'){
+          pendingRosterClose=false;
+          closeLecture({warn:false,returnToOrigin:false});
+        }else if(currentView==='mark'){
+          pendingRosterClose=false;
+        }
+      },220);
+    }else{
+      closeLecture({warn:false,returnToOrigin:false});
+    }
+  }
+  /* A deliberate tab switch closes every popup level; the origin
+     stack only governs back, never traps the CR in a section. */
+  if(!restoring&&openPopupName) closePopup({all:true,restoreFocus:false,restoreScroll:false});
+  /* Selection survives a tab switch (Spark, 27 Dec): remember
+     the exact Students position and restore it on return. */
+  if(!restoring&&name!=='students'&&currentView==='students'&&
+     typeof studentSelectMode!=='undefined'&&studentSelectMode)
+    studentSelectScrollY=appScrollY();
+  if(!restoring&&!dir&&currentView!==name&&NAV_ORDER.indexOf(name)>-1&&NAV_ORDER.indexOf(currentView)>-1){
+    dir=NAV_ORDER.indexOf(name)>NAV_ORDER.indexOf(currentView)?'next':'prev';
+  }
+  var changed=currentView!==name;
+  currentView=name;
+  var target=document.getElementById('view-'+name);
+  /* Header+alerts move into the destination page, then exactly
+     one view is active: the outgoing page is display:none in
+     the same frame, before the incoming page paints. No frame
+     ever shows two pages, two titles, or a floating header. */
+  mountHeaderIn(target);
+  document.querySelectorAll('.view').forEach(function(v){
+    var isTarget=v===target;
+    v.classList.toggle('active',isTarget);
+    v.classList.toggle('no-anim',restoring&&isTarget);
+    clearViewSurface(v);
+  });
+  if(restoring) setTimeout(function(){
+    document.querySelectorAll('.view.no-anim').forEach(function(v){
+      v.classList.remove('no-anim'); });
+  },400);
+  applyTabChrome(name,restoring);
+  /* Refresh the destination so it never shows stale data —
+     unless it was pre-rendered at the current data version, in
+     which case rendering again on the swap frame is the stutter
+     being fixed. Same frame either way: nothing paints stale. */
+  /* A deliberate Subjects entry resets segment/weekday above,
+     so a warm pre-render of remembered Lectures/Friday must
+     never paint: render the landing fresh in the same frame. */
+  if(changed&&name!=='attendance'){
+    /* Leaving Attendance: destroy Calendar/Sheet DOM before the
+       destination paints; the cached List pane is retained. */
+    var attRoot=document.getElementById('attendanceViewerRoot');
+    var attHost=document.getElementById('attendanceTabHost');
+    if(attRoot&&attHost&&attRoot.parentNode===attHost)
+      destroyAttendanceHeavyDom();
+  }
+  if(!(opts&&opts.preRendered)||
+     (deliberateSwitch&&name==='attendance')){
+    if(name==='students'&&typeof renderStudents==='function') renderStudents();
+    if(name==='attendance'&&typeof renderHistory==='function'){
+      /* Defect 55: instant opaque entry. Valid cache swaps to
+         the retained rows with no rebuild; stale cache renders
+         the windowed List synchronously in this same frame,
+         before paint. No shell, no placeholder, no timer. A
+         stale cache is a new destination: it lands at the top,
+         while a valid cache keeps its captured scroll/filter. */
+      if(changed&&deliberateSwitch&&
+         typeof attendanceView!=='undefined'&&
+         attendanceView==='list'&&
+         !(typeof attendanceListCacheValid==='function'&&
+           attendanceListCacheValid()))
+        attendanceListScrollY=0;
+      if(typeof mountViewer==='function') mountViewer(false);
+      renderHistory();
+    }
+    if(name==='more'&&typeof renderDataStatus==='function'){ if(typeof renderExport==='function') renderExport(); if(typeof renderWarnings==='function') renderWarnings(); renderDataStatus(); renderBackupFolder(); }
+    if(NAV_ORDER.indexOf(name)>=0)
+      warmedAtVersion[name]=dataVersion;
+  }
+  /* Landing scroll, after render and before paint. A deliberate
+     tab switch (tap or swipe) lands at the destination's top
+     and forgets every tab's scroll; search/filter/sort state
+     was left untouched by the render above (Subjects segment
+     and Lectures weekday reset on entry), so the same narrowed
+     list shows from its first row. Defect-55 exception: a
+     valid cached Attendance List lands at its captured scroll
+     with its filter intact. A Back
+     return lands where its origin was left (Lectures weekday
+     included). Same-view calls
+     (openLecture + showView('mark'), deep links to the current
+     tab) never move the scroll; a roster just opened starts at
+     its top via openLecture. Cold/restore sets its own scroll.
+     Clearing here, after closeLecture/closePopup above, means
+     nothing they remembered can resurrect a tab offset. */
+  if(restoring) paintTitleCollapse(appScrollY());
+  else if(changed){
+    if(deliberateSwitch){
+      clearTabScrollMemory();
+      restoreMainScroll({y:(name==='attendance'&&
+        typeof attendanceView!=='undefined'&&
+        attendanceView==='list'&&
+        typeof attendanceListScrollY!=='undefined')
+        ?attendanceListScrollY
+        :(name==='students'&&
+          typeof studentSelectMode!=='undefined'&&studentSelectMode)
+          ?studentSelectScrollY:0,anchor:null,rootEl:null});
+    }else{
+      var destContext=(name==='mark'&&currentLectureId)?'roster':name;
+      restoreMainScroll(rememberedScroll(destContext));
+      scrollMemory[destContext]=appScrollY();
+    }
+  }
+  if(changed&&!restoring) enterPage(target,dir);
+  /* Persist after the enter, not on the swap frame. */
+  if(typeof schedulePersistUiState==='function')
+    schedulePersistUiState(changed&&!restoring?240:0);
+  else if(typeof persistUiState==='function') persistUiState();
+  scheduleWarmAdjacent(350);
+}
+document.querySelectorAll('.nav-btn').forEach(function(b){
+  b.addEventListener('click',function(){
+    /* Re-tapping the active tab tops it, like landing on it by
+       a tab switch. With a popup open the tap first pops back
+       to the tab at its exact origin offset (that is Back, not
+       a switch); the next re-tap tops it. Roster/selection stay
+       open, just topped; search/filter/sort are preserved. */
+    if(b.dataset.view===currentView&&!openPopupName&&
+       !$('modalBackdrop').classList.contains('open')){
+      /* Active Subjects retap is a re-entry: Subjects segment,
+         Lectures weekday back to today, top. Search/view stay
+         for manual re-switch during this visit. */
+      if(currentView==='attendance'){
+        if(typeof attendanceListScrollY!=='undefined')
+          attendanceListScrollY=0;
+        if(typeof attendanceView!=='undefined'&&
+           attendanceView!=='list'){
+          attendanceView='list';
+          if(typeof renderHistory==='function') renderHistory();
+          warmedAtVersion.attendance=dataVersion;
+        }
+      }
+      clearTabScrollMemory();
+      restoreMainScroll({y:0,anchor:null,rootEl:null});
+      if(typeof persistUiState==='function') persistUiState();
+      return;
+    }
+    showView(b.dataset.view);
+  });
+});
+positionNavPill(true);
+window.addEventListener('load',function(){ positionNavPill(true); });
+window.addEventListener('resize',function(){ navPillGeoCache=null; positionNavPill(true); });
+window.addEventListener('orientationchange',function(){ navPillGeoCache=null; positionNavPill(true); });
+window.addEventListener('pageshow',function(){ positionNavPill(true); });
+if(document.fonts&&document.fonts.ready)
+  document.fonts.ready.then(function(){ navPillGeoCache=null; positionNavPill(true); });
+/* A system font-scale change (or WebView text zoom settling after
+   first paint) resizes the buttons without a window resize; observe
+   the nav itself so the pill always matches the active button. */
+if(window.ResizeObserver){
+  var navInnerEl=document.querySelector('.bottomnav-inner');
+  if(navInnerEl){
+    var navPillRO=new ResizeObserver(function(){ navPillGeoCache=null; positionNavPill(true); });
+    navPillRO.observe(navInnerEl);
+    navInnerEl.querySelectorAll('.nav-btn').forEach(function(b){ navPillRO.observe(b); });
+  }
+}
+
+/* ---------- popup pages ----------
+   Each section (past lectures, warnings, export, backup, semester,
+   data status, preferences, about) opens as its own full-screen
+   page sliding up over the current tab, with its own header/back
+   button and its own scroll — opening everything can never turn a
+   tab into one long scroll.
+
+   Origin stack: a popup belongs to wherever it was opened from,
+   never to a fixed owning tab. Opening one does NOT switch tabs —
+   the tab bar, title and scroll position behind it stay exactly as
+   they were — so back (on-screen, Android, or browser) always lands
+   where the CR started: Today stats -> Warnings/Backup/Data returns
+   to Today, a More menu row returns to More, a banner deep link
+   returns to the tab the banner was on. A popup opened from inside
+   another popup stacks on top of it and back unwinds one level at
+   a time. While one is open: tab swipe is suspended and a modal
+   above the popup is closed before the popup itself. Closing the
+   last level returns focus to the control that opened it. */
+var POPUP_TITLES={'past-lectures':'Attendance',subjects:'Subjects',warnings:'Warnings',
+  'student-stats':'Student stats','student-lectures':'All lectures',
+  'subject-stats':'Subject stats',
+  export:'Export Excel',backup:'Backup',
+  security:'Edit PIN',semester:'Semester',data:'Data status',
+  preferences:'Preferences',utilities:'Utilities',updates:'Updates',about:'About',
+  'recently-deleted':'Recently deleted'};
+var openPopupName=null;
+/* Export is one hub with two segments. Student attendance lives in
+   the Student segment — there is no separate Student page/row. */
+var exportMode='instructor';
+function setExportMode(mode){
+  exportMode=mode==='student'?'student':'instructor';
+  if(typeof persistUiState==='function') persistUiState();
+  document.querySelectorAll('#popup-export [data-export-mode]').forEach(function(b){
+    b.setAttribute('aria-pressed',String(b.dataset.exportMode===exportMode));
+  });
+  var inst=$('exportInstructorPane'), stu=$('exportStudentPane');
+  if(inst) inst.hidden=exportMode!=='instructor';
+  if(stu) stu.hidden=exportMode!=='student';
+}
+var popupOriginView=null; /* tab the stack was opened from */
+var popupStack=[]; /* levels below: {name,returnFocus,scrollState} */
+var popupReturnFocus=null,popupReturnScroll=0,popupReturnState=null;
+var popupHistoryDepth=0,popupPendingBack=null,popupPendingCount=0,
+    popupSuppressPop=false;
+/* Navigation orientation: every page layer shows exactly one
+   parent — chevron + parent label on the left, current title
+   in full beside it. No breadcrumb trail anywhere; the parent
+   is wherever this layer was actually opened from (a subject
+   or student name when stacked over their page, the origin tab
+   otherwise — More search lives on More, so its results say
+   More and back returns to the query/results/scroll). */
+function popupParentName(){
+  var below=popupStack.length?popupStack[popupStack.length-1].name:null;
+  if(below==='student-stats'&&typeof currentStudentStatsId!=='undefined'){
+    var st=studentById(currentStudentStatsId);
+    if(st) return st.name;
+  }
+  if(below==='subject-stats'&&typeof currentSubjectStatsId!=='undefined'){
+    var sb=subjectById(currentSubjectStatsId);
+    if(sb) return sb.name;
+  }
+  return below?(POPUP_TITLES[below]||below)
+    :(VIEW_TITLES[popupOriginView]||'Today');
+}
+function popupBackLabel(){ return 'Back to '+popupParentName(); }
+/* Defect 61: "Attendance" ellipsised to "Attend…" in the parent
+   zone. Attendance origin shows its calendar-check icon plus the
+   short viewer name (List/Calendar/Sheet); the full parent stays
+   in aria-label/title. Other parents keep their exact name. */
+var PARENT_ATTENDANCE_ICON='<svg class="ic-svg" width="19" height="19" '+
+  'viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '+
+  'focusable="false"><rect x="3" y="5" width="18" height="16" rx="2"/>'+
+  '<path d="M3 10h18M8 3v4M16 3v4"/>'+
+  '<path d="m8.5 15.5 2.5 2.5 4.5-5"/></svg>';
+function parentDisplayName(parent){
+  if(parent!=='Attendance') return parent;
+  var mode=(typeof attendanceView!=='undefined'&&attendanceView)||'list';
+  return mode==='calendar'?'Calendar':mode==='sheet'?'Sheet':'List';
+}
+function syncPopupBackLabel(el){
+  if(!el) return;
+  /* Centre title carries its full text for accessibility even
+     when the one-line header ellipsises it. */
+  var headTitle=el.querySelector('.popup-head h2');
+  if(headTitle) headTitle.title=headTitle.textContent;
+  var back=el.querySelector('[data-popup-close]');
+  if(!back) return;
+  var parent=popupParentName();
+  back.setAttribute('aria-label','Back to '+parent);
+  back.title='Back to '+parent;
+  /* Exactly one parent label: reuse the first span whatever its
+     class/id and drop any duplicate. (The subject page's plain
+     <span>Subjects</span> matched no selector, so a second
+     label was appended beside it — "Subjects Subjects".) */
+  var labels=back.querySelectorAll('span:not(.parent-icon)');
+  var label=labels.length?labels[0]:null;
+  for(var i=1;i<labels.length;i++)
+    labels[i].parentNode.removeChild(labels[i]);
+  if(!label){
+    label=document.createElement('span');
+    back.appendChild(label);
+  }
+  var icon=back.querySelector('.parent-icon');
+  if(parent==='Attendance'){
+    if(!icon){
+      icon=document.createElement('span');
+      icon.className='parent-icon';
+      icon.setAttribute('aria-hidden','true');
+      icon.innerHTML=PARENT_ATTENDANCE_ICON;
+      back.insertBefore(icon,label);
+    }
+    icon.hidden=false;
+  }else if(icon) icon.hidden=true;
+  label.className='popup-back-label';
+  label.textContent=parentDisplayName(parent);
+  label.title=parent;
+}
+function showPopupEl(name,instant){
+  var el=$('popup-'+name);
+  if(!el) return null;
+  el.hidden=false;
+  el.classList.remove('open');
+  void el.offsetWidth; /* restart the slide-up */
+  /* Cold-restart restore appears in place — no slide, it never left. */
+  if(instant) el.classList.add('no-anim');
+  el.classList.add('open');
+  if(instant) setTimeout(function(){ el.classList.remove('no-anim'); },400);
+  syncPopupBackLabel(el);
+  return el;
+}
+function hidePopupEl(name){
+  var el=$('popup-'+name);
+  if(el){ el.classList.remove('open'); el.hidden=true; }
+}
+function refreshPopup(name){
+  /* Re-render on open so a popup never shows stale numbers. */
+  if(name==='past-lectures'){ if(typeof mountViewer==='function') mountViewer(true); if(typeof renderHistory==='function') renderHistory(); }
+  if(name==='subjects'){
+    if(typeof resetSubjectsOnOpen!=='undefined'&&resetSubjectsOnOpen){
+      resetSubjectsOnOpen=false; subjectsSegment='subjects';
+      timetableDay=new Date().getDay();
+    }
+    renderSubjects(); if(typeof renderTimetable==='function') renderTimetable(); }
+  if(name==='warnings'&&typeof renderWarnings==='function') renderWarnings();
+  if(name==='student-stats'&&typeof renderStudentStats==='function') renderStudentStats();
+  if(name==='student-lectures'&&typeof renderStudentLectures==='function') renderStudentLectures();
+  if(name==='subject-stats'&&typeof renderSubjectStats==='function') renderSubjectStats();
+  if(name==='timetable'&&typeof renderTimetable==='function') renderTimetable();
+  if(name==='export'){
+    if(typeof renderExport==='function') renderExport();
+    if(typeof renderStudentAttendance==='function') renderStudentAttendance();
+  }
+  if(name==='backup'){ if(typeof renderBackupFolder==='function') renderBackupFolder();
+    if(typeof renderStorageInfo==='function') renderStorageInfo(); }
+  if(name==='security'&&typeof renderPinControls==='function') renderPinControls();
+  if(name==='semester'&&typeof renderSemesters==='function') renderSemesters();
+  if(name==='data'&&typeof renderDataStatus==='function') renderDataStatus();
+  if(name==='recently-deleted'&&typeof renderRecentlyDeleted==='function') renderRecentlyDeleted();
+  if(name==='preferences'&&typeof renderPreferences==='function') renderPreferences();
+  if(name==='updates'&&typeof renderUpdatesPage==='function') renderUpdatesPage(true);
+}
+function openPopup(name,opener,opts){
+  var restoring=!!(opts&&opts.restore); /* silent cold-restart restore */
+  /* Legacy/deep links to Student attendance land on Export's
+     Student segment; the More Export row asks for Instructor. */
+  var requestedExportMode=null;
+  if(name==='student'||name==='student-attendance'){
+    name='export'; requestedExportMode='student';
+  }else if(name==='export'&&opener&&opener.dataset&&opener.dataset.exportMode){
+    requestedExportMode=opener.dataset.exportMode;
+  }
+  /* Item 30: check the block before timetable/attendance
+     shortcuts, which used to bypass it entirely. */
+  if(typeof updateIsBlocked==='function'&&updateIsBlocked()&&
+     name!=='updates'&&name!=='backup'&&name!=='export'){
+    if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+    return;
+  }
+  if(name==='timetable'){ openTimetableView(opener); return; }
+  if(name==='attendance'){ if(typeof openAttendanceViewer==='function') openAttendanceViewer('list',opener); return; }
+  var el=$('popup-'+name);
+  if(!el) return;
+  if(openPopupName===name){
+    if(requestedExportMode){
+      var sameBody=el.querySelector('.popup-body');
+      var sameState=capturePopupBodyScroll(sameBody,opener);
+      setExportMode(requestedExportMode); refreshPopup(name);
+      restorePopupBodyScroll(sameBody,sameState);
+    }
+    return;
+  }
+  if(!restoring) haptic('tick');
+  if(openPopupName){
+    /* Stack on top of the current popup; the origin tab (and its
+       scroll/focus return) stays the one the stack started from.
+       Capture the underneath popup's exact scroll + clicked row
+       BEFORE hiding it — display:none can drop scrollTop, and
+       re-rendering on return can change heights above the row. */
+    var belowEl=$('popup-'+openPopupName);
+    var belowBody=belowEl?belowEl.querySelector('.popup-body'):null;
+    popupStack.push({name:openPopupName,returnFocus:popupReturnFocus,
+      scrollState:capturePopupBodyScroll(belowBody,opener)});
+    hidePopupEl(openPopupName);
+  }else{
+    popupOriginView=currentView;
+    popupReturnScroll=appScrollY();
+    popupReturnState=captureMainScroll(opener,
+      document.getElementById('view-'+currentView));
+    if(!restoring) rememberScroll(scrollContextKey(),popupReturnState);
+  }
+  revealChrome(); /* popup header stays; chrome waits behind it, shown */
+  popupReturnFocus=opener||document.activeElement;
+  openPopupName=name;
+  showPopupEl(name,restoring);
+  document.body.classList.add('popup-open');
+  var body=el.querySelector('.popup-body');
+  if(name==='export'&&requestedExportMode) setExportMode(requestedExportMode);
+  refreshPopup(name);
+  syncPopupBackLabel(el);
+  /* A fresh popup starts at its top — set AFTER render, before
+     paint, so a retained offset from a previous visit (or a
+     render that kept scroll) can never clip the title/search.
+     Restore sets its own scroll. */
+  if(body&&!restoring) body.scrollTop=0;
+  /* Header state matches the scroll that will paint: a retained
+     offset from a previous visit must not leave the compact
+     title showing over the large title for one frame. */
+  if(typeof syncStatsCollapse==='function') syncStatsCollapse(el);
+  /* Back-button handling: one history entry per stack level, so
+     Android/browser back unwinds exactly one popup. Reuse an entry
+     a just-closed popup left pending (close + reopen in the same
+     breath) instead of racing its deferred history.back(). Guarded:
+     some WebViews refuse history writes on file:// — the on-screen
+     back button and handleAndroidBack still work there. */
+  try{
+    if(popupPendingBack){
+      clearTimeout(popupPendingBack); popupPendingBack=null;
+      /* Any further pending entries sit below the reused one and
+         cannot be consumed without disturbing it; forget them —
+         they surface later as harmless no-popup back presses. */
+      popupPendingCount=0;
+      history.replaceState({popup:name},'');
+      popupHistoryDepth++;
+    }else{
+      history.pushState({popup:name},'');
+      popupHistoryDepth++;
+    }
+  }catch(e){ /* no history entries; depth stays as counted */ }
+  var back=el.querySelector('[data-popup-close]');
+  if(back&&!restoring) setTimeout(function(){ focusWithoutScroll(back); },60);
+  if(typeof persistUiState==='function') persistUiState();
+  if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+}
+function schedulePopupHistoryConsume(){
+  if(popupPendingBack||popupPendingCount<=0) return;
+  popupPendingBack=setTimeout(function(){
+    popupPendingBack=null;
+    var n=popupPendingCount; popupPendingCount=0;
+    popupSuppressPop=true;
+    try{ history.go(-n); }catch(e){ popupSuppressPop=false; }
+  },0);
+}
+function popupFocusFallback(closedName){
+  /* The opener may have been re-rendered away while the popup was
+     open (Today stats rebuild after a backup). Find its successor
+     on the origin tab so focus still lands where the CR started. */
+  var origin=$('view-'+popupOriginView);
+  if(!origin) return null;
+  var todayBtn={warnings:'[data-today-warnings]',
+    backup:'[data-today-backup]'}[closedName];
+  if(closedName==='student-stats'&&typeof currentStudentStatsId!=='undefined'&&currentStudentStatsId){
+    var row=origin.querySelector('[data-student-row="'+currentStudentStatsId+'"]');
+    if(row) return row;
+  }
+  if(closedName==='subject-stats'&&typeof currentSubjectStatsId!=='undefined'&&currentSubjectStatsId){
+    var srow=origin.querySelector(
+      '[data-tt-subject-row="'+currentSubjectStatsId+'"]')||
+      origin.querySelector(
+        '[data-tt-subject="'+currentSubjectStatsId+'"]')||
+      origin.querySelector(
+        '[data-subject-row="'+currentSubjectStatsId+'"]');
+    if(srow) return srow;
+  }
+  return (todayBtn&&origin.querySelector(todayBtn))||
+    origin.querySelector('[data-popup="'+closedName+'"]');
+}
+function closePopup(opts){
+  opts=opts||{};
+  if(!openPopupName) return;
+  /* Defect 108: leaving Preferences with unsaved changes asks
+     first — never a hidden unsaved state. */
+  if(openPopupName==='preferences'&&!opts.force&&!opts.all&&
+     typeof prefDraftDirty==='function'&&prefDraftDirty()&&
+     typeof confirmModal==='function'){
+    confirmModal({title:'Discard changes?',ok:'Discard',danger:true,
+      cancel:'Keep editing',
+      body:'Preferences have unsaved changes.',
+      onOk:function(){
+        prefDraft=savedPreferences();
+        paintPreferences();
+        closePopup(Object.assign({},opts,{force:true}));
+      }});
+    return;
+  }
+  haptic('tick');
+  var closedName=openPopupName;
+  hidePopupEl(closedName);
+  openPopupName=null;
+  /* History: one entry per level. A popstate close already consumed
+     its entry; any other close schedules consuming it (deferred a
+     tick so a same-breath reopen can reuse it). opts.all — a tab
+     switch or other deliberate destination — closes every level. */
+  var levels=opts.all?popupStack.length+1:1;
+  /* Only entries actually pushed can be consumed — where history
+     writes are refused (some file:// WebViews) depth stays 0 and
+     no history.go() is ever attempted. */
+  var consumable=Math.min(levels,popupHistoryDepth);
+  popupHistoryDepth-=consumable;
+  if(!opts.fromPopstate&&consumable>0){
+    popupPendingCount+=consumable;
+    schedulePopupHistoryConsume();
+  }
+  var below=opts.all?null:popupStack.pop();
+  if(opts.all) popupStack.length=0;
+  if(below){
+    /* Back one level: the popup underneath returns in place (no
+       slide-up replay), re-rendered, at its exact scroll with the
+       clicked row anchored, focus back on that row. */
+    var closingReturnFocus=popupReturnFocus;
+    openPopupName=below.name;
+    popupReturnFocus=below.returnFocus;
+    showPopupEl(below.name,true);
+    refreshPopup(below.name);
+    syncPopupBackLabel($('popup-'+below.name));
+    var belowEl=$('popup-'+below.name);
+    var belowBody=belowEl?belowEl.querySelector('.popup-body'):null;
+    restorePopupBodyScroll(belowBody,below.scrollState);
+    if(typeof syncStatsCollapse==='function')
+      syncStatsCollapse(belowEl);
+    revealChrome();
+    if(opts.restoreFocus!==false){
+      var focusTarget=closingReturnFocus;
+      if(!focusTarget||!focusTarget.isConnected||
+         !focusTarget.getClientRects().length){
+        focusTarget=null;
+        if(below.scrollState&&below.scrollState.anchor&&belowBody)
+          focusTarget=belowBody.querySelector(
+            below.scrollState.anchor.selector);
+      }
+      if(!focusTarget&&belowEl)
+        focusTarget=belowEl.querySelector('[data-popup-close]');
+      if(focusTarget) setTimeout(function(){
+        focusWithoutScroll(focusTarget); },60);
+    }
+    if(typeof persistUiState==='function') persistUiState();
+    if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+    return;
+  }
+  document.body.classList.remove('popup-open');
+  if(closedName==='past-lectures'&&typeof mountViewer==='function')
+    mountViewer(false);
+  if(typeof consumeOrphanStudentSelectSentinel==='function')
+    consumeOrphanStudentSelectSentinel();
+  /* Landed back on the origin tab — it never changed underneath.
+     Refresh Today's stats first so e.g. Last backup / At risk are
+     already current, then restore scroll (anchored to the row
+     that opened the stack) and focus, without focus scrolling. */
+  if(popupOriginView==='mark'&&typeof renderToday==='function')
+    renderToday();
+  var originContext=(popupOriginView==='mark'&&currentLectureId)
+    ?'roster':popupOriginView;
+  /* Seed tab memory only on a real Back landing. A tab switch
+     (restoreScroll:false) forgets tab scroll, and a roster
+     opened from this popup carries its own captured origin. */
+  if(popupReturnState&&originContext&&opts.restoreScroll!==false)
+    rememberScroll(originContext,popupReturnState);
+  if(opts.restoreScroll!==false){
+    if(popupReturnState) restoreMainScroll(popupReturnState);
+    else setAppScrollY(popupReturnScroll);
+    if(originContext) scrollMemory[originContext]=appScrollY();
+  }
+  revealChrome();
+  if(opts.restoreFocus!==false){
+    var target=popupReturnFocus;
+    if(!target||!target.isConnected||!target.getClientRects().length)
+      target=popupFocusFallback(closedName);
+    if(target) focusWithoutScroll(target);
+  }
+  popupReturnFocus=null;
+  popupReturnState=null;
+  popupOriginView=null;
+  if(typeof persistUiState==='function') persistUiState();
+  if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+}
+/* Back-layer order, outermost first: picker sheet > modal/sheet >
+   popup page (its sort menu / Export batch selection inside it) >
+   Students selection mode > search focus > roster > Today (home)
+   > exit. Every layer that consumes a back press stops the event
+   so exactly one layer closes per press — never two. */
+function popupSubLayerOpen(){
+  var menu=$('historySortMenu');
+  var viewMenu=$('attendanceViewMenu');
+  if(viewMenu&&!viewMenu.hidden&&
+     (openPopupName==='past-lectures'||currentView==='attendance'))
+    return 'viewer';
+  if(menu&&!menu.hidden&&
+     (openPopupName==='past-lectures'||currentView==='attendance'))
+    return 'sort';
+  if(openPopupName==='export'&&exportMode==='student'&&
+     typeof batchMode!=='undefined'&&batchMode) return 'batch';
+  return null;
+}

@@ -1,0 +1,1514 @@
+/* --- buttons, chips, P/A --- */
+.btn{border:0;background:var(--surface);color:var(--ink);font-size:17px;font-weight:600;
+  min-height:50px;border-radius:var(--r-3);box-shadow:none;
+  transition:transform .2s var(--spring),background .15s,opacity .15s}
+.btn.primary,.big-mark,.big-mark-btn{background:var(--primary);color:var(--primary-ink);
+  border:0;border-radius:var(--r-4)}
+.big-mark-btn{min-height:56px;font-size:17px}
+.btn.soft,.btn.blue{background:var(--fill);color:var(--ink);border:0}
+.btn.danger,.btn.cancel{background:var(--surface);color:var(--absent);border:0}
+.btn.small-btn{font-size:15px;min-height:44px}
+.btn:active,.chip:active,.today-chip:active,.subject-select:active,
+.big-mark:active,.big-mark-btn:active,.teacher-suggestion:active{
+  transform:scale(.97);box-shadow:none}
+.btn.icon-only{background:var(--fill)}
+.btn.danger.icon-only{background:var(--absent-bg);color:var(--absent)}
+.icon-btn{border:0;background:var(--fill);box-shadow:none;border-radius:var(--r-2)}
+.chip{border:0;background:var(--fill);color:var(--ink);font-size:15px;font-weight:600;
+  border-radius:var(--r-2);transition:transform .2s var(--spring),background .2s,color .2s}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border:0}
+.today-chip{border:0;background:var(--fill);font-size:15px;font-weight:600;
+  border-radius:var(--r-2)}
+.today-chip.is-marked{background:var(--present-bg);color:var(--present)}
+.today-chip.is-marked .tc-time{color:var(--present)}
+.status-btn{width:46px;height:46px;border:0;background:var(--fill);color:var(--muted);
+  font-size:17px;font-weight:700;border-radius:var(--r-4);
+  transition:transform .25s var(--spring-soft),background .2s,color .2s}
+.status-btn[data-status=P]{background:var(--present);color:#ffffff;border:0}
+.status-btn[data-status=A]{background:var(--absent);color:#ffffff;border:0}
+.status-btn[data-status=M]{background:var(--fill-strong);color:var(--muted);
+  border:0}
+@media(max-width:380px){.status-btn{width:44px;height:44px}}
+.pill{font-size:13px;font-weight:600;border-radius:var(--r-1);padding:4px 10px;
+  background:var(--fill);color:var(--ink)}
+.pill.p{background:var(--present-bg);color:var(--present)}
+.pill.a,.pill.below,.pill.clash{background:var(--absent-bg);color:var(--absent)}
+.menu-badge,.nav-badge{background:var(--absent);border-radius:var(--r-0);font-weight:700}
+.date-sticker{font-size:22px;font-weight:700;margin:2px 0 16px}
+.quick-label{font-size:13px;font-weight:600;text-transform:uppercase;
+  letter-spacing:.04em;color:var(--muted);margin:20px 0 8px}
+.lecture-sub-btn .edit-hint{background:var(--fill);border:0;border-radius:var(--r-2)}
+.cancel-stamp{border:0;background:var(--fill);color:var(--muted);transform:none;
+  border-radius:var(--r-1);font-weight:700}
+.link-btn{color:var(--ink);font-weight:600}
+
+/* --- fields & iOS search --- */
+.field label{font-size:15px;font-weight:600;color:var(--ink)}
+.field .hint{font-size:13px;color:var(--muted)}
+input[type=text],input[type=email],input[type=date],input[type=time],
+input[type=password],input[type=tel],select,textarea{
+  border:0;background:var(--surface);border-radius:var(--r-3);
+  font-size:17px;padding:12px 14px;min-height:50px;box-shadow:none}
+.card input[type=text],.card input[type=email],.card input[type=date],
+.card input[type=time],.card input[type=password],.card input[type=tel],
+.card select,.card textarea,.modal input,.modal select,.modal textarea{
+  background:var(--fill)}
+input[type=search]{border:0;background:var(--fill);border-radius:var(--r-3);
+  font-size:17px;min-height:44px;padding:10px 14px 10px 38px;box-shadow:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:13px center;background-size:16px 16px}
+input:focus,select:focus,textarea:focus{border-color:transparent;
+  box-shadow:0 0 0 2px var(--ink);outline:none}
+.subject-select{background-color:var(--surface);border:0;border-radius:var(--r-3);
+  box-shadow:none;font-size:17px;font-weight:600;min-height:56px}
+.teacher-suggestion{border:0;background:var(--surface);border-radius:var(--r-3);
+  box-shadow:none;font-size:17px;font-weight:400}
+.more-options summary{font-size:17px;font-weight:400;min-height:50px}
+.filter-details>summary,.export-details>summary{font-weight:400;font-size:17px}
+
+/* --- segmented control with sliding thumb (JS positions it) --- */
+.segmented{position:relative;background:var(--fill);border:0;border-radius:var(--r-3);
+  box-shadow:none;padding:3px;gap:0}
+.segmented button{position:relative;z-index:1;background:transparent;border:0;
+  border-radius:var(--r-2);font-size:15px;font-weight:600;min-height:38px;
+  transition:color .2s,transform .2s var(--spring)}
+.segmented button[aria-pressed=true]{background:transparent;box-shadow:none;color:var(--ink)}
+.segmented .seg-thumb{position:absolute;top:3px;left:0;z-index:0;background:var(--surface);
+  border-radius:var(--r-2);box-shadow:0 1px 4px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.04);
+  pointer-events:none;opacity:0;
+  transition:transform .3s var(--spring),width .3s var(--spring),opacity .15s}
+.segmented.seg-ready .seg-thumb{opacity:1}
+.segmented:not(.seg-ready) button[aria-pressed=true]{background:var(--surface);
+  box-shadow:0 1px 4px rgba(0,0,0,.14)}
+
+/* Export hub: Instructor | Student, one compact count line, no dump */
+.export-segmented{margin-bottom:16px}
+.export-period{border:0;margin:0;padding:0;min-width:0}
+.export-period:disabled{opacity:.45}
+.export-counts{margin:2px 0 12px;color:var(--muted);font-size:14px;line-height:1.45}
+.export-counts strong{color:var(--ink);font-weight:600}
+.export-counts .link-btn{min-height:36px;padding:4px 6px}
+
+/* --- tab bar: translucent material, icon+label, no pill --- */
+.bottomnav{background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--line);
+  transition:transform .3s var(--spring),visibility 0s}
+body.chrome-hidden .bottomnav{transition:transform .3s var(--spring),visibility 0s .3s}
+.bottomnav-inner{padding:4px 8px 2px;gap:0}
+.nav-pill{display:none}
+.nav-btn{border:0;background:none;border-radius:var(--r-3);min-height:54px;gap:2px;
+  font-size:10px;font-weight:500;color:#8e8e93;padding:4px 1px;
+  transition:color .2s,transform .2s var(--spring)}
+.nav-btn .ic svg{width:25px;height:25px;stroke-width:1.8}
+.nav-btn[aria-current=page]{background:none;color:var(--ink);font-weight:600}
+.nav-btn[aria-current=page]::before{display:none}
+.nav-btn[aria-current=page] .ic,.nav-btn[aria-current=page] .nav-label{color:var(--ink)}
+.nav-btn[aria-current=page] .ic svg{stroke:var(--ink);stroke-width:2.1}
+@media (prefers-color-scheme:dark){
+  .nav-btn[aria-current=page],.nav-btn[aria-current=page] .ic,
+  .nav-btn[aria-current=page] .nav-label{color:#ffffff}
+  .nav-btn[aria-current=page] .ic svg{stroke:#ffffff}
+}
+.nav-btn:active{transform:scale(.94)}
+@media(min-width:920px){
+  .bottomnav{background:var(--material);border-right:1px solid var(--line)}
+  .bottomnav-inner{padding:8px;gap:4px}
+  .nav-btn{font-size:15px;min-height:48px;border-radius:var(--r-3)}
+  .nav-btn[aria-current=page]{background:var(--fill)}
+  #view-students.active{display:block}
+  #studentList,#subjectList,#historyList .list{grid-template-columns:1fr}
+}
+
+/* --- sheets, popups, toast, counter --- */
+.popup-page{background:var(--bg)}
+.popup-head{background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--line)}
+.popup-head h2{font-size:17px;font-weight:600}
+.popup-back{background:none}
+.popup-body{padding:16px 16px calc(28px + var(--bottom-pad))}
+#popup-past-lectures .popup-body{padding-top:0}
+.modal-backdrop{background:rgba(0,0,0,.4)}
+.modal{background:var(--surface);border:0;border-radius:var(--r-6);
+  box-shadow:0 12px 40px rgba(0,0,0,.22);padding:30px 20px 22px;position:relative}
+.modal::before{content:"";position:absolute;top:8px;left:50%;transform:translateX(-50%);
+  width:36px;height:5px;border-radius:3px;background:var(--fill-strong)}
+.modal h2{font-size:20px;font-weight:700}
+.toast{background:rgba(28,28,30,.92);color:#ffffff;border:0;border-radius:var(--r-5);
+  -webkit-backdrop-filter:saturate(180%) blur(20px);
+  backdrop-filter:saturate(180%) blur(20px);
+  box-shadow:0 8px 28px rgba(0,0,0,.25);font-size:15px;font-weight:600}
+@media (prefers-color-scheme:dark){.toast{background:rgba(44,44,46,.96)}}
+.toast-undo{background:rgba(255,255,255,.18);color:#ffffff;border:0;
+  border-radius:var(--r-2);font-weight:700}
+.counter-bar{background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  backdrop-filter:saturate(180%) blur(20px);border:1px solid var(--line);
+  border-radius:var(--r-5);box-shadow:0 8px 28px rgba(0,0,0,.16);
+  font-size:15px;font-weight:600;padding:12px 16px}
+#iconTip{background:rgba(28,28,30,.94);color:#ffffff;border-radius:var(--r-3)}
+.switch-track{width:52px;height:32px;border:0;border-radius:var(--r-3);
+  background:var(--fill-strong);box-shadow:none;transition:background .25s}
+.switch-track::after{width:28px;height:28px;border:0;border-radius:var(--r-2);
+  background:#ffffff;box-shadow:0 2px 6px rgba(0,0,0,.22);
+  transition:transform .3s var(--spring)}
+.switch-row[aria-checked=true] .switch-track{background:var(--ink)}
+.switch-row .switch-title{font-size:17px;font-weight:400}
+/* --- Preferences: Apple grouped rows + steppers --- */
+.pref-label{font-size:13px;font-weight:600;text-transform:uppercase;
+  letter-spacing:.04em;color:var(--muted);margin:20px 4px 8px}
+.pref-label:first-child{margin-top:2px}
+.pref-card{padding:2px 16px}
+.pref-row{display:flex;align-items:center;gap:12px;min-height:56px;
+  padding:7px 0;position:relative}
+.pref-row::after{content:"";position:absolute;left:0;right:0;bottom:0;
+  height:1px;background:var(--line)}
+.pref-row:last-child::after{display:none}
+.pref-text{flex:1;min-width:0}
+.pref-title{display:block;font-size:17px}
+.pref-sub{display:block;font-size:13px;color:var(--muted);margin-top:1px}
+input.pref-prefix{flex:none;width:min(52%,230px);font-weight:600}
+.card .pref-prefix{background:var(--fill)}
+.pref-preview{flex:none;font-weight:700;font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;text-align:right}
+.stepper{flex:none;display:flex;align-items:center;gap:2px;
+  background:var(--fill);border-radius:var(--r-2);padding:2px}
+.stepper button{width:42px;height:38px;border:0;border-radius:var(--r-1);
+  background:transparent;color:var(--ink);font-size:20px;font-weight:600;
+  display:flex;align-items:center;justify-content:center;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.stepper button:active{background:var(--surface)}
+.stepper button:disabled{opacity:.3}
+.stepper .step-value{min-width:58px;text-align:center;font-weight:700;
+  font-variant-numeric:tabular-nums;font-size:16px}
+.pref-error{color:var(--absent);font-weight:600;font-size:14px;
+  margin:8px 4px 0;min-height:0}
+.pref-error:empty{display:none}
+.pref-actions{display:grid;gap:10px;margin-top:22px}
+.pref-actions .btn.block{min-height:54px;justify-content:center;text-align:center;padding-left:16px;font-weight:650}
+.btn.primary:disabled{opacity:.35}
+.history-group-head{background:var(--bg);border-bottom:0;font-size:13px;font-weight:600;
+  text-transform:uppercase;letter-spacing:.05em;color:var(--muted);
+  padding:14px 4px 7px;margin:0}
+.hg-count{font-size:13px;color:var(--muted)}
+.empty{color:var(--muted);font-size:15px}
+.empty strong{font-size:17px;font-weight:600;color:var(--ink)}
+.help-current{background:var(--surface)}
+.bulk-examples code{background:var(--fill);border:0;border-radius:var(--r-1)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+/* --- Apple motion: springs 200–350ms, interruptible --- */
+@keyframes viewIn{from{opacity:0}to{opacity:1}}
+@keyframes riseIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes popupUp{from{transform:translateY(56px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes modalPop{from{opacity:.4;transform:translateY(48px)}to{opacity:1;transform:none}}
+@keyframes toastPop{from{opacity:0;transform:translate(-50%,24px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes tabBounce{0%{transform:translateY(0) scale(1)}35%{transform:translateY(-3px) scale(1.12)}
+  65%{transform:translateY(1px) scale(.97)}100%{transform:translateY(0) scale(1)}}
+@keyframes paMorph{0%{transform:scale(.82)}55%{transform:scale(1.14)}100%{transform:scale(1)}}
+@keyframes counterTick{0%{transform:scale(1)}40%{transform:scale(1.16)}100%{transform:scale(1)}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.view.active{animation:viewIn .25s ease-out}
+.popup-page.open{animation:popupUp .35s var(--spring)}
+.popup-page.open .card{animation:riseIn .3s var(--spring) both}
+/* Cold-restart restore: the screen appears exactly as left, no motion. */
+.popup-page.no-anim,.popup-page.no-anim .card,
+.view.no-anim,.view.no-anim .card{animation:none!important}
+.modal-backdrop.open{animation:fadeIn .25s ease-out}
+.modal-backdrop.open .modal{animation:modalPop .35s var(--spring)}
+.toast{transition:opacity .25s,transform .3s var(--spring)}
+.toast.show{animation:toastPop .3s var(--spring)}
+.nav-btn[aria-current=page] .ic{animation:tabBounce .35s var(--spring-soft)}
+.student-row.pop .status-btn{animation:paMorph .3s var(--spring-soft)}
+.counter-bar .tick{animation:counterTick .25s var(--spring-soft)}
+.stat.pop{animation:counterTick .25s var(--spring-soft)}
+.view.active .list-item,.view.active .menu-row{animation:riseIn .3s var(--spring) both}
+#historyList .history-group-head,#historyList .list-item{
+  animation:riseIn .3s var(--spring) both}
+main[data-swipe-dir="next"] .view.active,main[data-swipe-dir="prev"] .view.active{
+  animation-duration:.28s;animation-timing-function:var(--spring)}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .btn:active,.chip:active,.today-chip:active,.status-btn:active,
+  .nav-btn:active{transform:none}
+}
+
+/* HIG fixes from screenshot review */
+.menu-list{grid-auto-rows:auto}
+/* Menu groups are separate squircle cards: the gap is transparent
+   and the rows either side of it carry the 20px corners. */
+.menu-list{background:transparent;overflow:visible}
+.menu-row{background:var(--surface)}
+.menu-row:first-child{border-radius:var(--r-5) var(--r-5) 0 0}
+.menu-row:last-child{border-radius:0 0 var(--r-5) var(--r-5)}
+.menu-row:has(+ .menu-group-gap){border-radius:0 0 var(--r-5) var(--r-5)}
+.menu-row:has(+ .menu-group-gap)::after{display:none}
+.menu-group-gap + .menu-row{border-radius:var(--r-5) var(--r-5) 0 0}
+.menu-group-gap{height:16px;border-top:0;background:transparent}
+.card .btn{background:var(--fill)}
+.card .btn.primary,.card .big-mark-btn{background:var(--primary)}
+.card .btn.danger,.card .btn.cancel{background:var(--absent-bg);color:var(--absent)}
+.card .all-recorded{background:var(--present-bg);color:var(--present)}
+.card .dayoff-notice{background:var(--fill)}
+.card .subject-select{background-color:var(--fill)}
+.topbar{background:transparent}
+.topbar.scrolled{background:var(--material)}
+/* Bars roll away on scroll down (large title collapses first) and
+   roll back on the slightest reverse scroll — see the auto-hide
+   chrome script. This block must stay after the earlier chrome
+   rules: it is the one that actually moves the bars. */
+body.chrome-hidden .topbar{
+  transform:translateY(calc(-100% - 8px));visibility:hidden}
+body.chrome-hidden .bottomnav{
+  transform:translateY(calc(100% + 8px));visibility:hidden}
+body.chrome-hidden .counter-bar{transform:translate(-50%,0)}
+@media(max-width:919px){
+  /* Embedded preview: the tab bar sits above the host's own bar,
+     so it has that much further to travel to clear the screen. */
+  html.embedded body.chrome-hidden .bottomnav{
+    transform:translateY(calc(100% + var(--bottom-pad) + 104px))}
+}
+@media(min-width:920px){
+  .topbar{transition:transform .3s var(--spring),visibility 0s,
+    border-color .2s,left .3s var(--spring)}
+  body.chrome-hidden .topbar{left:0}
+  body.chrome-hidden .bottomnav{
+    transform:translateX(calc(-100% - 8px))}
+  body.chrome-hidden .counter-bar{
+    left:50%;width:min(860px,calc(100vw - 40px))}
+}
+@media (prefers-color-scheme:dark){
+  .segmented .seg-thumb{background:#48484a}
+  .segmented:not(.seg-ready) button[aria-pressed=true]{background:#48484a}
+}
+
+/* ================================================================
+   Today dashboard + flattened layers. One grouped surface per
+   section; inside a surface there are no boxed buttons, inputs or
+   cards — only hairline rows, chevrons and segmented controls.
+   The single filled hero is Today's next class. Floating things
+   (toast, counter, sheet, segmented thumb) keep their shadow;
+   everything in flow is flat.
+   ================================================================ */
+#setupCard{background:transparent;border-radius:0;padding:0;margin-bottom:16px}
+#setupCard .date-sticker{font-size:28px;font-weight:700;letter-spacing:-.02em;
+  margin:4px 0 16px}
+.big-mark.hero{display:block;width:100%;text-align:left;background:var(--ink);
+  color:var(--bg);border:0;border-radius:var(--r-5);padding:20px;box-shadow:none}
+/* The hero is the biggest tap target on Today and a natural swipe
+   start: pan-y on it and everything inside it (label, title, the
+   Mark attendance badge) so a swipe beginning anywhere on the card
+   reaches the tab-swipe handler; a tap still opens the roster. */
+.big-mark.hero,.big-mark.hero *,.hero-done,.hero-done *,
+.today-row,.today-row *,.today-stats,.today-stats *{touch-action:pan-y}
+.hero-label{display:block;font-size:13px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.05em;opacity:.65}
+.hero-title{display:block;font-size:24px;font-weight:700;letter-spacing:-.02em;
+  margin-top:6px;line-height:1.2}
+.hero-sub{display:block;font-size:15px;opacity:.75;margin-top:3px}
+.hero-cta{display:inline-flex;align-items:center;margin-top:16px;font-size:15px;
+  font-weight:700;background:var(--bg);color:var(--ink);
+  padding:9px 16px;border-radius:var(--r-3)}
+.hero-done{display:flex;align-items:center;gap:12px;background:var(--surface);
+  border-radius:var(--r-5);padding:18px 16px}
+.hero-done-ic{display:inline-flex;align-items:center;justify-content:center;
+  width:36px;height:36px;border-radius:var(--r-3);
+  background:var(--present-bg);color:var(--present);flex:none}
+.hero-done-title{display:block;font-size:20px;font-weight:700;letter-spacing:-.01em}
+.hero-done-main{flex:1;min-width:0}
+.hero-done-sub{display:block;font-size:15px;color:var(--muted);margin-top:3px}
+.hero-done.is-empty .hero-done-ic{color:var(--muted)}
+.hero-done-ic svg{width:26px;height:26px}
+.today-stats{display:flex;gap:16px;background:var(--surface);
+  border-radius:var(--r-5);padding:16px;margin-top:16px;align-items:center}
+.ring-wrap{position:relative;flex:none;width:96px;text-align:center}
+.ring{width:84px;height:84px;transform:rotate(-90deg)}
+.ring-track{fill:none;stroke:var(--fill);stroke-width:9}
+.ring-prog{fill:none;stroke:var(--ink);stroke-width:9;stroke-linecap:round;
+  transition:stroke-dashoffset .35s var(--spring)}
+.ring-prog.is-red{stroke:var(--absent)}
+.ring-pct{position:absolute;top:42px;left:50%;transform:translate(-50%,-50%);
+  font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.ring-label{display:block;font-size:12px;color:var(--muted);font-weight:600;
+  margin-top:2px}
+.stat-rows{flex:1;min-width:0}
+.stat-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+  background:none;border:0;border-bottom:1px solid var(--line);
+  padding:11px 0;font-size:15px;color:var(--ink);min-height:48px}
+.stat-row:last-child{border-bottom:0}
+.stat-row .sr-label{flex:1;min-width:0;color:var(--muted);white-space:nowrap}
+.stat-row strong{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat-row strong.is-red{color:var(--absent)}
+.sr-chev{color:#c7c7cc;font-size:20px;font-weight:600;line-height:1;flex:none}
+@media (prefers-color-scheme:dark){.sr-chev{color:#48484a}}
+button.stat-row:active{opacity:.55}
+.today-classes .today-item{padding:0}
+.today-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+  background:none;border:0;padding:12px 16px;min-height:60px;color:var(--ink);
+  transition:background .15s}
+.today-row:active{background:var(--press)}
+.tr-time{flex:none;width:128px;font-size:15px;font-weight:600;color:var(--muted);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.tr-name{display:block;font-size:17px;font-weight:400}
+.tr-sub{display:block;font-size:15px;color:var(--muted)}
+.today-picker{background:var(--surface);border-radius:var(--r-5);
+  padding:6px 16px;gap:0}
+.today-picker .subject-select{background:transparent;border:0;border-radius:0;
+  border-bottom:1px solid var(--line);padding-left:0;min-height:54px;box-shadow:none}
+.row-action{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+  background:none;border:0;padding:14px 0;min-height:54px;font-size:17px;
+  font-weight:700;color:var(--ink)}
+.row-action span:first-child{flex:1;min-width:0}
+.row-action:active{opacity:.55}
+#quickLinks{background:var(--surface);border-radius:var(--r-5);
+  overflow:hidden;margin-top:16px;border:0;padding:0}
+#markMoreBtn{display:flex;width:100%;background:transparent;border:0;
+  border-radius:0;justify-content:flex-start;padding:14px 16px;min-height:54px;
+  font-size:17px;font-weight:400}
+#backfillPanel{background:var(--surface);border-radius:var(--r-5);
+  padding:16px;margin-top:16px;border:0}
+
+/* --- flatten: actions inside a surface are rows, not boxes --- */
+.card .btn,.modal .btn{background:transparent;border-radius:0;box-shadow:none}
+.card .btn.small-btn,.modal .btn.small-btn{border-radius:var(--r-2)}
+.summary-table td:first-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.card .btn-grid,.modal .actions,.card .roster-actions,.sheet-actions,
+.card .quick-links,.undo-row{display:block}
+.card .btn-grid>.btn,.modal .actions>.btn,.card .roster-actions>.btn,
+.sheet-actions>.btn,.undo-row>.btn{
+  display:flex;width:100%;min-height:54px;padding:12px 2px;text-align:left;
+  justify-content:flex-start;align-items:center;gap:10px;
+  border-bottom:1px solid var(--line);font-size:17px;font-weight:400}
+.card .btn-grid>.btn:last-child,.modal .actions>.btn:last-child,
+.card .roster-actions>.btn:last-child,.sheet-actions>.btn:last-child,
+.undo-row>.btn:last-child{border-bottom:0}
+.card .btn.primary,.modal .btn.primary{background:transparent;color:var(--ink);
+  font-weight:700}
+.card .btn.danger,.card .btn.cancel,.modal .btn.danger{
+  background:transparent;color:var(--absent)}
+.card .btn.soft,.card .btn.blue{background:transparent;color:var(--ink)}
+.btn.icon-only,.btn.soft.icon-only{background:transparent}
+.btn.danger.icon-only{background:transparent;color:var(--absent)}
+.section-head .btn.primary{background:transparent;color:var(--ink);
+  font-size:17px;font-weight:600;padding:8px 2px;min-height:44px}
+.btn.block{background:var(--surface);border-radius:var(--r-4);
+  justify-content:flex-start;text-align:left;padding-left:16px;font-weight:400}
+.card .btn.block{background:transparent;border-radius:0;padding-left:2px;
+  border-bottom:1px solid var(--line)}
+.card .btn.small-btn{min-height:44px}
+.card input[type=text],.card input[type=email],.card input[type=date],
+.card input[type=time],.card input[type=password],.card input[type=tel],
+.card select,.card textarea,.modal input,.modal select,.modal textarea{
+  background:transparent;border-radius:0;border-bottom:1px solid var(--line);
+  padding-left:2px}
+.card input[type=search],.modal input[type=search]{
+  background-color:var(--fill);border-radius:var(--r-2);border-bottom:0;
+  padding-left:38px}
+.card .subject-select{background-color:transparent}
+.card .steps li,.card .snapshot-row,.card .change-log li,.card .suggestion,
+.card .notice,.card .more-options,.card .teacher-suggestion{
+  background:transparent;border:0;border-bottom:1px solid var(--line);
+  border-radius:0;box-shadow:none}
+.card .steps li:last-child{border-bottom:0}
+.stats .stat,.card .stat{background:transparent;padding:4px 14px 4px 0;text-align:left}
+.stat.p,.stat.a,.stat.m{background:transparent}
+.lecture-sub-btn .edit-hint{background:transparent;padding:4px 0;color:var(--muted)}
+.card,.notice,.list,.menu-list,.roster,.today-stats,.hero-done{box-shadow:none}
+
+/* Per-screen help: short icon rows, one grouped surface */
+.help-rows{background:var(--fill);border-radius:var(--r-4);overflow:hidden}
+.modal .help-rows{background:var(--fill)}
+.help-row{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;
+  position:relative}
+.help-row::after{content:"";position:absolute;left:58px;right:0;bottom:0;
+  height:1px;background:var(--line)}
+.help-row:last-child::after{display:none}
+.help-ic{flex:none;width:32px;height:32px;border-radius:var(--r-1);background:var(--ink);
+  color:var(--bg);display:flex;align-items:center;justify-content:center}
+.help-row-title{display:block;font-size:16px;font-weight:600}
+.help-row-text{display:block;font-size:14px;color:var(--muted);margin-top:1px}
+.help-head h2{font-size:20px;font-weight:700}
+.popup-help-btn{width:40px;height:40px;min-width:40px;min-height:40px;flex:none;
+  font-size:19px;font-weight:600}
+
+#setupCard{border:0;box-shadow:none}
+/* Splash: centred bare clipboard-check glyph (no tile/box) and
+   an iOS-update-style loading bar on the exact grouped
+   background (#f2f2f7 light / #000000 dark) — no text, no
+   gradients, glow, shadow or particles. About 1200ms, tap
+   skips, data loads behind it untouched. This designed splash
+   is THE splash, including in the APK: the native launch
+   background must match the same #f2f2f7 / #000000 so there is
+   no colour flash or drift into the app. Embedded preview
+   shows it on a fresh load too (it used to be hidden there, so
+   the loading bar was never visible in preview); a
+   recents/process restore still skips it. Reduced motion:
+   static full bar. */
+#splash{position:fixed;inset:0;z-index:300;background:#f2f2f7;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:24px;text-align:center;cursor:pointer;
+  transition:opacity .16s ease}
+#splash.gone{opacity:0}
+/* CANONICAL GLYPH — clipboard-check (stroke on a 24 grid:
+   rect x5 y4 w14 h17 rx2.5; clip M9 4.5V3h6v1.5;
+   check m8.8 13.2 2.3 2.3 4.2-4.6). About and the APK launcher
+   icon show it white on the fixed black squircle (a launcher
+   icon does not invert). The splash shows the same glyph BARE:
+   no tile/box/background/shadow, black on light, white on
+   dark, large and centred (bare-icons rule).
+   PACKAGING NOTE: the current launcher icon (blue timetable grid +
+   yellow clock) does NOT match. Regenerate the APK launcher icon
+   from this glyph on the black squircle; do not box the splash
+   glyph to match it. */
+.splash-icon{background:transparent;box-shadow:none;border:0;
+  border-radius:0;color:#000000;display:flex;align-items:center;
+  justify-content:center;
+  animation:splashIn .45s var(--spring-soft) both}
+.splash-icon svg{width:104px;height:104px;display:block}
+/* Determinate loading bar, iOS-update style: fully rounded track under
+   the glyph, #d8d8de track with black fill in light, #3a3a3c
+   track with white fill in dark — track and fill both clearly
+   visible. No percentage, no spinner, no shimmer. */
+.splash-bar{width:160px;height:6px;border-radius:999px;margin-top:30px;
+  background:#d8d8de;overflow:hidden}
+.splash-bar-fill{height:100%;width:0;border-radius:999px;background:#000000;
+  transition:width .18s cubic-bezier(.22,.61,.36,1)}
+@media (prefers-color-scheme:dark){
+  #splash{background:#000000}
+  .splash-icon{color:#ffffff}
+  .splash-bar{background:#3a3a3c}
+  .splash-bar-fill{background:#ffffff}
+}
+@keyframes splashIn{from{opacity:0;transform:scale(.78) translateY(14px)}
+  to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){
+  .splash-icon,.splash-bar{animation:none}
+  .splash-bar-fill{transition:none}
+  #splash{transition:none}
+}
+@media print{#splash{display:none}}
+
+/* ================================================================
+   WebView smoothness pass. Phone GPUs pay for backdrop blur,
+   layout animation and whole-list repaints on every scroll frame;
+   the desktop preview hides all three. Rules here: no backdrop
+   blur on touch/APK (near-opaque material instead — same look,
+   composited for free), transform/opacity motion only (the large
+   title scales, it no longer animates font-size), offscreen rows
+   skip rendering, stagger animations cover the first screenful
+   only, and floating shadows are flattened.
+   ================================================================ */
+*{-webkit-tap-highlight-color:transparent}
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,select,[contenteditable="true"],.preview{
+  -webkit-user-select:text;user-select:text}
+button:focus:not(:focus-visible),a:focus:not(:focus-visible),[tabindex]:focus:not(:focus-visible),summary:focus:not(:focus-visible){outline:none}
+:focus-visible{outline:2px solid #8e8e93;outline-offset:2px}
+.counter-bar,.counter-bar *,.toast,.toast *{touch-action:pan-y}
+.app-title{font-size:34px;transform:scale(calc(1 - .44*var(--collapse)));
+  transform-origin:left bottom}
+.topbar-inner{transform:translateY(calc(-9px*var(--collapse)))}
+.topbar{transition:transform .3s var(--spring),visibility 0s}
+body.chrome-hidden .topbar{transition:transform .3s var(--spring),visibility 0s .3s}
+.student-row,.list-item,.menu-row{content-visibility:auto;
+  contain-intrinsic-size:auto 60px}
+.menu-row{contain-intrinsic-size:auto 58px}
+.view.active .list-item:nth-child(n+9),.view.active .menu-row:nth-child(n+9),
+#historyList .list-item:nth-child(n+9),#historyList .history-group-head,
+.roster.stagger .student-row:nth-child(n+9),
+.popup-page.open .card:nth-child(n+5),
+.change-log li:nth-child(n+9),.snapshot-row:nth-child(n+9){animation:none}
+main[data-swipe-dir] .view.active .menu-row,
+main[data-swipe-dir] .view.active .student-row,
+main[data-swipe-dir] .view.active .steps li,
+main[data-swipe-dir] .view.active .suggestion{animation:none}
+.btn,.chip,.status-btn,.nav-btn,.segmented button,.today-row,
+.menu-row,.student-row,.warn-row,.switch-track{
+  transition:transform .2s var(--spring),opacity .15s}
+.segmented .seg-thumb{transition:transform .3s var(--spring),opacity .15s}
+.nav-pill{transition:transform .3s var(--spring),opacity .15s}
+.ring-prog{transition:none}
+.empty .big{filter:none}
+@media (hover:none),(pointer:coarse){
+  .topbar,.bottomnav,.popup-head,.toast,.counter-bar{
+    -webkit-backdrop-filter:none;backdrop-filter:none}
+  /* Opaque on touch: without blur, a translucent material lets
+     bold content ghost through the header/tab bar as it scrolls
+     underneath. Solid material, same colour, no bleed. */
+  :root{--material:#f9f9f9}
+  .toast{background:rgba(28,28,30,.97);box-shadow:0 4px 16px rgba(0,0,0,.18)}
+  .counter-bar{box-shadow:0 4px 16px rgba(0,0,0,.14)}
+  .modal{box-shadow:0 8px 28px rgba(0,0,0,.18)}
+}
+@media (prefers-color-scheme:dark) and (hover:none),
+       (prefers-color-scheme:dark) and (pointer:coarse){
+  :root{--material:rgba(28,28,30,.98)}
+  .toast{background:rgba(44,44,46,.96)}
+}
+html.apk .topbar,html.apk .bottomnav,html.apk .popup-head,
+html.apk .toast,html.apk .counter-bar{
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+html.apk{--material:#f9f9f9}
+@media (prefers-color-scheme:dark){ html.apk{--material:rgba(28,28,30,.98)} }
+/* No html.apk #splash hiding: the designed splash shows in the APK
+   too — the native launch screen stays plain matching background
+   (packaging), so this is the one visible splash. */
+
+/* Past lectures sort menu: icon top-right of the popup head, menu
+   drops below it over the list. Solid surface, no blur — cheap on
+   the phone WebView like the other floating things. */
+#popup-past-lectures .popup-head{position:relative;z-index:20}
+#popup-past-lectures .filter-details{margin-top:16px}
+.sort-wrap{position:relative;flex:none}
+.sort-btn{width:40px;height:40px;min-width:40px;min-height:40px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;color:var(--ink)}
+.sort-btn:active{background:var(--fill-strong)}
+@keyframes sortMenuIn{from{opacity:0;transform:translateY(-4px) scale(.98)}
+  to{opacity:1;transform:none}}
+.sort-menu{position:absolute;top:calc(100% + 8px);right:0;z-index:30;
+  min-width:196px;padding:6px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-5);
+  box-shadow:0 12px 36px rgba(0,0,0,.18);transform-origin:top right;
+  animation:sortMenuIn .18s var(--spring)}
+.sort-menu[hidden]{display:none}
+.sort-menu button{width:100%;display:flex;align-items:center;gap:10px;
+  min-height:44px;padding:10px 12px;border:0;background:none;
+  border-radius:var(--r-2);color:var(--ink);font-size:16px;text-align:left}
+.sort-menu button:active{background:var(--fill)}
+.sort-check{flex:none;width:20px;display:inline-flex;opacity:0}
+.sort-menu button[aria-checked="true"]{font-weight:600}
+.sort-menu button[aria-checked="true"] .sort-check{opacity:1}
+
+/* Every field one squircle: text, search, date, time, password,
+   select and textarea all take --r-3 from the radius scale, in
+   cards and sheets too — no flat hairline fields, no pill search,
+   no square corners. Inside a white surface (card, sheet, picker,
+   backfill, filter) the field sits on fill so its shape reads;
+   on the grouped background it stays white, search on fill. */
+input[type=text],input[type=email],input[type=date],input[type=time],
+input[type=search],input[type=password],input[type=tel],select,textarea,
+.semester-subtitle{border-radius:var(--r-3)}
+.card input[type=text],.card input[type=email],.card input[type=date],
+.card input[type=time],.card input[type=password],.card input[type=tel],
+.card select,.card textarea,
+.modal input[type=text],.modal input[type=email],.modal input[type=date],
+.modal input[type=time],.modal input[type=password],.modal input[type=tel],
+.modal select,.modal textarea,
+.more-options input[type=text],.more-options input[type=email],
+.more-options input[type=date],.more-options input[type=time],
+.more-options input[type=password],.more-options input[type=tel],
+.more-options select,.more-options textarea,
+#backfillPanel input[type=text],#backfillPanel input[type=date],
+#backfillPanel input[type=time],#backfillPanel select,
+.today-picker .subject-select,.card .subject-select{
+  background-color:var(--fill);border-bottom:0;border-radius:var(--r-3);
+  padding-left:14px}
+.card input[type=search],.modal input[type=search],
+.more-options input[type=search]{padding-left:38px}
+input[type=checkbox]{-webkit-appearance:none;appearance:none;position:relative;
+  border:2px solid var(--fill-strong);border-radius:var(--r-1);
+  background:var(--fill);cursor:pointer}
+input[type=checkbox]:checked{background:var(--ink);border-color:var(--ink)}
+input[type=checkbox]:checked::after{content:"";position:absolute;
+  left:6px;top:2px;width:5px;height:10px;
+  border:solid var(--bg);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+
+/* Export popup polish. The period presets are one segmented row —
+   Custom | This week | Full semester, three equal cells — not the
+   generic two-column chip grid that left Full semester spanning a
+   second row. Same fill track + white squircle thumb language as
+   the Instructor | Student segmented above it. */
+#popup-export .preset-row{display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));gap:0;
+  background:var(--fill);border-radius:var(--r-3);padding:3px;
+  margin:4px 0 14px}
+#popup-export .preset-row>.chip{grid-column:auto;width:100%;
+  height:100%;min-height:42px;padding:8px 4px;background:transparent;
+  border:0;border-radius:var(--r-2);box-shadow:none;color:var(--ink);
+  font-size:13.5px;font-weight:600;line-height:1.15}
+#popup-export .preset-row>.chip[aria-pressed=true]{
+  background:var(--surface);color:var(--ink);
+  box-shadow:0 1px 4px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.04)}
+@media (prefers-color-scheme:dark){
+  #popup-export .preset-row>.chip[aria-pressed=true]{background:#48484a}
+}
+/* Preset dates are shown, not blank: the fields carry the selected
+   preset's actual From–To while disabled (editable only under
+   Custom), so they must read as values, not greyed placeholders. */
+#popup-export input[type=date]:disabled{color:var(--ink);opacity:1;
+  -webkit-text-fill-color:var(--ink)}
+/* Download Excel is the primary action of both Export segments: a
+   filled squircle button, centred — it opts out of the flattened
+   hairline-row treatment other card actions get, which left it
+   reading as a heading. */
+#popup-export .card .btn.primary.block{display:flex;width:100%;
+  min-height:56px;margin-top:14px;padding:14px 18px;
+  background:var(--primary);color:var(--primary-ink);
+  border:0;border-bottom:0;border-radius:var(--r-4);box-shadow:none;
+  justify-content:center;align-items:center;gap:9px;text-align:center;
+  font-size:17px;font-weight:700}
+#popup-export .card .btn.primary.block:active{opacity:.75;
+  transform:scale(.99)}
+#popup-export .card .btn.primary.block svg{flex:none}
+/* Swipe between Instructor and Student: the incoming pane slides
+   in from the side the swipe came from (the segmented thumb glides
+   with it via the aria-pressed observer). */
+@keyframes exportPaneNext{from{opacity:.35;transform:translateX(36px)}
+  to{opacity:1;transform:none}}
+@keyframes exportPanePrev{from{opacity:.35;transform:translateX(-36px)}
+  to{opacity:1;transform:none}}
+#popup-export .export-pane-enter-next{
+  animation:exportPaneNext .28s var(--spring)}
+#popup-export .export-pane-enter-prev{
+  animation:exportPanePrev .28s var(--spring)}
+
+/* Undo / convert-back actions are standard filled squircle buttons,
+   centred at normal height, equal-sized in their row. They opt out
+   of the flattened hairline-row rules, whose height:100% + left
+   alignment left "Undo day off" as a huge empty outlined box with
+   its label in the top-left corner. Same treatment for banner
+   (notice) action buttons. */
+.undo-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;margin-top:12px}
+.undo-row>.btn,.card .undo-row>.btn{display:inline-flex;width:100%;height:auto;
+  min-height:52px;padding:12px 16px;background:var(--surface);
+  color:var(--ink);border:0;border-bottom:0;border-radius:var(--r-4);
+  box-shadow:none;justify-content:center;align-items:center;gap:8px;
+  text-align:center;font-size:16px;font-weight:600;line-height:1.25}
+.undo-row>.btn:only-child{grid-column:1/-1}
+.undo-row>.btn:active{opacity:.7;transform:scale(.99)}
+.dayoff-notice .undo-row>.btn{background:var(--surface);color:var(--ink);
+  border:0}
+.cancelled-notice .undo-row>.btn{background:var(--fill);color:var(--ink);
+  border:0}
+#undoCancelBtn{background:var(--primary);color:var(--primary-ink);border:0}
+.notice .btn,.card .notice .btn{display:inline-flex;height:auto;min-height:48px;
+  padding:10px 18px;background:var(--fill);color:var(--ink);border:0;
+  border-bottom:0;border-radius:var(--r-4);box-shadow:none;
+  justify-content:center;align-items:center;text-align:center;
+  font-weight:600}
+.notice .btn.primary{background:var(--primary);color:var(--primary-ink)}
+
+/* Large date title at rest: main's top padding clears the fixed
+   top bar AND the status-bar safe area even if the measured chrome
+   height was taken before the inset was known, and the date line
+   itself gets breathing room so its glyph tops never clip. */
+main{padding-top:calc(6px + var(--alerts-h) +
+    max(var(--chrome-top),calc(94px + env(safe-area-inset-top,0px))));
+  scroll-padding-top:calc(12px +
+    max(var(--chrome-top),calc(94px + env(safe-area-inset-top,0px))))}
+#setupCard .date-sticker{line-height:1.2;padding-top:6px;margin-top:2px}
+
+/* Long-press medical, smooth hold. The flicker was a stack: the
+   status button scaled .94 on :active then .88 under .pressing and
+   sprang back (overshoot) on release; the final transition layer
+   had dropped background from .student-row/.status-btn, so the
+   press highlight and the P->M colour snapped on/off instantly;
+   and the first M unhid the Medical stat, widening the stats row
+   until it wrapped and shoved the whole roster down. Now: no scale
+   anywhere on the row, backgrounds crossfade, a quiet progress
+   fill grows across the row for exactly the hold (120ms tap grace
+   + 380ms fill = the 500ms threshold) and fades out in place when
+   M fires or the hold cancels, and the Medical stat is always in
+   the header (0 included) so marking M moves nothing. */
+#rosterList .student-row,#rosterList .student-row *{
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
+  -webkit-tap-highlight-color:transparent}
+#rosterList .student-row{transition:background .18s ease}
+#rosterList .student-row>*{position:relative;z-index:1}
+#rosterList .student-row::before{content:"";position:absolute;inset:0;
+  z-index:0;background:var(--fill);opacity:0;
+  transform:scaleX(0);transform-origin:left center;pointer-events:none}
+#rosterList .student-row.pressing,
+#rosterList .student-row.press-fade,
+#rosterList .student-row.pressing:active,
+#rosterList .student-row.press-fade:active{background:transparent}
+#rosterList .student-row.pressing::before{opacity:1;
+  animation:holdFill .38s linear forwards}
+#rosterList .student-row.press-fade::before{opacity:0;
+  transition:opacity .25s ease;animation:holdFill .38s linear forwards;
+  animation-play-state:paused}
+@keyframes holdFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+#rosterList .student-row.pressing .status-btn{transform:none}
+#rosterList .status-btn{transition:background .18s ease,color .18s ease}
+#rosterList .status-btn:active{transform:none;box-shadow:none}
+/* All three counts fit beside the subject on a phone, always. */
+.lecture-head .stats.compact{gap:2px}
+.lecture-head .stats.compact .stat{padding:4px 10px 4px 0}
+.lecture-head .stats.compact .stat:last-child{padding-right:0}
+.lecture-head .stats.compact .stat span{margin-left:4px;font-size:14px}
+@media(prefers-reduced-motion:reduce){
+  #rosterList .student-row.pressing::before{animation:none;transform:scaleX(1)}
+}
+
+/* Context-aware compact roster filters. Marking now: one 36px chip
+   row — All | Absent | Medical (Present hidden by
+   syncRosterFilterChips; All already shows them). Reviewing a
+   finished/past lecture adds Present back. Chips carry live counts,
+   fill the row when they fit, and scroll sideways as one row when
+   they don't (history on a phone) instead of the old two-column
+   giant grid that pushed the roster a third of a screen down.
+   The row only claims horizontal pans when it can actually scroll,
+   so tab swipe still starts on the chips while marking. */
+#rosterSearchField{position:relative;margin-bottom:0}
+#rosterSearchField label{position:absolute;width:1px;height:1px;
+  overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#rosterFilter{display:flex;flex-wrap:nowrap;gap:6px;margin:8px 0 12px;
+  padding:2px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+#rosterFilter::-webkit-scrollbar{display:none}
+#rosterFilter>.chip{flex:1 0 auto;width:auto;height:auto;min-height:36px;
+  padding:6px 10px;font-size:14px;line-height:1.2;white-space:nowrap;
+  grid-column:auto;border-radius:var(--r-3)}
+#rosterFilter>.chip[hidden]{display:none}
+#rosterFilter .chip-count{font-size:12.5px;font-weight:600;
+  color:var(--muted);font-variant-numeric:tabular-nums}
+#rosterFilter>.chip[aria-pressed=true] .chip-count{color:inherit;opacity:.6}
+#rosterFilter.can-scroll,#rosterFilter.can-scroll *{touch-action:pan-x pan-y}
+/* Review carries five chips: slightly tighter so the last chip
+   shows enough of itself at the edge to read as scrollable. */
+#rosterFilter[data-context=review]{gap:5px}
+#rosterFilter[data-context=review]>.chip{padding:6px 8px;font-size:13.5px}
+
+/* Header never ghosts: the top bar is opaque page background at rest
+   and scrolled alike, so lecture meta/Edit and "Mark all present"
+   can never bleed through it or sit half-clipped behind translucent
+   material while the roster scrolls under it. */
+.topbar{background:var(--bg)}
+.topbar.scrolled{background:var(--bg);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+@media print{.topbar{background:#ffffff}}
+
+/* Subject picker sheet (Other subject / backfill). The closed
+   Other-subject picker is ONE row — subject bold with the
+   instructor as a grey subtitle under it in the same row and
+   chevrons at the right; it only ever offers subjects with no
+   held or cancelled lecture today, so it carries no marked pin.
+   The backfill picker lists every subject; no Marked label or
+   pin anywhere — Cancelled alone stays plain secondary text.
+   Selected is a different signal entirely: filled ink radio with a
+   white check on a filled row. */
+.subject-picker-btn{display:flex;align-items:center;gap:8px;width:100%;
+  text-align:left;background:transparent;border:0;color:var(--ink);
+  font-size:17px;min-height:54px;padding:12px 0;
+  border-bottom:1px solid var(--line)}
+.subject-picker-btn:active{opacity:.55}
+.subject-picker-btn:disabled{opacity:.45}
+.spb-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.spb-main{flex:1;min-width:0}
+.spb-name{display:block;font-size:17px;font-weight:700;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spb-sub{display:block;font-size:15px;color:var(--muted);margin-top:1px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spb-sub:empty{display:none}
+.spb-chev{flex:none;display:inline-flex;color:var(--muted)}
+#backfillPanel .subject-picker-btn{background:var(--fill);border-bottom:0;
+  border-radius:var(--r-3);padding:12px 14px;min-height:50px}
+.pick-sub-date{color:var(--muted);font-size:14px;margin-top:2px}
+.pick-list{margin:10px -6px 0}
+.pick-row{display:flex;align-items:center;gap:12px;width:100%;
+  text-align:left;background:none;border:0;color:var(--ink);
+  padding:10px 6px;min-height:56px;position:relative;
+  border-radius:var(--r-3)}
+.pick-row::after{content:"";position:absolute;left:6px;right:6px;
+  bottom:0;height:1px;background:var(--line)}
+.pick-row:last-child::after{display:none}
+.pick-row:active{background:var(--press)}
+.pick-row[aria-checked=true]{background:var(--fill)}
+.pick-main{flex:1;min-width:0}
+.pick-name{display:block;font-size:17px;font-weight:600;
+  overflow-wrap:anywhere;line-height:1.25}
+.pick-sub{display:block;font-size:14px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-state{flex:none;display:inline-flex;align-items:center;gap:4px;
+  font-size:13px;font-weight:600;color:var(--muted);white-space:nowrap}
+.pick-state svg{width:16px;height:16px;flex:none}
+.pick-state.is-marked{color:var(--present)}
+.pick-state.is-cancelled{color:var(--muted)}
+/* Closed backfill selector state: bare glyph + words, no box.
+   (Other subject never shows this — recorded subjects are
+   excluded from it entirely.) */
+.pick-state.spb-state{max-width:58%;white-space:nowrap;margin-left:auto}
+.row-action.secondary{font-size:15px;font-weight:600;color:var(--muted);
+  border-top:1px solid var(--line);min-height:50px}
+.pick-radio{flex:none;width:24px;height:24px;border-radius:50%;
+  border:2px solid var(--fill-strong);display:inline-flex;
+  align-items:center;justify-content:center;color:transparent}
+.pick-radio svg{width:13px;height:13px}
+.pick-row[aria-checked=true] .pick-radio{background:var(--ink);
+  border-color:var(--ink);color:var(--bg)}
+.pick-cancel-btn{width:100%;min-height:50px;margin-top:12px;
+  background:var(--fill);border:0;border-radius:var(--r-3);
+  color:var(--ink);font-size:16px;font-weight:600}
+.pick-cancel-btn:active{opacity:.6}
+
+/* Cancelled lecture, clean: chip inline under the meta line at the
+   card's own left edge (no nested notice box indenting it, nothing
+   overlapping), then ONE normal-height primary action. Undo lives
+   on the toast and on Today; converting back here preserves saved
+   marks, so a second "Undo cancellation" beside it was the same
+   outcome twice. The counter bar hides in this state — the chip is
+   the status, and a green "Cancelled" count bar was wrong. */
+.cancelled-state{margin-top:14px}
+.cancelled-state .cancelled-badge{display:inline-flex;align-items:center;
+  min-height:28px;padding:4px 10px}
+#convertHeldBtn{display:flex;width:100%;min-height:54px;margin-top:14px;
+  background:var(--primary);color:var(--primary-ink);border:0;
+  border-bottom:0;border-radius:var(--r-4);box-shadow:none;
+  align-items:center;justify-content:center;text-align:center;
+  font-size:17px;font-weight:700;padding:12px 16px}
+#convertHeldBtn:active{opacity:.75;transform:scale(.99)}
+.counter-bar .counter-p.is-cancelled{color:var(--muted)}
+
+/* ================================================================
+   Seamless chrome + custom pickers (design-language pass).
+   No header bar, no capsule, no pill, no box — ever. At rest the
+   large title (the date itself on Today, the tab name elsewhere),
+   the small semester line and the bare ? glyph live directly on
+   the page background. On scroll the SAME title shrinks in place
+   to small plain text and the ? shrinks with it; nothing shaped
+   ever appears behind either. The only protection is an
+   invisible background-matched fade behind the header row that
+   fades in with the collapse, so scrolling content dissolves
+   under the text instead of striking through it — no boundary,
+   no container, nothing to see. Popup heads keep their own
+   matching fade (below).
+   ================================================================ */
+.topbar{background:transparent;border-bottom:0;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+.topbar.scrolled{background:transparent;border-bottom-color:transparent;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+.topbar::before{content:"";position:absolute;left:0;right:0;top:0;
+  /* Only behind the collapsed title row — never a band over the
+     content below it (a tall fade smeared across the black hero
+     and hid its meta). */
+  height:calc(74px + env(safe-area-inset-top,0px));pointer-events:none;
+  opacity:var(--collapse);
+  background:linear-gradient(to bottom,var(--bg) 0,
+    var(--bg) calc(100% - 24px),transparent 100%)}
+.app-title{width:auto;max-width:none;padding:0;margin:0;
+  background:transparent;border:0;border-radius:0;box-shadow:none;
+  transform-origin:left bottom}
+/* Today's large title is the date — one title, never a small
+   "Today" above a large date. */
+.app-title.is-date{font-size:28px;line-height:1.18}
+.semester-subtitle{background:transparent;border:0;box-shadow:none}
+.topbar-inner{position:relative}
+.topbar-inner{transform:translateY(calc(-12px*var(--collapse)))}
+.topbar .help-btn{transform:scale(calc(1 - .18*var(--collapse)));
+  transform-origin:top right;
+  background:transparent;border:0;border-radius:0;box-shadow:none}
+.topbar.collapsed .semester-subtitle{pointer-events:none}
+/* Roll the header fully clear when chrome hides. */
+body.chrome-hidden .topbar{transform:translateY(calc(-100% - 36px))}
+body.chrome-hidden .bottomnav{transform:translateY(calc(100% + 36px))}
+@media(max-width:919px){
+  html.embedded body.chrome-hidden .bottomnav{
+    transform:translateY(calc(100% + var(--bottom-pad) + 132px))}
+}
+@media(min-width:920px){
+  body.chrome-hidden .topbar{transform:translateY(calc(-100% - 36px))}
+  body.chrome-hidden .bottomnav{transform:translateX(calc(-100% - 8px))}
+  .bottomnav{background:transparent;border-right:0;
+    -webkit-backdrop-filter:none;backdrop-filter:none}
+  .bottomnav::before{display:none}
+}
+
+/* Popup head: back + title on the page background, body content
+   fades under it. (Popups sit on the grouped background, never
+   over a filled hero, so the fade has nothing to smear.) */
+.popup-head{position:relative;z-index:3;background:transparent;
+  border-bottom:0;box-shadow:none;margin-bottom:-20px;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+.popup-head::before{content:"";position:absolute;left:0;right:0;top:0;
+  height:calc(100% + 20px);pointer-events:none;
+  background:linear-gradient(to bottom,var(--bg) 0,
+    var(--bg) calc(100% - 20px),transparent 100%)}
+.popup-head-inner{position:relative}
+.popup-body{padding-top:40px}
+#popup-past-lectures .popup-body{padding-top:24px}
+
+/* Tab bar: no top border, no material rectangle — icons sit on
+   the page background and content fades out beneath them. */
+.bottomnav{background:transparent;border-top:0;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+.bottomnav::before{content:"";position:absolute;left:0;right:0;bottom:0;
+  height:calc(100% + 26px);pointer-events:none;
+  background:linear-gradient(to bottom,transparent 0,var(--bg) 26px)}
+.bottomnav-inner{position:relative}
+@media print{
+  .popup-head::before,.bottomnav::before{display:none}
+  .app-title{background:transparent;border:0;box-shadow:none}
+  .topbar::before{display:none}
+  .topbar .help-btn{background:transparent;box-shadow:none}
+  .popup-head{margin-bottom:0}
+}
+
+/* --- picker fields: one squircle, same shape as every field --- */
+.picker-field{display:flex;align-items:center;gap:8px;width:100%;
+  min-height:50px;padding:12px 14px;border:0;border-radius:var(--r-3);
+  background:var(--surface);color:var(--ink);font-size:17px;
+  text-align:left;box-shadow:none;cursor:pointer}
+.card .picker-field,.modal .picker-field,.more-options .picker-field,
+#backfillPanel .picker-field{background:var(--fill)}
+.picker-field:active{opacity:.65}
+.picker-field:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ink)}
+.picker-field[aria-invalid="true"]{box-shadow:0 0 0 2px var(--absent)}
+/* Disabled picker fields (export preset dates) still read as
+   values, but muted with a dimmed chevron so they never look
+   tappable while a preset controls them. */
+.picker-field:disabled{opacity:1;color:var(--muted);cursor:default}
+.picker-field:disabled .pf-chev{opacity:.25}
+fieldset:disabled .picker-field{color:var(--muted)}
+fieldset:disabled .picker-field .pf-chev{opacity:.25}
+.pf-value{flex:1;min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.pf-value.pf-placeholder{color:var(--muted)}
+.pf-chev{flex:none;display:inline-flex;color:var(--muted)}
+/* Semester subtitle: plain non-tappable text on every tab.
+   No chevron, no picker, no tap target. */
+.semester-subtitle.archived{color:var(--muted)}
+
+/* --- picker sheet: same sheet language as the modal/subject
+   picker, one layer above so it can open inside a form --- */
+.picker-backdrop{position:fixed;inset:0;z-index:180;
+  background:rgba(0,0,0,0);display:flex;align-items:flex-end;
+  justify-content:center;
+  padding:10px 10px calc(10px + var(--bottom-pad));
+  transition:background .25s ease}
+.picker-backdrop[hidden]{display:none}
+.picker-backdrop.open{background:rgba(0,0,0,.4)}
+html.embedded .picker-backdrop{
+  padding-bottom:calc(10px + var(--bottom-pad) + 96px)}
+.picker-sheet{background:var(--surface);color:var(--ink);width:100%;
+  max-width:560px;max-height:100%;overflow-y:auto;
+  overscroll-behavior:contain;border-radius:var(--r-6);
+  box-shadow:0 12px 40px rgba(0,0,0,.22);padding:26px 20px 20px;
+  position:relative;transform:translateY(48px);opacity:.4;
+  transition:transform .35s var(--spring),opacity .25s ease}
+.picker-backdrop.open .picker-sheet{transform:none;opacity:1}
+@media(min-width:640px){
+  .picker-backdrop{align-items:center;padding:20px}
+  html.embedded .picker-backdrop{padding-bottom:20px}
+}
+.picker-grabber{position:absolute;top:8px;left:50%;
+  transform:translateX(-50%);width:36px;height:5px;border-radius:3px;
+  background:var(--fill-strong)}
+.picker-title{font-size:20px;font-weight:700;letter-spacing:-.02em}
+.picker-sub{font-size:14px;color:var(--muted);margin-top:2px}
+.picker-search{margin-top:14px}
+.picker-search input{width:100%}
+.picker-list{max-height:min(52vh,460px);overflow-y:auto;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.picker-group{font-size:13px;font-weight:600;text-transform:uppercase;
+  letter-spacing:.05em;color:var(--muted);margin:16px 6px 2px}
+.picker-empty{color:var(--muted);padding:18px 6px;font-size:15px}
+.picker-actions{display:grid;grid-auto-flow:column;
+  grid-auto-columns:1fr;gap:10px;margin-top:16px}
+.picker-btn{min-height:50px;padding:12px 10px;background:var(--fill);
+  border:0;border-radius:var(--r-3);color:var(--ink);font-size:16px;
+  font-weight:600}
+.picker-btn:active{opacity:.65}
+.picker-btn.is-primary{background:var(--primary);color:var(--primary-ink);
+  font-weight:700}
+
+/* --- calendar --- */
+.cal-head{display:flex;align-items:center;gap:8px;margin-top:10px}
+.cal-month{flex:1;text-align:center;font-size:17px;font-weight:700;
+  letter-spacing:-.01em}
+.cal-nav{width:40px;height:40px;min-width:40px;border:0;
+  border-radius:var(--r-3);background:var(--fill);color:var(--ink);
+  display:inline-flex;align-items:center;justify-content:center}
+.cal-nav:active{opacity:.6}
+.cal-week{display:grid;grid-template-columns:repeat(7,1fr);
+  margin-top:8px;text-align:center;font-size:12px;font-weight:600;
+  color:var(--muted)}
+.cal-week span{padding:4px 0}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;
+  touch-action:pan-y}
+.cal-day{min-height:44px;border:0;background:transparent;color:var(--ink);
+  border-radius:var(--r-3);font-size:16px;font-weight:500;
+  font-variant-numeric:tabular-nums;position:relative}
+.cal-day:active{background:var(--press)}
+.cal-day.is-outside{color:var(--muted);opacity:.45}
+.cal-day.is-in-range{background:var(--fill);border-radius:0}
+.cal-day.is-range-end{background:var(--fill-strong);font-weight:700}
+.cal-day.is-today{font-weight:800}
+.cal-day.is-today::after{content:"";position:absolute;left:50%;bottom:5px;
+  width:5px;height:5px;border-radius:50%;background:var(--ink);
+  transform:translateX(-50%)}
+.cal-day.is-selected{background:var(--ink);color:var(--bg);font-weight:700}
+.cal-day.is-selected.is-today::after{background:var(--bg)}
+
+/* --- time wheels --- */
+.wheels{position:relative;display:flex;align-items:stretch;
+  justify-content:center;gap:2px;margin-top:14px}
+.wheel-band{position:absolute;left:8px;right:8px;top:80px;height:40px;
+  background:var(--fill);border-radius:var(--r-3);pointer-events:none}
+.wheel-col{flex:1;max-width:110px;position:relative}
+.wheel{height:200px;overflow-y:auto;scroll-snap-type:y mandatory;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;touch-action:pan-y}
+.wheel::-webkit-scrollbar{display:none}
+.wheel:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;
+  border-radius:var(--r-3)}
+.wheel-pad{height:80px}
+.wheel-item{display:flex;align-items:center;justify-content:center;
+  width:100%;height:40px;border:0;background:transparent;color:var(--ink);
+  font-size:20px;font-weight:500;font-variant-numeric:tabular-nums;
+  scroll-snap-align:center;padding:0}
+.wheel-item.is-selected{font-weight:700}
+.wheel-sep{display:flex;align-items:center;height:200px;
+  font-size:20px;font-weight:700;color:var(--muted)}
+.about-diagnostics{margin-top:18px;background:none;border:0;
+  color:var(--muted);font-size:14px;font-weight:600;padding:10px 14px;
+  min-height:44px}
+.about-diagnostics:active{opacity:.55}
+.unsupported-body{background:#f2f2f7;color:#000000;margin:0;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.unsupported{max-width:420px;margin:0 auto;padding:64px 28px 40px;
+  text-align:center}
+.unsupported-icon{width:92px;height:92px;border-radius:26px;
+  background:#000000;color:#ffffff;display:flex;align-items:center;
+  justify-content:center;margin:0 auto}
+.unsupported h1{font-size:26px;font-weight:700;letter-spacing:-.02em;
+  margin:26px 0 12px;line-height:1.2}
+.unsupported p{font-size:16px;line-height:1.5;color:#3a3a3c;margin:0 0 12px}
+.unsupported-safe{font-weight:600;color:#000000}
+.unsupported-missing{font-size:13px;color:#6d6d72}
+@media (prefers-color-scheme:dark){
+  .unsupported-body{background:#000000;color:#ffffff}
+  .unsupported p{color:#c7c7cc}
+  .unsupported-safe{color:#ffffff}
+  .unsupported-missing{color:#98989f}
+}
+@media(prefers-reduced-motion:reduce){
+  .picker-backdrop,.picker-sheet{transition:none}
+  .picker-sheet{transform:none;opacity:1}
+}
+
+/* ================================================================
+   Obvious actions. The flatten layer above turned modal/card
+   buttons into bare bold text rows — Save status / Add medical
+   leave / Close read as headings and took 15 seconds to find.
+   Every modal, popup and form action is now an unmistakable
+   button: primary filled ink squircle (full-width or equal grid
+   cells), secondary grey filled, destructive red text on grey,
+   disabled visibly disabled. Bare text survives only where it
+   is not an action button: navigation list rows with chevrons
+   (menu/today/row-action), the section-head + Add header action,
+   and icon-only row buttons, which get a grey squircle so the
+   tap target reads. Field labels are small grey secondary text,
+   never competing headings.
+   ================================================================ */
+.modal .actions,.card .btn-grid,.card .roster-actions,
+.clash-warning .actions,.warn-prompt .wp-actions,.undo-row{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-auto-rows:1fr;gap:10px;align-items:stretch}
+.sheet-actions{display:grid;grid-template-columns:1fr;gap:10px}
+.modal .actions>.btn,.sheet-actions>.btn,.card .btn-grid>.btn,
+.card .roster-actions>.btn,.clash-warning .actions>.btn,
+.warn-prompt .wp-actions>.btn,.undo-row>.btn{
+  display:flex;width:100%;height:100%;min-height:52px;
+  padding:12px 14px;border:0;border-bottom:0;border-radius:var(--r-4);
+  background:var(--fill);color:var(--ink);font-size:16px;font-weight:600;
+  text-align:center;justify-content:center;align-items:center;gap:8px;
+  white-space:normal;overflow-wrap:anywhere}
+.modal .actions>.btn:only-child,.card .btn-grid>.btn:only-child,
+.undo-row>.btn:only-child,
+.modal .actions>.btn:last-child:nth-child(odd):not(:only-child),
+.card .btn-grid>.btn:last-child:nth-child(odd):not(:only-child){
+  grid-column:1/-1}
+.modal .actions>.btn[hidden]+.btn{grid-column:1/-1}
+.sheet-actions>.btn{justify-content:flex-start;text-align:left}
+.modal .btn.primary,.card .btn.primary,.btn.primary{
+  background:var(--primary);color:var(--primary-ink);font-weight:700}
+.modal .btn.soft,.modal .btn.blue,.card .btn.soft,.card .btn.blue{
+  background:var(--fill);color:var(--ink)}
+.modal .btn.danger,.modal .btn.cancel,.card .btn.danger,
+.card .btn.cancel{background:var(--fill);color:var(--absent)}
+.modal .btn.block,.card .btn.block{
+  display:flex;width:100%;min-height:52px;padding:12px 16px;
+  border:0;border-bottom:0;border-radius:var(--r-4);
+  background:var(--fill);color:var(--ink);font-weight:600;
+  justify-content:center;text-align:center}
+.modal .btn.primary.block,.card .btn.primary.block{
+  background:var(--primary);color:var(--primary-ink);font-weight:700}
+.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.btn.primary:disabled{background:var(--fill-strong);color:var(--muted);
+  opacity:1}
+.btn.icon-only,.btn.soft.icon-only{background:var(--fill);
+  border-radius:var(--r-3);min-width:44px;min-height:44px}
+.btn.danger.icon-only{background:var(--absent-bg);color:var(--absent)}
+.empty .btn.primary,.steps .btn.primary{
+  background:var(--primary);color:var(--primary-ink);font-weight:700;
+  border-radius:var(--r-3);padding:10px 18px}
+.steps .btn.soft{background:var(--fill);color:var(--ink);
+  border-radius:var(--r-3);padding:10px 18px}
+.link-btn{background:var(--fill);color:var(--ink);font-weight:600;
+  text-decoration:none;border-radius:var(--r-3);min-height:44px;
+  padding:8px 14px;display:inline-flex;align-items:center}
+.export-counts .link-btn{min-height:36px;padding:4px 12px}
+.modal .actions.sticky-actions{position:sticky;bottom:-22px;z-index:2;
+  background:var(--surface);padding:10px 0 4px;margin-top:14px}
+.modal .field,.popup-page .field{margin-bottom:12px}
+.modal .field label,.popup-page .field label,.card .field label{
+  font-size:12px;font-weight:600;letter-spacing:.05em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+.modal .field label .muted{text-transform:none;letter-spacing:0}
+.modal .picker-field,.modal input[type=text],.modal input[type=email],
+.modal input[type=date],.modal input[type=time],
+.modal input[type=password],.modal input[type=tel],.modal select{
+  min-height:48px;padding-top:10px;padding-bottom:10px}
+.modal .grid2.med-range{grid-template-columns:1fr 1fr;gap:10px}
+.modal h3{font-size:17px;font-weight:700}
+
+/* ================================================================
+   Apple system dark audit. Tokens above carry most surfaces;
+   this block fixes the ones that inverted or tinted instead:
+   the Today hero was a harsh white card (now secondary grouped
+   #1C1C1E with a white primary CTA; defect 135: tertiary
+   #2C2C2E is never a whole hero/nav/sheet slab), toast/counter used a
+   blue-grey material (now rgba(28,28,30,.98), no border), and
+   segmented thumbs / chevrons / placeholders sit on the Apple
+   fill and label scales. Grouped background stays #000000,
+   cards/lists/modals/pickers secondary grouped #1C1C1E,
+   popups on black with the header fade from black, primary
+   white-on-black-text, selected nav pill white/black (floating
+   block below), present #30D158, absent #FF453A, warning
+   orange #FF9F0A. The app icon stays the original black
+   squircle with white clipboard-check in both themes (splash,
+   About, unsupported). Splash stays #000000 with the white bar.
+   ================================================================ */
+@media (prefers-color-scheme:dark){
+  .big-mark.hero{background:#1c1c1e;color:#ffffff}
+  .hero-label{color:rgba(235,235,245,.60);opacity:1}
+  .hero-sub{color:rgba(235,235,245,.60);opacity:1}
+  .hero-cta{background:#ffffff;color:#000000}
+  .card,.list,.menu-list,.roster,.today-stats,.today-picker,
+  #quickLinks,#backfillPanel,.modal,.picker-sheet,.notice,
+  .clash-warning,.warn-prompt{background:#1c1c1e}
+  .popup-page{background:#000000}
+  .toast{background:rgba(44,44,46,.98);color:#ffffff}
+  .counter-bar{background:rgba(28,28,30,.98);border:0;color:#ffffff}
+  .segmented{background:rgba(120,120,128,.24)}
+  .segmented .seg-thumb,
+  .segmented:not(.seg-ready) button[aria-pressed=true],
+  #popup-export .preset-row>.chip[aria-pressed=true]{background:#636366}
+  .chip{background:rgba(120,120,128,.24);color:#ffffff}
+  .chip[aria-pressed=true]{background:#ffffff;color:#000000}
+  .picker-field,.card input,.modal input,.card textarea,
+  .modal textarea,input[type=search]{
+    background-color:rgba(120,120,128,.24)}
+  input::placeholder,textarea::placeholder{
+    color:rgba(235,235,245,.30)}
+  .pf-placeholder{color:rgba(235,235,245,.30)}
+  .menu-chev,.sr-chev{color:rgba(235,235,245,.30)}
+  .btn.primary:disabled{background:rgba(120,120,128,.36);
+    color:rgba(235,235,245,.60)}
+  .cal-day.is-selected{background:#ffffff;color:#000000}
+  .cal-day.is-today::after{background:#ffffff}
+  .cal-day.is-selected.is-today::after{background:#000000}
+  .wheel-band{background:rgba(120,120,128,.24)}
+  .unsupported p{color:rgba(235,235,245,.60)}
+  .unsupported-missing{color:rgba(235,235,245,.30)}
+}
+
+/* ================================================================
+   Floating tab bar — PREVIEW TRIAL, one revertible block.
+   Delete this whole block to return to the seamless docked bar
+   above; nothing else depends on it (the counter/toast offsets
+   here only exist to clear the capsule). Phone widths only: the
+   >=920px sidebar is untouched. Capsule inset 16px, 64px tall,
+   bottom = safe-area + 10px, SOLID material with a subtle
+   shadow and NO border/hairline/fade rectangle — translucent
+   material without blur lets names/rolls/icons ghost through
+   the capsule as the list scrolls under it. Selected tab is
+   the black pill (white pill in dark mode) carrying icon+label,
+   constrained to 48px tall inside the 64px capsule (8px inset
+   top/bottom) so it never reads as a tall oval; inactive tabs
+   stay grey, all four tabs equal width. No backdrop blur
+   anywhere here — touch/APK pay for blur, solid reads the same.
+   Layering is unchanged: counter 45 < nav 60 < popup 100 <
+   modal 110 < toast 140 < picker 180.
+   ================================================================ */
+@media(max-width:919px){
+  .bottomnav{
+    left:16px;right:16px;max-width:600px;margin:0 auto;
+    bottom:calc(10px + var(--bottom-pad));
+    height:64px;padding:0;border:0;border-radius:var(--r-6);
+    background:#f9f9f9;
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+    box-shadow:0 10px 32px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.08);
+  }
+  .bottomnav::before{display:none}
+  .bottomnav-inner{height:64px;max-width:none;padding:8px 6px;gap:2px;
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+    align-items:center}
+  .nav-btn{
+    min-height:48px;height:48px;max-height:48px;width:100%;min-width:0;
+    padding:3px 2px;gap:1px;
+    border:0;border-radius:18px;font-size:10px;font-weight:500;
+    color:#8e8e93;background:transparent;
+    transition:background .25s var(--spring),color .25s,
+      transform .2s var(--spring);
+  }
+  .nav-btn .ic svg{width:22px;height:22px;stroke-width:1.8}
+  .nav-btn .nav-label{line-height:1.1}
+  .nav-btn[aria-current=page]{
+    background:var(--ink);color:var(--bg);font-weight:600;box-shadow:none}
+  .nav-btn[aria-current=page]::before{display:none}
+  .nav-btn[aria-current=page] .ic,
+  .nav-btn[aria-current=page] .nav-label{color:var(--bg)}
+  .nav-btn[aria-current=page] .ic svg{stroke:var(--bg);stroke-width:2.1}
+  .nav-btn:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+  .nav-badge{top:2px}
+  /* Embedded preview: capsule clears the host's own bottom bar,
+     same 96px reservation the docked bar used, plus the 10px. */
+  html.embedded .bottomnav{bottom:calc(var(--bottom-pad) + 106px)}
+  /* Auto-hide roll: travel past the capsule's own height, its
+     bottom gap and its shadow, in both contexts. */
+  body.chrome-hidden .bottomnav{
+    transform:translateY(calc(100% + var(--bottom-pad) + 34px))}
+  html.embedded body.chrome-hidden .bottomnav{
+    transform:translateY(calc(100% + var(--bottom-pad) + 132px))}
+  /* Roster counter floats above the capsule with a clear gap
+     (its bottom edge lands 16px above the capsule's top edge),
+     same 16px side insets, no border. Chrome-hidden drops it to
+     the capsule's old spot via the existing transform rule. */
+  .counter-bar{
+    width:min(600px,calc(100vw - 32px));border:0;
+    transform:translate(-50%,calc(-1 * (var(--chrome-bottom) + 18px)));
+    box-shadow:0 8px 28px rgba(0,0,0,.14);
+  }
+  body.chrome-hidden .counter-bar{transform:translate(-50%,0)}
+  /* Toasts clear capsule, then counter while it shows. */
+  .toast{bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 24px)}
+  body.counter-visible .toast{
+    bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 82px)}
+  body.chrome-hidden .toast{bottom:calc(14px + var(--bottom-pad))}
+  body.chrome-hidden.counter-visible .toast{
+    bottom:calc(70px + var(--bottom-pad))}
+  html.embedded .toast{
+    bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 120px)}
+  html.embedded body.counter-visible .toast{
+    bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 178px)}
+  html.embedded body.chrome-hidden .toast{
+    bottom:calc(var(--bottom-pad) + 110px)}
+  html.embedded body.chrome-hidden.counter-visible .toast{
+    bottom:calc(var(--bottom-pad) + 162px)}
+  /* Scroll-end clearance: last rows rest above the capsule. */
+  main{scroll-padding-bottom:calc(var(--chrome-bottom) +
+    var(--bottom-pad) + 40px)}
+}
+@media(max-width:919px) and (prefers-color-scheme:dark){
+  .bottomnav{background:rgba(28,28,30,.98);
+    box-shadow:0 10px 32px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.35)}
+  .counter-bar{box-shadow:0 8px 28px rgba(0,0,0,.45)}
+}
+@media print{ .bottomnav{display:none} }
+
+/* ================================================================
+   Subjects: compact Apple inset rows. Left: subject bold +
+   instructor grey, one line each. Right: the stats value
+   (lectures held, class % under it) right-aligned — lecture
+   counts belong in stats, never wrapped into the instructor
+   subtitle. Tapping the row/stats opens the subject stats
+   sheet; there is no mystery chart+% button. Slot chips are
+   compact and single-line (the meridiem is merged in the label,
+   "Mon 9:00–10:00 AM", so AM can never wrap alone), and
+   "+ Slot" is the same chip whether slots exist or not.
+   Edit/remove are quiet 40px squircles — remove is a red icon
+   on grey fill, not a pink block; its confirm is unchanged.
+   ================================================================ */
+#popup-subjects .section-head{margin:-28px 0 8px}
+#popup-subjects .section-head .btn.primary{font-weight:700;
+  min-height:44px;padding:8px 2px}
+.subject-item{display:block;padding:12px 16px}
+.subject-top{display:flex;align-items:center;gap:8px}
+.subject-open{flex:1;min-width:0;display:flex;align-items:center;
+  gap:10px;text-align:left;background:none;border:0;color:var(--ink);
+  padding:2px 0;min-height:48px}
+.subject-open:active{opacity:.55}
+.subject-text{flex:1;min-width:0}
+.subject-name{display:block;font-size:17px;font-weight:700;
+  line-height:1.25;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.subject-instructor{display:block;font-size:15px;color:var(--muted);
+  margin-top:1px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.subject-stats{flex:none;text-align:right}
+.subject-lectures{display:block;font-size:14px;font-weight:600;
+  color:var(--muted);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.subject-pct{display:block;font-size:14px;font-weight:600;
+  color:var(--muted);margin-top:1px;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.subject-pct.is-red{color:var(--absent)}
+.subject-chev{flex:none;color:#c7c7cc;font-size:20px;font-weight:600;
+  line-height:1}
+@media (prefers-color-scheme:dark){.subject-chev{color:#8e8e93}}
+.subject-actions{gap:8px;align-items:center}
+.subject-actions .btn.icon-only{width:40px!important;min-width:40px;
+  height:40px;min-height:40px;padding:0;border-radius:var(--r-3)}
+.subject-actions .btn.danger.icon-only{background:var(--fill);
+  color:var(--absent)}
+.subject-slots{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip.slot-chip{display:inline-flex;align-items:center;max-width:100%;
+  min-height:38px;padding:7px 12px;font-size:14px;font-weight:600;
+  white-space:nowrap;border-radius:var(--r-2)}
+.slot-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subject-stats-rows{margin:6px 0 14px}
+.subject-stats-rows .dr-value.is-red{color:var(--absent)}
+
+/* ================================================================
+   Perf pass: splash stutter + heavy tab swipe (device report).
+   Splash: the icon is completely static from the first frame —
+   it used to run a scale/translate entrance that boot-hold
+   suppressed, so the animation only started when boot revealed
+   the app behind the splash: one visible stutter, every cold
+   start. The bar is a compositor-only scaleX keyframe animation
+   (it was width, rewritten every rAF, so every boot long-task
+   froze it); it is exempt from boot-hold/resume-hold suppression
+   so it runs from first paint even while JS init is busy.
+   Swipe: adjacent tabs are pre-rendered (content only, while
+   display:none) during idle time; the single active page follows
+   the finger with resisted translate3d, and while a swipe is
+   active the expensive paint is off: shadows, backdrop blur,
+   view entrance/stagger animations. Nothing here changes the
+   resting look — every rule is scoped to the gesture.
+   ================================================================ */
+#splash{contain:layout paint style;will-change:opacity}
+.splash-icon{animation:none!important;transform:none;opacity:1}
+.splash-bar-fill{width:100%;transform:scaleX(0);transform-origin:left center;
+  will-change:transform;transition:none;
+  animation:splashBarFill 1.05s cubic-bezier(.22,.61,.36,1) both}
+@keyframes splashBarFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+html.boot-hold #splash .splash-bar-fill,
+html.resume-hold #splash .splash-bar-fill{
+  animation:splashBarFill 1.05s cubic-bezier(.22,.61,.36,1) both!important}
+html.boot-hold #splash,html.resume-hold #splash{
+  transition:opacity .16s ease!important}
+@media(prefers-reduced-motion:reduce){
+  html.boot-hold #splash .splash-bar-fill,
+  html.resume-hold #splash .splash-bar-fill,
+  .splash-bar-fill{animation:none!important;transform:scaleX(1)}
+}
+/* Swipe drag: the single active page is its own composited layer,
+   transform-only. No warm mount / second page exists (final block). */
+main.swipe-dragging .view.active{will-change:transform}
+body.swipe-active .bottomnav::before{visibility:hidden}
+body.swipe-active .app-title,
+body.swipe-active .topbar .help-btn{box-shadow:none}
+body.swipe-active .bottomnav,body.swipe-active .counter-bar{
+  box-shadow:none}
+body.swipe-active .topbar,body.swipe-active .bottomnav,
+body.swipe-active .counter-bar,body.swipe-active .toast{
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.swipe-active main .view,
+body.swipe-active main .view .card,
+body.swipe-active main .view .list-item,
+body.swipe-active main .view .menu-row,
+body.swipe-active main .view .student-row,
+body.swipe-active main .view .steps li,
+body.swipe-active main .view .suggestion{animation:none!important}
+body.swipe-active main .view .student-row,
+body.swipe-active main .view .list-item,
+body.swipe-active main .view .menu-row{content-visibility:visible}
+@media (hover:none),(pointer:coarse){
+  /* Passive touchmove can't preventDefault the vertical pan, so
+     the scroller locks for the gesture instead. Coarse pointers
+     only: overlay scrollbars mean no width shift. */
+  body.swipe-active main{overflow-y:hidden}
+}
+/* ================================================================
+   Single-page architecture (v2.8.4 device-video regression):
+   exactly ONE tab page is visible at any moment — during a drag,
+   during the enter transition, and settled. There is no incoming
+   page beside the outgoing one, no page surface, no warm mount,
+   no seam. The header (title/semester/?-or-ellipsis) lives INSIDE
+   the active page and moves with it; it is never a fixed layer
+   floating over sliding pages. See the final stylesheet block
+   and the swipe handler for the mechanics.
+   - No entrance stagger on tab switch: card/list riseIn stays
+     off inside tab views; the only switch motion is the 160ms
+     incoming-page enter (24px / opacity .96) in the final block.
+   ================================================================ */
+.view.active,main[data-swipe-dir] .view.active{animation:none}
+.view.active .card,.view.active .list-item,.view.active .menu-row,
+.view.active .steps li,.view.active .suggestion,
+.view .warn-prompt,.view .all-recorded,.view .dayoff-notice,
+.view .empty .big,.roster.stagger .student-row,
+#historyList .history-group-head,
+#historyList .list-item{animation:none}
+main.swipe-dragging .view.active{background:var(--bg);opacity:1}
+
+/* ================================================================
+   NO BOXES UNDER ICONS (design law). Every icon is a bare glyph:
+   no tile, fill, border or shadow behind it, anywhere — header ?,
+   back, sort, close, edit pencil, delete trash, student
+   status/person, More-row icons, help-row icons, subject
+   actions, calendar chevrons, data-row icons, empty-state and
+   hero-done glyphs. Tap targets stay invisible at 44px; pressed
+   feedback is opacity/scale only, never a filled box. Semantic
+   colour only: ink normally, grey for secondary, red for
+   destructive/warning, green for done. Exceptions untouched:
+   the app icon itself (splash/About), selected nav tab, text
+   buttons, fields/cards/groups, P/A/M badges, segmented thumb,
+   switch, attendance ring, radio/check circles, count badges.
+   This block is last so it wins over every earlier tile rule.
+   ================================================================ */
+.icon-btn,.topbar .help-btn,.popup-help-btn,.popup-back,.sort-btn,.header-add,
+.btn.icon-only,.btn.soft.icon-only,.btn.danger.icon-only,
+.card .btn.icon-only,.modal .btn.icon-only,
+.subject-actions .btn.icon-only,
+.subject-actions .btn.danger.icon-only,
+.cal-nav,.menu-ic,.menu-ic.warn,.help-ic,.hero-done-ic,
+.data-row .dr-ic,.popup-head .head-info,.empty .big,
+.pf-chev,.spb-chev,.sort-check,.steps .num{
+  background:transparent;border:0;box-shadow:none}
+.icon-btn,.topbar .help-btn,.popup-help-btn,.popup-back,.sort-btn,.header-add,
+.cal-nav{
+  width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  color:var(--ink);border-radius:0;flex:none}
+.topbar .help-btn{font-size:20px;font-weight:600}
+.popup-back{margin-left:-12px}
+.btn.icon-only,.btn.soft.icon-only,.card .btn.icon-only,
+.modal .btn.icon-only,.subject-actions .btn.icon-only{
+  width:44px!important;min-width:44px;height:44px;min-height:44px;
+  padding:0;color:var(--ink);border-radius:0;
+  display:inline-flex;align-items:center;justify-content:center}
+.btn.danger.icon-only,.card .btn.danger.icon-only,
+.modal .btn.danger.icon-only,
+.subject-actions .btn.danger.icon-only{color:var(--absent)}
+.subject-actions{gap:2px}
+.menu-ic{width:30px;height:30px;color:var(--ink);border-radius:0;
+  display:flex;align-items:center;justify-content:center;flex:none}
+.menu-ic.warn{color:var(--absent)}
+.menu-ic .ic-svg{width:22px;height:22px}
+.help-ic{width:30px;height:30px;color:var(--ink);border-radius:0;
+  display:flex;align-items:center;justify-content:center;flex:none}
+.help-ic .ic-svg{width:21px;height:21px}
+.help-row::after{left:56px}
+.hero-done-ic{width:30px;height:30px;color:var(--present);
+  border-radius:0}
+.data-row .dr-ic{color:var(--muted)}
+.popup-head .head-info{width:44px;height:44px;color:var(--muted);
+  border-radius:0}
+.empty .big{color:var(--muted)}
+.steps .num{color:var(--ink);border-radius:0;width:24px;height:30px}
+.steps .complete .num{background:transparent;color:var(--present)}
+/* Pressed: glyph dims/shrinks, no filled box ever appears. */
+.icon-btn:active,.topbar .help-btn:active,.popup-help-btn:active,
+.popup-back:active,.sort-btn:active,.cal-nav:active,.header-add:active,
+.btn.icon-only:active,.btn.danger.icon-only:active,
+.stepper button:active{
+  background:transparent;box-shadow:none;opacity:.45;
+  transform:scale(.92)}
+@media(prefers-reduced-motion:reduce){
+  .icon-btn:active,.topbar .help-btn:active,.popup-help-btn:active,
+  .popup-back:active,.sort-btn:active,.cal-nav:active,
+  .btn.icon-only:active,.btn.danger.icon-only:active,
+  .stepper button:active{transform:none}
+}
+

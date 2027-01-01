@@ -1,0 +1,1390 @@
+var saveAfterFolderChoice=false;
+var preparedSaveAfterFolder=null;
+/* Downloads direct-save exists only on Android 10+ (API 29+).
+   In the APK the native bridge answers; an older bridge without
+   the method gets no Downloads offer rather than a false one.
+   Plain browser keeps its normal download. */
+function downloadsSaveAvailable(){
+  if(!window.AndroidBridge) return true;
+  if(!bridgeFn('canSaveToDownloads')) return false;
+  try{
+    var r=callBridge('canSaveToDownloads');
+    return r===true||r==='true';
+  }catch(e){ return false; }
+}
+function prepareBackupFile(){
+  var backup=wrapBackupObject(buildBackupObject());
+  var text=JSON.stringify(backup,null,2);
+  var filename=backupFilename();
+  var check=parseBackupFileText(text);
+  if(!check.ok||check.backup.counts.lectures!==backup.counts.lectures)
+    throw new Error('backup verify failed');
+  return {text:text,filename:filename,checksum:backup.checksum,
+    counts:backup.counts};
+}
+function writeBackup(destination,prepared){
+  if(pendingBackup) return;
+  flushMirror();
+  var text, filename, checksum, counts;
+  try{
+    var file=prepared||prepareBackupFile();
+    /* A prepared file (share fallback / pre-update copy) is
+       saved verbatim — never silently regenerated. */
+    var check=parseBackupFileText(file.text);
+    if(!check.ok) throw new Error('backup verify failed');
+    text=file.text; filename=file.filename;
+    checksum=file.checksum||check.backup.checksum;
+    counts=file.counts||check.backup.counts;
+  }catch(e){ failBackupSave('Backup failed — try again'); return; }
+  if(!window.AndroidBridge){
+    downloadBlob(new Blob([text],{type:BACKUP_MIME}),filename,true);
+    confirmBackupSaved('downloads');
+    return;
+  }
+  if(!bridgeFn('saveBackupToFolderAsync')){
+    /* Older native build: its download path opens a share popup,
+       which is not saving — say so and point at Share backup. */
+    confirmModal({title:'Save backup needs the updated app',
+      body:'This build cannot write straight to your backup folder yet. '+
+        'Share backup sends the file where you choose.',
+      ok:'Share backup',cancel:'Cancel',
+      onOk:function(){ shareBackupModal(); }});
+    return;
+  }
+  pendingBackup={filename:filename,checksum:checksum,
+    counts:counts,destination:destination,
+    timer:setTimeout(function(){
+      if(pendingBackup&&pendingBackup.filename===filename){
+        pendingBackup=null;
+        failBackupSave('Backup not confirmed — check the folder');
+      }
+    },30000)};
+  setSaveBusy(true);
+  setTimeout(function(){
+    if(!pendingBackup) return;
+    try{
+      var r=callBridge('saveBackupToFolderAsync',filename,text,
+        BACKUP_MIME,destination);
+      if(pendingBackup&&(r===false||r==='false')){
+        pendingBackup=null;
+        failBackupSave('Backup not saved — try again');
+      }
+    }catch(e){
+      if(pendingBackup){ pendingBackup=null;
+        failBackupSave('Backup not saved — try again'); }
+    }
+  },30);
+}
+function saveBackup(prepared){
+  if(pendingBackup) return;
+  if(window.AndroidBridge&&bridgeFn('chooseBackupFolder')&&
+     backupFolderChosen()===false){
+    var canDownloads=downloadsSaveAvailable();
+    confirmModal({title:'No backup folder chosen',
+      body:canDownloads
+        ?'Choose a folder and Save backup will write straight into it, '+
+          'or save this one to Downloads.'
+        :'Choose a folder and Save backup will write straight into it. '+
+          'Save to Downloads needs Android 10 or newer; Share backup also works.',
+      ok:'Choose folder',
+      cancel:canDownloads?'Save to Downloads':'Cancel',
+      onOk:function(){
+        saveAfterFolderChoice=true;
+        preparedSaveAfterFolder=prepared||null;
+        chooseBackupFolderDirect();
+      },
+      onCancel:function(){
+        if(canDownloads) writeBackup('downloads',prepared);
+      }});
+    return;
+  }
+  writeBackup('folder',prepared);
+}
+/* Returning from the folder picker: if a folder is now chosen and
+   this save asked for one, finish the save; a cancelled picker
+   saves nothing and confirms nothing. */
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden||!saveAfterFolderChoice) return;
+  saveAfterFolderChoice=false;
+  var prepared=preparedSaveAfterFolder;
+  preparedSaveAfterFolder=null;
+  renderBackupFolder();
+  if(backupFolderChosen()===true) writeBackup('folder',prepared);
+});
+$('downloadBackupBtn').addEventListener('click',function(){ saveBackup(); });
+/* ---------- Share app (More > Utilities) ----------
+   Android only: the native bridge shares the installed APK itself,
+   or the APK + a backup of the records for another phone or a
+   person you trust. The .cabackup text is generated here first and
+   passed to shareAppAsync, which returns immediately and reports
+   back via window.__shareAppResult — the old synchronous call
+   deadlocked the bridge thread and froze the app. While a share
+   is pending the buttons disable and show 'Preparing…'; a 30s
+   timeout restores them with an honest toast, so the UI can
+   never hang waiting on native. Sharing changes no app state.
+   In a browser there is no APK to share, so the rows explain and
+   point at Save backup. */
+var shareAppPending=false, shareAppTimer=null,
+    shareAppWithBackup=false, shareAppTimedOut=false;
+var shareAppPreparedBackup=null; /* exact text/name for fallback */
+var shareBackupPending=false, shareBackupTimer=null,
+    shareBackupTimedOut=false;
+function setShareBusy(busy){
+  ['shareAppBtn','shareAppBackupBtn','shareBackupBtn',
+   'shareBackupRowBtn'].forEach(function(id){
+    var b=$(id);
+    if(b){ b.disabled=busy; b.setAttribute('aria-busy',busy?'true':'false'); }
+  });
+  var go=$('shareAppBackupGo');
+  if(go){
+    go.disabled=busy;
+    go.setAttribute('aria-busy',busy?'true':'false');
+    go.textContent=busy?'Preparing…':'Share app + backup';
+  }
+  var goB=$('shareBackupGo');
+  if(goB){
+    goB.disabled=busy;
+    goB.setAttribute('aria-busy',busy?'true':'false');
+    goB.textContent=busy?'Preparing…':'Share backup';
+  }
+  ['shareAppBackupCancel','shareBackupOnly','shareBackupCancel']
+    .forEach(function(id){
+      var b=$(id); if(b) b.disabled=busy;
+    });
+}
+function shareFallbackSheet(title,body,buttons){
+  openModal('<h2 id="modalTitle">'+esc(title)+'</h2>'+
+    '<p class="muted">'+body+'</p>'+
+    '<div class="actions">'+buttons.map(function(b,i){
+      return '<button class="btn'+(b.primary?' primary':'')+
+        '" type="button" data-share-fallback="'+i+'">'+
+        esc(b.label)+'</button>';
+    }).join('')+'</div>');
+  markConfirmSheet();
+  document.querySelectorAll('[data-share-fallback]')
+    .forEach(function(btn){
+      btn.onclick=function(){
+        var action=buttons[+btn.dataset.shareFallback];
+        if(action&&action.onTap) action.onTap();
+      };
+    });
+}
+function finishShareApp(ok,code,detail){
+  if(shareAppTimer){ clearTimeout(shareAppTimer); shareAppTimer=null; }
+  var wasPending=shareAppPending;
+  shareAppPending=false;
+  setShareBusy(false);
+  code=String(code||'');
+  var info={};
+  try{ info=typeof detail==='string'?JSON.parse(detail):(detail||{}); }
+  catch(e){ info={}; }
+  var savedName=info.filename||'';
+  var prepared=shareAppPreparedBackup;
+  if(code==='fallback-apk-backup-saved-folder'){
+    /* Exact: app shared alone; backup saved in chosen folder,
+       NOT sent with the app, NOT in Downloads. */
+    shareFallbackSheet('App shared separately',
+      'The two files could not attach together. The app share '+
+      'opened on its own. Your backup was saved in your chosen '+
+      'backup folder'+(savedName?' as <strong>'+esc(savedName)+
+      '</strong>':'')+' — it was not sent with the app.',
+      [{label:'Share backup only',primary:true,onTap:function(){
+          shareBackupNative(prepared); }},
+       {label:'Done',onTap:function(){ closeModal(); }}]);
+    return wasPending;
+  }
+  if(code==='fallback-apk-backup-unsaved'||code==='fallback-apk'){
+    /* Exact: app shared alone; backup neither saved nor sent.
+       Nothing is written until the user picks an action here. */
+    var buttons=[{label:'Share backup only',primary:true,
+      onTap:function(){ shareBackupNative(prepared); }}];
+    if(downloadsSaveAvailable())
+      buttons.push({label:'Save to Downloads',onTap:function(){
+        closeModal(); writeBackup('downloads',prepared); }});
+    buttons.push({label:'Cancel',onTap:function(){ closeModal(); }});
+    shareFallbackSheet('App shared separately',
+      'The two files could not attach together. The app share '+
+      'opened on its own. Your backup was <strong>not saved '+
+      'or sent</strong>.'+(downloadsSaveAvailable()?''
+        :' Save to Downloads needs Android 10 or newer.'),
+      buttons);
+    return wasPending;
+  }
+  if(code==='fallback-backup-saved-folder-app-failed'){
+    shareFallbackSheet('App share failed',
+      'The app could not be shared. Your backup was saved in '+
+      'your chosen backup folder'+(savedName?' as <strong>'+
+      esc(savedName)+'</strong>':'')+' — it was not sent.',
+      [{label:'Share backup only',primary:true,onTap:function(){
+          shareBackupNative(prepared); }},
+       {label:'Done',onTap:function(){ closeModal(); }}]);
+    return wasPending;
+  }
+  if(ok===true||ok==='true'){
+    if(code==='fallback-backup'){
+      toast('Backup share opened · app not shared','error');
+    }else{
+      toast(shareAppWithBackup
+        ? 'App + backup share opened'
+        : 'App share opened');
+    }
+    if($('shareAppBackupGo')) closeModal();
+  }else if(code==='error:launch-backup-unsaved'){
+    var failButtons=[{label:'Share backup only',primary:true,
+      onTap:function(){ shareBackupNative(prepared); }}];
+    if(downloadsSaveAvailable())
+      failButtons.push({label:'Save to Downloads',onTap:function(){
+        closeModal(); writeBackup('downloads',prepared); }});
+    failButtons.push({label:'Cancel',
+      onTap:function(){ closeModal(); }});
+    shareFallbackSheet('Share failed',
+      'Neither file could be shared. Your backup was '+
+      '<strong>not saved or sent</strong>.',
+      failButtons);
+  }else{
+    toast('Share failed — try Nearby Share or Drive','error');
+    /* Sheet stays open with buttons restored, so retry/cancel work. */
+  }
+  return wasPending;
+}
+window.__shareAppResult=function(ok,code,detail){
+  if(!shareAppPending&&!shareAppTimedOut) return; /* stray/duplicate */
+  shareAppTimedOut=false;
+  finishShareApp(ok,code,detail);
+};
+/* Recipient guidance carried as share text where the target
+   shows it (native EXTRA_TEXT via shareAppWithTextAsync): the
+   two files explain themselves beside the chat/Drive copy. */
+var SHARE_APP_TEXT='Class Attendance — Mark. Export. '+
+  'Defend the record.\n'+
+  'Attendance, instructor Excel, 75% warnings and '+
+  '.cabackup restore — no account, records stay on your phone.';
+var SHARE_TRANSFER_TEXT='Class Attendance transfer:\n'+
+  'Mark. Export. Defend the record.\n'+
+  '1) Install the APK\n'+
+  '2) Open the app\n'+
+  '3) Tap Restore backup\n'+
+  '4) Choose the .cabackup file\n'+
+  'Keep the backup private. '+
+  'Delete the transfer copy after restoring.';
+function shareAppNative(includeBackup){
+  if(shareAppPending||shareBackupPending) return; /* double-tap guard */
+  if(!bridgeFn('shareAppAsync')&&
+     !bridgeFn('shareAppWithTextAsync')){
+    toast(includeBackup
+      ? 'Android app only — save backup separately'
+      : 'Sharing works in the Android app');
+    return;
+  }
+  var backupText='', backupName='';
+  if(includeBackup){
+    try{
+      backupText=buildBackupFileText();
+      backupName=backupFilename();
+    }catch(e){
+      toast('Backup failed — save separately','error');
+      return;
+    }
+  }
+  shareAppPending=true;
+  shareAppTimedOut=false;
+  shareAppWithBackup=!!includeBackup;
+  shareAppPreparedBackup=includeBackup
+    ? {text:backupText,filename:backupName,
+       checksum:(parseBackupFileText(backupText).backup||{}).checksum,
+       counts:(parseBackupFileText(backupText).backup||{}).counts}
+    : null;
+  setShareBusy(true);
+  shareAppTimer=setTimeout(function(){
+    shareAppTimer=null;
+    if(!shareAppPending) return;
+    shareAppPending=false;
+    shareAppTimedOut=true; /* a late callback still reports honestly */
+    setShareBusy(false);
+    toast('Share not confirmed — try Nearby Share','error');
+  },30000);
+  /* Defer one frame so 'Preparing…' paints before the bridge call. */
+  setTimeout(function(){
+    if(!shareAppPending) return;
+    try{
+      /* Prefer the text-carrying bridge; an older native build
+         without it still shares the same two files. */
+      var r=bridgeFn('shareAppWithTextAsync')
+        ? callBridge('shareAppWithTextAsync',!!includeBackup,
+            backupText,backupName,
+            includeBackup?SHARE_TRANSFER_TEXT:SHARE_APP_TEXT)
+        : callBridge('shareAppAsync',!!includeBackup,
+            backupText,backupName);
+      if(shareAppPending&&(r===false||r==='false'))
+        finishShareApp(false,'error:rejected');
+    }catch(e){
+      if(shareAppPending) finishShareApp(false,'error:bridge');
+    }
+  },30);
+}
+function shareBackupSummaryHTML(c,withApp){
+  function row(ic,title,sub){return '<div class="help-row"><span class="help-ic" aria-hidden="true">'+icon(ic)+'</span><span class="grow"><span class="help-row-title">'+title+'</span><span class="help-row-text">'+sub+'</span></span></div>';}
+  return '<div class="help-rows share-summary">'+
+    row('users','Contains names, rolls and marks',
+      plural(c.semesters,'semester')+' \u00b7 '+plural(c.students,'student')+' \u00b7 '+plural(c.lectures,'lecture'))+
+    row('shield','Not encrypted','Send only to someone you trust.')+
+    row('check','PIN not included','Recovery answer stays on this phone.')+
+    '</div>'+
+    '<details class="share-how"><summary>How they restore</summary>'+
+    '<p>'+(withApp?'Install the app, tap':'Open the app, tap')+
+    ' Restore backup, choose the .cabackup file, then delete the transfer copy.</p></details>';
+}
+function shareAppBackupModal(){
+  if(shareAppPending||shareBackupPending) return;
+  var c=stateCounts(state);
+  openModal('<h2 id="modalTitle">Share app + backup</h2>'+
+    shareBackupSummaryHTML(c,true)+
+    '<div class="actions">'+
+    '<button class="btn primary" type="button" id="shareAppBackupGo">Share app + backup</button>'+
+    '<button class="btn" type="button" id="shareBackupOnly">Share backup only</button>'+
+    '<button class="btn" type="button" id="shareAppBackupCancel">Cancel</button></div>');
+  markConfirmSheet();
+  $('shareAppBackupCancel').onclick=function(){
+    if(!shareAppPending) closeModal();
+  };
+  $('shareBackupOnly').onclick=function(){
+    if(shareAppPending||shareBackupPending) return;
+    shareBackupModal();
+  };
+  $('shareAppBackupGo').onclick=function(){
+    /* Sheet stays open showing 'Preparing…' until native reports
+       back (or the timeout restores the buttons). */
+    shareAppNative(true);
+  };
+}
+$('shareAppBtn').addEventListener('click',function(){
+  shareAppNative(false);
+});
+$('shareAppBackupBtn').addEventListener('click',shareAppBackupModal);
+/* ---------- Share backup (Utilities + Backup page) ----------
+   The ONE backup-only share flow: .cabackup only, no APK.
+   Explicit sharing — chosen target only, recipient guidance as
+   share text. It never moves lastBackupAt and cancelling the
+   chooser confirms nothing; saving is Save backup, separately. */
+var SHARE_BACKUP_TEXT='Class Attendance backup:\n'+
+  '1) Open the app\n'+
+  '2) Tap Restore backup\n'+
+  '3) Choose the .cabackup file\n'+
+  'Keep the backup private. '+
+  'Delete the transfer copy after restoring.';
+function finishShareBackup(ok,code){
+  if(shareBackupTimer){ clearTimeout(shareBackupTimer);
+    shareBackupTimer=null; }
+  shareBackupPending=false;
+  setShareBusy(false);
+  if(ok===true||ok==='true'){
+    toast('Backup ready to share');
+    if($('shareBackupGo')) closeModal();
+  }else if(String(code||'')==='cancelled'){
+    /* Chooser cancelled: nothing shared, nothing confirmed. */
+  }else{
+    toast('Share failed — try Nearby Share or Drive','error');
+  }
+}
+window.__shareBackupResult=function(ok,code){
+  if(!shareBackupPending&&!shareBackupTimedOut) return;
+  shareBackupTimedOut=false;
+  finishShareBackup(ok,code);
+};
+function shareBackupNative(prepared){
+  if(shareAppPending||shareBackupPending) return;
+  var text, filename;
+  try{
+    if(prepared&&prepared.text&&prepared.filename){
+      text=prepared.text; filename=prepared.filename;
+    }else{
+      text=buildBackupFileText();
+      filename=backupFilename();
+    }
+  }catch(e){ toast('Backup failed — try again','error'); return; }
+  if(bridgeFn('shareBackupAsync')){
+    shareBackupPending=true;
+    shareBackupTimedOut=false;
+    setShareBusy(true);
+    shareBackupTimer=setTimeout(function(){
+      shareBackupTimer=null;
+      if(!shareBackupPending) return;
+      shareBackupPending=false;
+      shareBackupTimedOut=true;
+      setShareBusy(false);
+      toast('Share not confirmed — try Nearby Share','error');
+    },30000);
+    setTimeout(function(){
+      if(!shareBackupPending) return;
+      try{
+        var r=callBridge('shareBackupAsync',text,filename,
+          SHARE_BACKUP_TEXT);
+        if(shareBackupPending&&(r===false||r==='false'))
+          finishShareBackup(false,'error:rejected');
+      }catch(e){
+        if(shareBackupPending) finishShareBackup(false,'error:bridge');
+      }
+    },30);
+    return;
+  }
+  if(window.AndroidBridge&&
+     (bridgeFn('shareFile')||bridgeFn('shareFiles'))){
+    /* Older native build: existing single-file share, same grants. */
+    shareBackupPending=true;
+    setShareBusy(true);
+    var blob=new Blob([text],{type:BACKUP_MIME});
+    blobToBase64(blob).then(function(b64){
+      var r=bridgeFn('shareFiles')
+        ? callBridge('shareFiles',JSON.stringify(
+            [{filename:filename,base64:b64,mime:BACKUP_MIME}]))
+        : callBridge('shareFile',filename,b64,BACKUP_MIME);
+      if(r===false) throw new Error('share refused');
+      finishShareBackup(true,'shared');
+    }).catch(function(){ finishShareBackup(false,'error:share'); });
+    return;
+  }
+  /* Web preview: system share where available, else a download
+     the user shares themselves — labelled as a download. */
+  var file=null;
+  try{ file=new File([text],filename,{type:BACKUP_MIME}); }catch(e){}
+  if(file&&navigator.share&&navigator.canShare&&
+     navigator.canShare({files:[file]})){
+    shareBackupPending=true;
+    setShareBusy(true);
+    navigator.share({files:[file],title:'Class Attendance backup',
+      text:SHARE_BACKUP_TEXT}).then(function(){
+        finishShareBackup(true,'shared');
+      },function(err){
+        if(err&&err.name==='AbortError')
+          finishShareBackup(false,'cancelled');
+        else finishShareBackup(false,'error:share');
+      });
+    return;
+  }
+  downloadBlob(new Blob([text],{type:BACKUP_MIME}),filename,true);
+  toast('Backup downloaded — share the file');
+  if($('shareBackupGo')) closeModal();
+}
+function shareBackupModal(){
+  if(shareAppPending||shareBackupPending) return;
+  var c=stateCounts(state);
+  openModal('<h2 id="modalTitle">Share backup</h2>'+
+    shareBackupSummaryHTML(c,false)+
+    '<div class="actions">'+
+    '<button class="btn" type="button" id="shareBackupCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="shareBackupGo">Share backup</button>'+
+    '</div>');
+  markConfirmSheet();
+  $('shareBackupCancel').onclick=function(){
+    if(!shareBackupPending) closeModal();
+  };
+  $('shareBackupGo').onclick=function(){ shareBackupNative(); };
+}
+$('shareBackupBtn').addEventListener('click',shareBackupModal);
+$('shareBackupRowBtn').addEventListener('click',shareBackupModal);
+/* Backup rejection wording: the validator/import checks return a
+   reason code, this maps it to one short title saying what is
+   actually wrong, over the one consequence line. Never a student
+   name, roll or field value, never a training paragraph — a
+   teacher who picked the wrong file and a teacher whose backup
+   is damaged must not read the same message. */
+function backupRejectionTitle(code,category){
+  if(code==='invalid-date'){
+    if(category==='lecture') return 'Backup has an invalid lecture date.';
+    if(category==='medical')
+      return 'Backup has an invalid medical leave date.';
+    if(category==='semester') return 'Backup has an invalid semester date.';
+    if(category==='student') return 'Backup has an invalid student date.';
+    return 'Backup has an invalid date.';
+  }
+  var titles={
+    'not-backup':'Not a Class Attendance backup.',
+    'bad-magic':'Not a Class Attendance backup file.',
+    'bad-wrapper':'Backup file is damaged or incomplete.',
+    'damaged':'Backup file is damaged or incomplete.',
+    'checksum':"Backup is damaged or was edited. Checksum doesn't match.",
+    'future-schema':'Backup needs a newer app version.',
+    'future-format':'Backup needs a newer app version.',
+    'duplicate-roll':'Backup has a duplicate roll number.',
+    'duplicate-records':'Backup has duplicate records.',
+    'counts':"Backup counts don't match its records.",
+    'unreadable':'Backup file could not be read.',
+    'too-large':'Backup file is too large or too complex.'
+  };
+  return titles[code]||'Backup data is incomplete or damaged.';
+}
+function showBackupRejection(code,category,fromFirstRun){
+  logAppEvent('restore','failed','rejected');
+  haptic('error');
+  confirmModal({title:backupRejectionTitle(code,category),
+    body:'Nothing was restored. Choose another backup.',
+    ok:'Choose another backup',cancel:'Cancel',
+    onOk:function(){ openRestoreBackup(!!fromFirstRun); }});
+}
+/* The one canonical restore entry: More → Backup → Restore and
+   the fresh-install shortcut both land here — same picker, same
+   validation (counts, checksum, schema), same confirm. Cancelling
+   the picker or the confirm changes nothing. fromFirstRun only
+   adds the landing (Today + set-own-PIN/backup-folder offer). */
+function openRestoreBackup(fromFirstRun){
+  var input=$('backupFileInput');
+  if(!input) return;
+  if(fromFirstRun) input.dataset.fromFirstRun='1';
+  else delete input.dataset.fromFirstRun;
+  input.click();
+}
+$('restoreBackupBtn').addEventListener('click',function(){
+  openRestoreBackup(false);
+});
+if($('appLogsBtn')) $('appLogsBtn').addEventListener('click',openAppLogs);
+if($('autoBackupStatusRow'))
+  $('autoBackupStatusRow').addEventListener('click',openAutoBackupFailure);
+/* Restore guidance (the bare i beside Restore, first-run and
+   More → Backup): one sheet, plain grouped rows, the same
+   canonical restore flow behind its primary button — no second
+   picker, no duplicate flow. Cancel, backdrop, Escape and
+   Android/browser Back all close it through the modal layer
+   and return focus/scroll to the i button, first-run untouched.
+   Opening it never triggers the picker. */
+function openRestoreGuidance(fromFirstRun){
+  var steps=[
+    ['Choose the .cabackup file',
+     'Renamed backups still restore — checked by content.'],
+    ['Check the counts',
+     'Shown before anything is replaced.'],
+    ['Set your own edit PIN',
+     'PIN + recovery never travel in a backup.'],
+    ['Keep it private',
+     'Not encryption. Delete the transfer copy after.']
+  ];
+  openModal('<h2 id="modalTitle">Restore backup</h2>'+
+    '<div class="help-rows">'+steps.map(function(s,i){
+      return '<div class="help-row">'+
+        '<span class="help-ic restore-guide-num" aria-hidden="true">'+(i+1)+'</span>'+
+        '<span class="grow"><span class="help-row-title">'+
+        esc(s[0])+'</span>'+
+        '<span class="help-row-text">'+esc(s[1])+'</span>'+
+        '</span></div>';
+    }).join('')+'</div>'+
+    '<div class="actions">'+
+    '<button class="btn" type="button" id="restoreGuideCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="restoreGuideGo">Restore backup</button>'+
+    '</div>');
+  $('restoreGuideCancel').onclick=function(){ closeModal(); };
+  $('restoreGuideGo').onclick=function(){
+    closeModal();
+    openRestoreBackup(!!fromFirstRun);
+  };
+}
+var restoreGuidanceBtn=$('restoreGuidanceBtn');
+if(restoreGuidanceBtn)
+  restoreGuidanceBtn.addEventListener('click',function(){
+    openRestoreGuidance(false);
+  });
+/* After a first-run restore: land on Today with the restored
+   records, then offer (never force) the two things a backup
+   deliberately does not carry — this device's own Edit PIN +
+   recovery question, and its backup folder. */
+function postRestoreGuide(counts){
+  var rows='';
+  if(!state.settings.pinHash)
+    rows+='<button class="btn" type="button" id="postRestorePin">'+
+      icon('shield')+' Set Edit PIN + recovery question</button>';
+  var folder=backupFolderChosen();
+  if(folder===false)
+    rows+='<button class="btn" type="button" id="postRestoreFolder">'+
+      icon('folder')+' Choose backup folder</button>';
+  else if(folder===null)
+    rows+='<button class="btn" type="button" id="postRestoreSave">'+
+      icon('download')+' Save a backup</button>';
+  if(!rows) return;
+  openModal('<h2 id="modalTitle">Backup restored</h2>'+
+    '<p class="muted" style="margin-bottom:14px">'+
+    plural(counts.students,'student')+' · '+
+    plural(counts.subjects,'subject')+' · '+
+    plural(counts.lectures,'lecture')+' restored.'+
+    '<br>If this backup came by chat or share, delete that '+
+    'transfer copy now.</p>'+
+    '<div class="sheet-actions">'+rows+'</div>'+
+    '<div class="sheet-cancel"><button class="btn" type="button" '+
+    'id="postRestoreLater">Not now</button></div>');
+  $('postRestoreLater').onclick=function(){ closeModal(); };
+  var b;
+  if(b=$('postRestorePin')) b.onclick=function(){ pinModal('set'); };
+  if(b=$('postRestoreFolder')) b.onclick=function(){
+    closeModal();
+    chooseBackupFolderDirect();
+    setTimeout(function(){ refreshBackupFolderState(true); },1500);
+  };
+  if(b=$('postRestoreSave')) b.onclick=function(){
+    closeModal(); $('downloadBackupBtn').click();
+  };
+}
+$('backupFileInput').addEventListener('change',function(){
+  var file=this.files&&this.files[0];
+  var fromFirstRun=this.dataset.fromFirstRun==='1';
+  delete this.dataset.fromFirstRun;
+  this.value='';
+  if(!file) return;
+  if(file.size>25*1024*1024){
+    showBackupRejection('too-large',null,fromFirstRun);
+    return;
+  }
+  var reader=new FileReader();
+  reader.onload=function(){
+   try{
+    /* Content decides, never the filename: only a .cabackup
+       wrapper unwraps (magic/format version/checksums/counts
+       verified in parseBackupFileText). Any defect refuses
+       with its own reason; nothing below runs, nothing
+       changes. */
+    var unwrap=parseBackupFileText(String(reader.result));
+    if(!unwrap.ok){
+      showBackupRejection(unwrap.code,null,fromFirstRun); return;
+    }
+    var parsed=unwrap.backup;
+    /* Wrong file, or no app marker: say so plainly instead of
+       blaming the records. Nothing below runs, nothing changes. */
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||
+       parsed.app!=='cr-attendance'){
+      showBackupRejection('not-backup',null,fromFirstRun); return;
+    }
+    var data=parsed.data;
+    if(!data||typeof data!=='object'||Array.isArray(data)){
+      showBackupRejection('incomplete',null,fromFirstRun); return;
+    }
+    /* Schema: a newer payload needs a newer app; a version field
+       of the wrong type is corrupt data. (The pre-update copy
+       carries schema 2 inside its .cabackup wrapper.) */
+    var versions=[parsed.schemaVersion,parsed.version,data.version];
+    for(var vi=0;vi<versions.length;vi++){
+      var fileVersion=versions[vi];
+      if(fileVersion===undefined) continue;
+      if(typeof fileVersion!=='number'||!isFinite(fileVersion)||
+         fileVersion<1){
+        showBackupRejection('incomplete',null,fromFirstRun); return;
+      }
+      if(fileVersion>3){
+        showBackupRejection('future-schema',null,fromFirstRun); return;
+      }
+    }
+    /* Payload checksum, already required and verified by
+       parseBackupFileText — rechecked here so no path to restore
+       can skip it: a damaged or half-copied backup must never
+       replace good records. */
+    if(parsed.checksum!==undefined&&
+       parsed.checksum!==simpleHash(JSON.stringify(data))){
+      showBackupRejection('checksum',null,fromFirstRun); return;
+    }
+    /* Path-scoped validation (see validateBackupData): real calendar
+       dates on the fields that ARE dates, mark-status enum on
+       change-log from/to, duplicates scoped per semester/collection.
+       A genuine backup whose change log records a corrected mark
+       (from:"P" to:"A") restores; impossible dates and duplicate
+       student ids/rolls are refused here, before any confirm, with
+       the specific reason as the sheet title. */
+    var verdict=validateBackupData(data,parsed);
+    if(!verdict.ok){
+      showBackupRejection(verdict.code,verdict.category,fromFirstRun);
+      return;
+    }
+    var migrated=migrateState(JSON.parse(JSON.stringify(data)));
+    var mc=stateCounts(migrated), cc=stateCounts(state);
+    /* Counts in the file describe the records it carries (the
+       pre-update copy counts its migrated form, so compare with
+       the migrated counts, not raw array lengths). A .cabackup
+       carries counts on the wrapper and in the payload — both
+       must agree with the records. */
+    var countSets=[parsed.counts,unwrap.wrapperCounts];
+    for(var cs=0;cs<countSets.length;cs++){
+      if(countSets[cs]===undefined) continue;
+      var counts=countSets[cs];
+      if(!counts||typeof counts!=='object'||Array.isArray(counts)){
+        showBackupRejection('incomplete',null,fromFirstRun); return;
+      }
+      var countFields=['semesters','students','subjects','lectures'];
+      for(var ci=0;ci<countFields.length;ci++){
+        var countValue=counts[countFields[ci]];
+        if(countValue===undefined) continue;
+        if(typeof countValue!=='number'||!isFinite(countValue)||
+           Math.floor(countValue)!==countValue||countValue<0){
+          showBackupRejection('incomplete',null,fromFirstRun); return;
+        }
+        if(countValue!==mc[countFields[ci]]){
+          showBackupRejection('counts',null,fromFirstRun); return;
+        }
+      }
+    }
+    var exported=parsed.exportedAt?fmtDateTime(new Date(parsed.exportedAt).getTime()):'unknown date';
+    var dates=data.lectures.map(function(l){return l.date;}).sort();
+    var range=dates.length?(' · '+fmtDate(dates[0])+' – '+fmtDate(dates[dates.length-1])):'';
+    confirmModal({title:'Restore this backup?',ok:'Replace my records',danger:true,
+      body:'Backup <strong>'+esc(exported)+'</strong>'+(parsed.checksum?' · integrity checked':'')+
+        '<br>'+plural(mc.semesters,'semester')+' · '+plural(mc.students,'student')+' · '+
+        plural(mc.subjects,'subject')+' · '+plural(mc.lectures,'lecture')+range+
+        '<br>Replaces current '+plural(cc.lectures,'lecture')+'. Snapshot taken first. PIN unchanged.',
+      onOk:function(){
+        var exportedAt=parsed.exportedAt?new Date(parsed.exportedAt).getTime():null;
+        if(!applyRestoredState(data,'Restored',true)) return;
+        logAppEvent('restore','ok','restored');
+        if(exportedAt&&!isNaN(exportedAt)){
+          state.settings.lastBackupAt=exportedAt;
+          saveGuardBypass=true; save(false); saveGuardBypass=false;
+          renderExport(); renderDataStatus();
+          if(typeof renderToday==='function') renderToday();
+        }
+        if(fromFirstRun){ showView('mark'); postRestoreGuide(mc); }
+      }});
+   }catch(e){
+     /* Any unexpected defect: specific refusal, nothing restored,
+        current records untouched (applyRestoredState rolls back
+        its own failures before returning false). */
+     showBackupRejection(
+       e&&e.code==='too-large'?'too-large':'incomplete',
+       null,fromFirstRun);
+   }
+  };
+  reader.onerror=function(){
+    showBackupRejection('unreadable',null,fromFirstRun);
+  };
+  reader.readAsText(file);
+});
+
+/* ---------- EDIT PIN (finished/past lectures only) ----------
+   There is no app-open lock: the phone's own lock screen covers
+   opening the app. The optional edit PIN is asked only when editing
+   a finished or past lecture (requireEditUnlock above) — the
+   anti-tampering wall if the phone is handed over unlocked, with
+   every such change written to the audit log. Only a salted hash is
+   stored, never the PIN itself; an existing PIN from the old
+   app-open lock carries over as the edit PIN unchanged. Wrong
+   guesses are throttled with a growing wait (lockFails/lockUntil).
+
+   Forgotten PIN: setting or changing the PIN also sets ONE chosen
+   recovery question (picker list, or write your own; no answer
+   hints). The question is stored as typed on this device only; the
+   answer only as a salted hash of its normalised form (trimmed,
+   lower-case, extra spaces collapsed, punctuation stripped), so
+   "St. Mary's School!" and "st marys school" are the same answer.
+   Neither question nor answer/hash ever enters a backup, export,
+   diagnostics or share. Answering it in Forgot PIN? sets a new
+   PIN, unlocks edits for the session, and is audit-logged; wrong
+   answers get a generic refusal, are audit-logged by count only,
+   and lock recovery after 5 tries with a growing wait capped at
+   an hour. Legacy two-question setups: either answer is accepted
+   once in Forgot PIN, then the user chooses which one question to
+   keep and the other hash is deleted; Edit PIN also prompts to
+   choose after entering the current PIN. Existing PINs with no
+   question can add one in Edit PIN. Fresh restore lands with no
+   PIN and no recovery question. Removing the PIN removes the
+   recovery question with it. */
+var RECOVERY_QUESTIONS=['What was your first school name?',
+  "What is your mother's name?",
+  'What was your childhood nickname?',
+  'In which city were you born?',
+  'Who was your favourite teacher?',
+  'What was the name of your first pet?'];
+/* New PIN/recovery hashes are ALWAYS salted SHA-256 iterated
+   10000 rounds, stored as 'sha256x10000:<hex>'. A compact
+   synchronous SHA-256 is bundled so the strong hash does not
+   depend on crypto.subtle existing in the WebView — the old
+   simpleHash fallback is never used for a new PIN. Legacy
+   stored hashes (single subtle SHA-256 hex, or fallback-
+   simpleHash) still verify once and migrate on success. */
+function hashPin(pin,salt){
+  function sha256Hex(str){
+    var K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,
+      0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,
+      0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,
+      0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,
+      0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,
+      0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,
+      0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,
+      0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,
+      0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,
+      0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,
+      0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,
+      0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    var H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,
+      0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var utf=unescape(encodeURIComponent(String(str)));
+    var bytes=[],i,t;
+    for(i=0;i<utf.length;i++) bytes.push(utf.charCodeAt(i));
+    var bitLen=bytes.length*8;
+    bytes.push(0x80);
+    while(bytes.length%64!==56) bytes.push(0);
+    for(i=7;i>=0;i--)
+      bytes.push(Math.floor(bitLen/Math.pow(2,i*8))&0xff);
+    function rotr(x,n){ return (x>>>n)|(x<<(32-n)); }
+    var w=new Array(64);
+    for(var block=0;block<bytes.length;block+=64){
+      for(t=0;t<16;t++)
+        w[t]=(bytes[block+t*4]<<24)|(bytes[block+t*4+1]<<16)|
+          (bytes[block+t*4+2]<<8)|bytes[block+t*4+3];
+      for(t=16;t<64;t++){
+        var s0=rotr(w[t-15],7)^rotr(w[t-15],18)^(w[t-15]>>>3);
+        var s1=rotr(w[t-2],17)^rotr(w[t-2],19)^(w[t-2]>>>10);
+        w[t]=(w[t-16]+s0+w[t-7]+s1)|0;
+      }
+      var a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+      for(t=0;t<64;t++){
+        var S1=rotr(e,6)^rotr(e,11)^rotr(e,25);
+        var ch=(e&f)^((~e)&g);
+        var temp1=(h+S1+ch+K[t]+w[t])|0;
+        var S0=rotr(a,2)^rotr(a,13)^rotr(a,22);
+        var maj=(a&b)^(a&c)^(b&c);
+        var temp2=(S0+maj)|0;
+        h=g; g=f; f=e; e=(d+temp1)|0;
+        d=c; c=b; b=a; a=(temp1+temp2)|0;
+      }
+      H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0;
+      H[3]=(H[3]+d)|0; H[4]=(H[4]+e)|0; H[5]=(H[5]+f)|0;
+      H[6]=(H[6]+g)|0; H[7]=(H[7]+h)|0;
+    }
+    return H.map(function(x){
+      return ('0000000'+(x>>>0).toString(16)).slice(-8);
+    }).join('');
+  }
+  /* Internal accessor so legacy single-round hashes can verify
+     with the same bundled SHA-256 (verifyStoredSecret only). */
+  if(pin===null&&salt===null) return Promise.resolve(sha256Hex);
+  var hash=sha256Hex(salt+':'+pin);
+  for(var round=1;round<10000;round++)
+    hash=sha256Hex(hash+':'+salt+':'+pin);
+  return Promise.resolve('sha256x10000:'+hash);
+}
+function verifyStoredSecret(value,salt,stored,applyNewHash){
+  if(!stored) return Promise.resolve(false);
+  stored=String(stored);
+  if(stored.indexOf('sha256x10000:')===0)
+    return hashPin(value,salt).then(function(h){ return h===stored; });
+  var legacyOk;
+  if(stored.indexOf('fallback-')===0){
+    legacyOk=Promise.resolve(
+      stored==='fallback-'+simpleHash(salt+':'+value));
+  }else if(/^[0-9a-f]{64}$/i.test(stored)){
+    legacyOk=hashPin(null,null).then(function(sha256Hex){
+      return sha256Hex(salt+':'+value)===stored.toLowerCase();
+    });
+  }else return Promise.resolve(false);
+  return legacyOk.then(function(ok){
+    if(!ok) return false;
+    /* Migrate the weak legacy hash to iterated SHA-256 now that
+       the secret is proved; failure to persist just means the
+       legacy hash verifies again next time. */
+    return hashPin(value,salt).then(function(newHash){
+      if(applyNewHash){
+        try{ applyNewHash(newHash); }catch(e){}
+      }
+      return true;
+    });
+  });
+}
+function verifyPinValue(pin){
+  return verifyStoredSecret(pin,state.settings.pinSalt,
+    state.settings.pinHash,function(newHash){
+      state.settings.pinHash=newHash;
+      try{ save(false); }catch(e){}
+    });
+}
+function verifyRecoveryValue(normalized,salt,stored,field){
+  return verifyStoredSecret(normalized,'recovery:'+salt,stored,
+    function(newHash){
+      if(field) state.settings[field]=newHash;
+      try{ save(false); }catch(e){}
+    });
+}
+/* Diagnostics-safe label: method only, never hash or salt. */
+function pinHashMethod(stored){
+  if(!stored) return 'not set';
+  stored=String(stored);
+  if(stored.indexOf('sha256x10000:')===0)
+    return 'SHA-256 iterated 10000 (salted)';
+  if(stored.indexOf('fallback-')===0)
+    return 'legacy fallback (upgrades on next successful unlock)';
+  if(/^[0-9a-f]{64}$/i.test(stored))
+    return 'legacy SHA-256 (upgrades on next successful unlock)';
+  return 'unknown legacy format';
+}
+function hasPinRecovery(){
+  var set=state.settings;
+  return !!(set.pinHash&&
+    ((set.pinRecoveryQuestion&&set.pinRecoveryAnswerHash&&
+      set.pinRecoveryAnswerSalt)||isLegacyPinRecovery()));
+}
+function isLegacyPinRecovery(){
+  var set=state.settings;
+  return !!(set.pinRecoveryQ1&&set.pinRecoveryA1Hash&&
+    set.pinRecoveryA1Salt&&set.pinRecoveryQ2&&set.pinRecoveryA2Hash&&
+    set.pinRecoveryA2Salt&&!set.pinRecoveryQuestion);
+}
+function normalizeRecoveryAnswer(value){
+  return String(value==null?'':value).toLowerCase()
+    .replace(/['\u2019\u2018`.]/g,'')
+    .replace(/[\u060C\u061F\u061B\u06D4\u00AB\u00BB\u201C\u201D]/g,' ')
+    .replace(/[^a-z0-9\u00C0-\uFFFF]+/g,' ')
+    .replace(/\s+/g,' ').trim();
+}
+function hashRecoveryAnswer(normalized,salt){
+  return hashPin(normalized,'recovery:'+salt);
+}
+function clearPinRecovery(){
+  var set=state.settings;
+  set.pinRecoveryQuestion=null; set.pinRecoveryAnswerHash=null;
+  set.pinRecoveryAnswerSalt=null;
+  set.pinRecoveryQ1=null; set.pinRecoveryA1Hash=null;
+  set.pinRecoveryA1Salt=null; set.pinRecoveryQ2=null;
+  set.pinRecoveryA2Hash=null; set.pinRecoveryA2Salt=null;
+  set.pinRecoveryFails=0; set.pinRecoveryUntil=0;
+  set.pinRecoveryPromptDismissed=false;
+}
+function recoveryWaitSeconds(){
+  var until=state.settings.pinRecoveryUntil||0;
+  return Math.max(0,Math.ceil((until-Date.now())/1000));
+}
+/* 5 free tries, then a growing wait: 1, 2, 4, 8… minutes, capped at
+   an hour. Fails and deadline persist in settings, so closing the
+   app (or restoring a backup) never resets the throttle. */
+function recordRecoveryFailure(){
+  var set=state.settings;
+  set.pinRecoveryFails=(set.pinRecoveryFails||0)+1;
+  var fails=set.pinRecoveryFails;
+  if(fails>=5){
+    var wait=Math.min(3600,60*Math.pow(2,fails-5));
+    set.pinRecoveryUntil=Date.now()+wait*1000;
+  }
+  auditEntry({kind:'pin-recovery-failed',via:'recovery',
+    detail:'Failed recovery answer attempts: '+fails});
+  save(false);
+}
+function recoveryFieldsHTML(question,draft){
+  draft=draft||{};
+  var selected=draft.question||question||'';
+  var custom=selected==='__custom__'||
+    (!!selected&&RECOVERY_QUESTIONS.indexOf(selected)<0);
+  var customText=draft.custom||(custom&&selected!=='__custom__'?selected:'');
+  var label=custom?'Write your own':(selected||'Choose a question');
+  return '<p class="sheet-section">Recovery question</p>'+
+    '<div class="field"><label for="recQuestionBtn">Recovery question</label>'+
+    '<input type="hidden" id="recQuestionValue" value="'+
+    esc(custom?'__custom__':selected)+'">'+
+    '<button type="button" class="picker-field" id="recQuestionBtn" '+
+    'aria-haspopup="dialog"><span class="pf-value">'+esc(label)+
+    '</span><span class="pf-chev" aria-hidden="true"></span></button></div>'+
+    '<div class="field" id="recCustomField"'+(custom?'':' hidden')+'>'+
+    '<label for="recQuestionCustom">Your question</label>'+
+    '<input type="text" id="recQuestionCustom" maxlength="200" '+
+    'autocomplete="off" value="'+esc(customText)+'"></div>'+
+    '<div class="field"><label for="recAnswer">Answer</label>'+
+    '<input type="password" id="recAnswer" autocomplete="off" value="'+
+    esc(draft.answer||'')+'"></div>'+
+    '<div class="field"><label for="recAnswer2">Repeat answer</label>'+
+    '<input type="password" id="recAnswer2" autocomplete="off" value="'+
+    esc(draft.answer2||'')+'"></div>'+
+    '<p class="sheet-footer">Answer resets a forgotten PIN. '+
+    'At least 3 characters; case and spacing ignored. '+
+    'Choose one classmates cannot guess.</p>';
+}
+function captureRecoveryDraft(){
+  var value=$('recQuestionValue');
+  return {question:value?value.value:'',
+    custom:$('recQuestionCustom')?$('recQuestionCustom').value:'',
+    answer:$('recAnswer')?$('recAnswer').value:'',
+    answer2:$('recAnswer2')?$('recAnswer2').value:''};
+}
+/* Apple-sheet question picker. getDraft captures the parent sheet's
+   fields first; reopen(draft) redraws it with the choice applied,
+   so a typed PIN/answer is never lost to the picker. */
+function bindRecoveryQuestionPicker(getDraft,reopen){
+  var btn=$('recQuestionBtn');
+  if(!btn) return;
+  btn.onclick=function(){
+    var draft=getDraft();
+    var current=draft.question;
+    var rows=RECOVERY_QUESTIONS.map(function(q){
+      return '<button class="pick-row" type="button" role="radio" '+
+        'aria-checked="'+(current===q?'true':'false')+'" '+
+        'data-rec-question="'+esc(q)+'"><span class="pick-main">'+
+        '<span class="pick-name">'+esc(q)+'</span></span>'+
+        '<span class="pick-radio" aria-hidden="true">'+PICK_CHECK_SVG+
+        '</span></button>';
+    }).join('')+
+      '<button class="pick-row" type="button" role="radio" '+
+      'aria-checked="'+(current==='__custom__'?'true':'false')+'" '+
+      'data-rec-question="__custom__"><span class="pick-main">'+
+      '<span class="pick-name">Write your own</span></span>'+
+      '<span class="pick-radio" aria-hidden="true">'+PICK_CHECK_SVG+
+      '</span></button>';
+    openModal('<h2 id="modalTitle">Recovery question</h2>'+
+      '<div class="pick-list" role="radiogroup" '+
+      'aria-label="Recovery question">'+rows+'</div>'+
+      '<button class="pick-cancel-btn" type="button" '+
+      'id="recPickCancel">Cancel</button>');
+    $('recPickCancel').onclick=function(){ reopen(draft); };
+    document.querySelectorAll('[data-rec-question]').forEach(function(row){
+      row.addEventListener('click',function(){
+        draft.question=row.dataset.recQuestion;
+        reopen(draft);
+      });
+    });
+  };
+}
+/* Reads + validates the one recovery question/answer. */
+function readRecoveryFields(err){
+  var selected=$('recQuestionValue').value;
+  var question=selected==='__custom__'
+    ? $('recQuestionCustom').value.trim() : selected;
+  if(!question){ err('Choose a recovery question.'); return null; }
+  if(question.length>200){
+    err('Recovery question is too long.'); return null;
+  }
+  var answer=normalizeRecoveryAnswer($('recAnswer').value);
+  if(answer.length<3){
+    err('Answer must be at least 3 characters.'); return null;
+  }
+  if(answer!==normalizeRecoveryAnswer($('recAnswer2').value)){
+    err('The two copies of the answer do not match.'); return null;
+  }
+  return {question:question,answer:answer};
+}
+function applyRecoveryQuestion(rec,hash,salt){
+  var set=state.settings;
+  set.pinRecoveryQuestion=rec.question;
+  set.pinRecoveryAnswerHash=hash; set.pinRecoveryAnswerSalt=salt;
+  set.pinRecoveryQ1=null; set.pinRecoveryA1Hash=null;
+  set.pinRecoveryA1Salt=null; set.pinRecoveryQ2=null;
+  set.pinRecoveryA2Hash=null; set.pinRecoveryA2Salt=null;
+  set.pinRecoveryFails=0; set.pinRecoveryUntil=0;
+  set.pinRecoveryPromptDismissed=false;
+}
+/* Keep one legacy question, delete the other hash for good. */
+function keepLegacyRecoveryQuestion(n){
+  var set=state.settings;
+  if(n===1){
+    set.pinRecoveryQuestion=set.pinRecoveryQ1;
+    set.pinRecoveryAnswerHash=set.pinRecoveryA1Hash;
+    set.pinRecoveryAnswerSalt=set.pinRecoveryA1Salt;
+  }else{
+    set.pinRecoveryQuestion=set.pinRecoveryQ2;
+    set.pinRecoveryAnswerHash=set.pinRecoveryA2Hash;
+    set.pinRecoveryAnswerSalt=set.pinRecoveryA2Salt;
+  }
+  set.pinRecoveryQ1=null; set.pinRecoveryA1Hash=null;
+  set.pinRecoveryA1Salt=null; set.pinRecoveryQ2=null;
+  set.pinRecoveryA2Hash=null; set.pinRecoveryA2Salt=null;
+}
+function renderPinControls(){
+  var has=!!state.settings.pinHash;
+  var recovery=hasPinRecovery();
+  var legacy=isLegacyPinRecovery();
+  var securitySub=$('securitySub');
+  if(securitySub) securitySub.textContent=has
+    ? 'Protects finished lectures'
+    : 'Not set';
+  if(!has){
+    $('pinControls').innerHTML=
+      '<div class="pin-group">'+
+      '<button class="pin-row" type="button" id="pinSet">'+
+      '<span class="pin-label">Set an edit PIN</span>'+
+      '<span class="pin-chev" aria-hidden="true">\u203a</span></button></div>'+
+      '<p class="sheet-footer">Protects changes to finished lectures.</p>';
+    $('pinSet').onclick=function(){ pinModal('set'); };
+    return;
+  }
+  var prompt='';
+  if(legacy){
+    prompt='<div class="notice warn" style="margin-bottom:12px">'+
+      '<strong>Recovery question: choose which one to keep.</strong> '+
+      'Recovery is now one question only. Enter your current PIN and '+
+      'pick one of your two questions — the other answer is deleted.'+
+      '<div class="btn-grid" style="margin-top:10px">'+
+      '<button class="btn small-btn soft" type="button" id="pinRecoveryMigrate">Choose recovery question</button>'+
+      '</div></div>';
+  }else if(!recovery&&!state.settings.pinRecoveryPromptDismissed){
+    prompt='<div class="notice warn" style="margin-bottom:12px">'+
+      '<strong>No recovery question yet.</strong> Add one so a '+
+      'forgotten edit PIN can be reset by answering it. Choose an '+
+      'answer classmates cannot guess or find online.'+
+      '<div class="btn-grid" style="margin-top:10px">'+
+      '<button class="btn small-btn soft" type="button" id="pinRecoveryAdd">Add recovery question</button>'+
+      '<button class="btn small-btn" type="button" id="pinRecoveryLater">Later</button>'+
+      '</div></div>';
+  }
+  $('pinControls').innerHTML=prompt+
+    '<div class="pin-group">'+
+    '<button class="pin-row" type="button" id="pinChange" aria-label="Change edit PIN">'+
+    '<span class="pin-label">Change PIN</span>'+
+    '<span class="pin-chev" aria-hidden="true">\u203a</span></button>'+
+    '<button class="pin-row" type="button" id="pinRecoveryChange" aria-label="'+
+    (recovery?'Change recovery question':'Add recovery question')+'">'+
+    '<span class="pin-label">Recovery question</span>'+
+    '<span class="pin-value">'+
+    (legacy?'Choose one':recovery?'Set':'Not set')+'</span>'+
+    '<span class="pin-chev" aria-hidden="true">\u203a</span></button></div>'+
+    '<p class="sheet-footer">Protects changes to finished lectures.</p>'+
+    '<div class="pin-group pin-danger-group">'+
+    '<button class="pin-row is-danger" type="button" id="pinRemove">'+
+    '<span class="pin-label">Remove edit PIN</span></button></div>';
+  $('pinChange').onclick=function(){ pinModal('change'); };
+  $('pinRemove').onclick=function(){ pinModal('remove'); };
+  $('pinRecoveryChange').onclick=function(){ recoveryQuestionModal(); };
+  var migrate=$('pinRecoveryMigrate');
+  if(migrate) migrate.onclick=function(){ chooseLegacyRecoveryModal(); };
+  var add=$('pinRecoveryAdd');
+  if(add) add.onclick=function(){ recoveryQuestionModal(); };
+  var later=$('pinRecoveryLater');
+  if(later) later.onclick=function(){
+    if(recoveryLocked('changed')) return;
+    state.settings.pinRecoveryPromptDismissed=true;
+    if(!saveCommitted(false)){
+      state.settings.pinRecoveryPromptDismissed=false;
+      toast('Not saved — see warning','error');
+      return;
+    }
+    renderPinControls();
+  };
+}
+/* Legacy migration: current PIN first, then keep exactly one of
+   the two stored questions; the other hash is deleted. */
+function chooseLegacyRecoveryModal(){
+  if(recoveryLocked('changed')||!isLegacyPinRecovery()) return;
+  var set=state.settings;
+  openModal('<h2 id="modalTitle">Recovery question</h2>'+
+    '<p class="muted" style="margin-bottom:14px">Keep one question. '+
+    'The other answer is deleted.</p>'+
+    '<div class="field"><label for="pinCurrent">Current edit PIN</label>'+
+    '<input type="password" id="pinCurrent" inputmode="numeric" '+
+    'maxlength="6" autocomplete="off"></div>'+
+    '<div class="pick-list" role="radiogroup" aria-label="Question to keep">'+
+    [1,2].map(function(n){
+      var q=n===1?set.pinRecoveryQ1:set.pinRecoveryQ2;
+      return '<button class="pick-row" type="button" role="radio" '+
+        'aria-checked="'+(n===1?'true':'false')+'" data-keep-question="'+n+
+        '"><span class="pick-main"><span class="pick-name">'+esc(q)+
+        '</span></span><span class="pick-radio" aria-hidden="true">'+
+        PICK_CHECK_SVG+'</span></button>';
+    }).join('')+'</div>'+
+    '<p class="small" id="pinError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="pinCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="pinSave">Keep this question</button></div>');
+  markConfirmSheet(); $('modalBox').classList.add('pin-sheet');
+  var keep=1;
+  document.querySelectorAll('[data-keep-question]').forEach(function(row){
+    row.addEventListener('click',function(){
+      keep=+row.dataset.keepQuestion;
+      document.querySelectorAll('[data-keep-question]').forEach(function(r){
+        r.setAttribute('aria-checked',r===row?'true':'false');
+      });
+    });
+  });
+  $('pinCancel').onclick=closeModal;
+  (function(){var save=$('pinSave');function sync(){if(lockWaitSeconds()<=0)save.disabled=!/^\d{4,6}$/.test($('pinCurrent').value);}$('pinCurrent').addEventListener('input',sync);sync();})();
+  if(lockWaitSeconds()>0) startThrottleCountdown('pinError',['pinSave']);
+  $('pinSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    if(lockWaitSeconds()>0){
+      startThrottleCountdown('pinError',['pinSave']); return;
+    }
+    verifyPinValue($('pinCurrent').value).then(function(ok){
+      if(!ok){
+        recordLockFailure();
+        var cur=$('pinCurrent'); if(cur) cur.value='';
+        if(lockWaitSeconds()>0) startThrottleCountdown('pinError',['pinSave']);
+        else $('pinError').textContent='Current edit PIN is incorrect.';
+        return;
+      }
+      clearLockFailures();
+      var stateSnap=snapshotStateJson();
+      keepLegacyRecoveryQuestion(keep);
+      auditEntry({kind:'pin-reset',via:'recovery',
+        detail:'Recovery question kept — one question only'});
+      if(commitOrRollback(stateSnap)===false){
+        renderPinControls();
+        $('pinError').textContent='Saving could not be completed — nothing was changed. See the warning at the top, then try again.';
+        return;
+      }
+      closeModal(); renderPinControls();
+      toast('Recovery question saved');
+    });
+  };
+  setTimeout(function(){ var i=$('pinCurrent'); if(i) i.focus(); },60);
+}
+/* Add/change the one recovery question on their own. Needs the current PIN
+   (someone holding the unlocked phone must not quietly swap in a
+   question they can answer), except straight after a recovery reset,
+   where the answer was just proved and a new PIN just set. */
+function recoveryQuestionModal(opts){
+  opts=opts||{};
+  if(recoveryLocked('changed')) return;
+  if(!state.settings.pinHash) return;
+  var needsCurrent=!opts.skipCurrent;
+  var draft=opts.draft||{};
+  openModal('<h2 id="modalTitle">'+
+    (hasPinRecovery()?'Change recovery question':'Add recovery question')+'</h2>'+
+    '<p class="muted" style="margin-bottom:14px">'+
+    (needsCurrent?'Current PIN + one question and answer.'
+                 :'One question and answer.')+'</p>'+
+    (needsCurrent?'<div class="field"><label for="pinCurrent">Current edit PIN</label><input type="password" id="pinCurrent" inputmode="numeric" maxlength="6" autocomplete="off" value="'+esc(draft.current||'')+'"></div>':'')+
+    recoveryFieldsHTML(state.settings.pinRecoveryQuestion,draft)+
+    '<p class="small" id="pinError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="pinCancel">'+
+    (opts.cancelLabel||'Cancel')+'</button>'+
+    '<button class="btn primary" type="button" id="pinSave">Save</button></div>');
+  markConfirmSheet(); $('modalBox').classList.add('pin-sheet');
+  bindRecoveryQuestionPicker(function(){
+    var d=captureRecoveryDraft();
+    d.current=$('pinCurrent')?$('pinCurrent').value:'';
+    return d;
+  },function(d){
+    recoveryQuestionModal({skipCurrent:opts.skipCurrent,
+      cancelLabel:opts.cancelLabel,onDone:opts.onDone,draft:d});
+  });
+  var done=false;
+  var finish=function(){
+    if(done) return; done=true;
+    closeModal(); renderPinControls();
+    if(opts.onDone) opts.onDone();
+  };
+  $('pinCancel').onclick=finish;
+  if(needsCurrent&&lockWaitSeconds()>0)
+    startThrottleCountdown('pinError',['pinSave']);
+  (function(){var save=$('pinSave');function sync(){if(lockWaitSeconds()>0)return;
+    var ok=!needsCurrent||/^\d{4,6}$/.test($('pinCurrent').value);
+    var q=$('recQuestionValue').value;
+    if(!q||(q==='__custom__'&&!$('recQuestionCustom').value.trim()))ok=false;
+    var a=normalizeRecoveryAnswer($('recAnswer').value);
+    save.disabled=!(ok&&a.length>=3&&a===normalizeRecoveryAnswer($('recAnswer2').value));}
+    $('modalBox').querySelectorAll('input').forEach(function(i){i.addEventListener('input',sync);});sync();})();
+  $('pinSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    if(needsCurrent&&lockWaitSeconds()>0){
+      startThrottleCountdown('pinError',['pinSave']); return;
+    }
+    var err=function(m){ haptic('error'); $('pinError').textContent=m; };
+    var rec=readRecoveryFields(err);
+    if(!rec) return;
+    var verifyCurrent=!needsCurrent
+      ? Promise.resolve(true)
+      : verifyPinValue($('pinCurrent').value);
+    verifyCurrent.then(function(ok){
+      if(!ok){
+        recordLockFailure();
+        var cur=$('pinCurrent'); if(cur) cur.value='';
+        if(lockWaitSeconds()>0) startThrottleCountdown('pinError',['pinSave']);
+        else err('Current edit PIN is incorrect.');
+        return;
+      }
+      if(needsCurrent) clearLockFailures();
+      var stateSnap=snapshotStateJson();
+      var salt=uid();
+      hashRecoveryAnswer(rec.answer,salt).then(function(hash){
+        applyRecoveryQuestion(rec,hash,salt);
+        if(commitOrRollback(stateSnap)===false){
+          renderPinControls();
+          err('Saving could not be completed — nothing was changed. See the warning at the top, then try again.');
+          return;
+        }
+        toast('Recovery question saved');
+        finish();
+      });
+    });
+  };
+  setTimeout(function(){
+    var i=$(needsCurrent?'pinCurrent':'recQuestionBtn'); if(i) i.focus();
+  },60);
+}
+/* Forgot PIN? — answer the one recovery question (legacy: either
+   of the two, once), then set a new PIN. onDone runs after the
+   reset and the review/choose-one prompt,
+   e.g. to continue the edit that was gated. With no question set,
+   the honest fallback is the fresh-install restore. */
+function forgotPinModal(onDone,onCancel){
+  if(recoveryLocked('changed')) return;
+  if(!hasPinRecovery()){
+    openModal(sheetHeadX('Forgot edit PIN?','forgotClose')+
+      '<p class="muted">No recovery question set — cannot reset here.<br>'+
+      'Save backup → reinstall fresh → restore → set new PIN.</p>');
+    markConfirmSheet();
+    $('forgotClose').onclick=function(){
+      closeModal(); if(onCancel) onCancel();
+    };
+    return;
+  }
+  var set=state.settings, legacy=isLegacyPinRecovery();
+  var fields=legacy
+    ? '<div class="field"><label for="forgotAnswer1">'+
+      esc(set.pinRecoveryQ1)+'</label>'+
+      '<input type="password" id="forgotAnswer1" autocomplete="off"></div>'+
+      '<div class="field"><label for="forgotAnswer2">'+
+      esc(set.pinRecoveryQ2)+'</label>'+
+      '<input type="password" id="forgotAnswer2" autocomplete="off"></div>'
+    : '<div class="field"><label for="forgotAnswer1">'+
+      esc(set.pinRecoveryQuestion)+'</label>'+
+      '<input type="password" id="forgotAnswer1" autocomplete="off"></div>';
+  openModal('<h2 id="modalTitle">Forgot edit PIN?</h2>'+
+    '<p class="muted" style="margin-bottom:14px">'+
+    (legacy
+      ? 'Answer either question. Then keep one.'
+      : 'Answer your recovery question.')+'</p>'+fields+
+    '<p class="small" id="forgotError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="forgotCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="forgotOk">Continue</button></div>');
+  markConfirmSheet(); $('modalBox').classList.add('pin-sheet');
+  $('forgotCancel').onclick=function(){
+    closeModal(); if(onCancel) onCancel();
+  };
+  var tryAnswers=function(){
+    if(recoveryLocked('changed')) return;
+    if(recoveryWaitSeconds()>0){
+      (function(){var ok=$('forgotOk');function sync(){if(recoveryWaitSeconds()<=0)ok.disabled=!normalizeRecoveryAnswer($('forgotAnswer1').value)&&!($('forgotAnswer2')&&normalizeRecoveryAnswer($('forgotAnswer2').value));}
+    ['forgotAnswer1','forgotAnswer2'].forEach(function(id){var i=$(id);if(i)i.addEventListener('input',sync);});sync();})();
+  startThrottleCountdown('forgotError',['forgotOk'],recoveryWaitSeconds);
+      return;
+    }
+    var a1=normalizeRecoveryAnswer($('forgotAnswer1').value);
+    var checks=legacy
+      ? [verifyRecoveryValue(a1,state.settings.pinRecoveryA1Salt,
+           state.settings.pinRecoveryA1Hash,'pinRecoveryA1Hash'),
+         verifyRecoveryValue(
+           normalizeRecoveryAnswer($('forgotAnswer2').value),
+           state.settings.pinRecoveryA2Salt,
+           state.settings.pinRecoveryA2Hash,'pinRecoveryA2Hash')]
+      : [verifyRecoveryValue(a1,
+           state.settings.pinRecoveryAnswerSalt,
+           state.settings.pinRecoveryAnswerHash,
+           'pinRecoveryAnswerHash')];
+    Promise.all(checks).then(function(results){
+      var matched=0;
+      if(legacy){
+        if(results[0]) matched=1;
+        else if(results[1]) matched=2;
+      }else if(results[0]) matched=1;
+      if(!matched){
+        haptic('error');
+        recordRecoveryFailure();
+        ['forgotAnswer1','forgotAnswer2'].forEach(function(id){
+          var input=$(id); if(input) input.value='';
+        });
+        if(recoveryWaitSeconds()>0)
+          startThrottleCountdown('forgotError',['forgotOk'],recoveryWaitSeconds);
+        else $('forgotError').textContent=
+          'Answer does not match.';
+        var first=$('forgotAnswer1'); if(first) first.focus();
+        return;
+      }
+      resetPinAfterRecovery(onDone,legacy?matched:0,onCancel);
+    });
+  };
+  $('forgotOk').onclick=tryAnswers;
+  ['forgotAnswer1','forgotAnswer2'].forEach(function(id){
+    var input=$(id);
+    if(input) input.addEventListener('keydown',function(e){
+      if(e.key==='Enter') tryAnswers();
+    });
+  });
+  (function(){var ok=$('forgotOk');function sync(){if(recoveryWaitSeconds()<=0)ok.disabled=!normalizeRecoveryAnswer($('forgotAnswer1').value)&&!($('forgotAnswer2')&&normalizeRecoveryAnswer($('forgotAnswer2').value));}
+    ['forgotAnswer1','forgotAnswer2'].forEach(function(id){var i=$(id);if(i)i.addEventListener('input',sync);});sync();})();
+  startThrottleCountdown('forgotError',['forgotOk'],recoveryWaitSeconds);
+  setTimeout(function(){ var i=$('forgotAnswer1'); if(i) i.focus(); },60);
+}

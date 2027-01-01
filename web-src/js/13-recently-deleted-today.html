@@ -1,0 +1,1408 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- Recently deleted (defect 103) ----------
+   Deleted lectures live only here: newest deleted first, exact
+   Restore, explicit Delete forever, kept until the user acts.
+   They are excluded from every normal surface because the live
+   lecture record is gone; this list reads the delete journal. */
+function recentlyDeletedOps(){
+  return undoOpsList().filter(function(op){
+    return op.kind==='deleteLecture'&&op.prior&&op.prior.length;
+  }).slice().sort(function(a,b){
+    return (b.createdAt||0)-(a.createdAt||0);
+  });
+}
+function renderRecentlyDeleted(){
+  var sub=$('recentlyDeletedSub');
+  var ops=recentlyDeletedOps();
+  if(sub) sub.textContent=ops.length
+    ? plural(ops.length,'lecture') : 'None';
+  var body=$('recentlyDeletedBody');
+  if(!body) return;
+  if(!ops.length){
+    body.innerHTML='<div class="empty card"><strong>Nothing deleted</strong></div>';
+    return;
+  }
+  body.innerHTML='<ul class="list">'+ops.map(function(op){
+    var l=op.prior[0];
+    var counts=l.status==='cancelled'
+      ? 'Cancelled'
+      : historyStatus(l,false).html;
+    var dd=op.createdAt?new Date(op.createdAt):null;
+    var deletedOn=dd
+      ? 'Deleted '+fmtDate(dd.getFullYear()+'-'+
+          String(dd.getMonth()+1).padStart(2,'0')+'-'+
+          String(dd.getDate()).padStart(2,'0'))
+      : 'Deleted';
+    return '<li class="list-item"><div class="history-main">'+
+      '<span class="history-title">'+esc(lectureNameText(l))+'</span>'+
+      '<span class="history-meta">'+esc(fmtDate(l.date))+
+      (l.time?' · '+esc(lectureTimeLabel(l)):'')+'</span>'+
+      counts+
+      '<span class="history-meta">'+esc(deletedOn)+'</span>'+
+      '<span class="rd-actions">'+
+      '<button class="btn small-btn soft" type="button" '+
+      'data-rd-restore="'+esc(op.id)+'">'+icon('restore',18)+
+      ' Restore</button>'+
+      '<button class="btn small-btn soft danger-text" type="button" '+
+      'data-rd-forever="'+esc(op.id)+'">'+icon('trash',18)+
+      ' Delete forever</button></span>'+
+      '</div></li>';
+  }).join('')+'</ul>';
+  body.querySelectorAll('[data-rd-restore]').forEach(function(b){
+    b.addEventListener('click',function(){
+      performUndo(b.dataset.rdRestore);
+      renderRecentlyDeleted();
+    });
+  });
+  body.querySelectorAll('[data-rd-forever]').forEach(function(b){
+    b.addEventListener('click',function(){
+      deleteForeverOp(b.dataset.rdForever);
+    });
+  });
+}
+/* ---------- MORE sections (popup pages) ---------- */
+/* Students and Subjects are their own tabs; More is a menu whose rows
+   open export, backup, security, semester, data status and about as popup
+   pages. Deep links (backup banner, first-run steps) open the right
+   popup over whatever tab the CR is on, and back returns there —
+   a tap must always reveal its section (the dead-panel lesson), so
+   popups never hide themselves. */
+var MORE_POPUPS={'past-lectures':'past-lectures',attendance:'past-lectures',subjects:'subjects',lectures:'subjects',warnings:'warnings',student:'student','student-attendance':'student',export:'export',backup:'backup',security:'security',pin:'security',semesters:'semester',
+  semester:'semester',data:'data',utilities:'utilities',share:'utilities',updates:'updates',help:'about',about:'about',
+  'recently-deleted':'recently-deleted',deleted:'recently-deleted'};
+function showMoreSection(name,opener){
+  if(name==='export') setExportMode('instructor');
+  openPopup(MORE_POPUPS[name]||'export',opener);
+}
+/* ---------- More search (Apple Settings style) ----------
+   One keyword index over every More row and the settings inside
+   its subpages. Results are grouped inset rows: bare icon,
+   label, path subtitle (More › Backup). A tap opens the exact
+   page and scrolls to/highlights the exact section; only safe
+   navigation executes (batch panel expand, change-log sheet).
+   Destructive destinations — Clear all data,
+   Delete semester, Revert to defaults — open their section and
+   never execute. Empty query is the normal More tab, untouched;
+   back from a destination returns to the query, results and
+   scroll the CR left (popup return focus/scroll). */
+var MORE_SEARCH_INDEX=[
+ {label:'Attendance',path:'Attendance',icon:'calendar',
+  action:'attendance-list',
+  keys:'attendance viewer past lectures history records marked cancelled list'},
+ {label:'Attendance calendar',path:'Attendance › Calendar',icon:'calendar',
+  action:'attendance-calendar',
+  keys:'attendance calendar viewer month week past lectures schedule'},
+ {label:'Attendance sheet',path:'Attendance › Sheet',icon:'sheet',
+  action:'attendance-sheet',
+  keys:'attendance sheet viewer matrix excel past lectures'},
+ {label:'Subjects',path:'More › Subjects',icon:'layers',popup:'subjects',
+  keys:'subjects lectures setup instructor add subject'},
+ {label:'Lectures',path:'More › Subjects › Lectures',icon:'calendar',
+  action:'timetable',
+  keys:'lectures timetable schedule classes by day by subject slots weekly thursday monday'},
+ {label:'Attendance warnings',path:'More › Warnings',icon:'alert',
+  popup:'warnings',
+  keys:'warnings attendance at risk below eligibility short'},
+ {label:'Export Excel',path:'More',icon:'download',popup:'export',
+  mode:'instructor',keys:'export excel xlsx download sheet instructor student'},
+ {label:'Instructor Excel',path:'More › Export Excel',icon:'download',
+  popup:'export',mode:'instructor',target:'exportInstructorPane',
+  keys:'instructor excel export xlsx sheet subject download'},
+ {label:'Student Excel',path:'More › Export Excel',icon:'download',
+  popup:'export',mode:'student',target:'exportStudentPane',
+  keys:'student excel export xlsx sheet download attendance'},
+ {label:'Batch student export',path:'More › Export Excel',icon:'users',
+  popup:'export',mode:'student',target:'batchExportToggle',expandBatch:true,
+  keys:'batch student export excel many multiple all students xlsx'},
+ {label:'Backup',path:'More',icon:'save',popup:'backup',
+  keys:'backup restore save copy download cabackup file'},
+ {label:'Save backup',path:'More › Backup',icon:'save',popup:'backup',
+  target:'downloadBackupBtn',keys:'save backup download copy cabackup export folder'},
+ {label:'Restore backup',path:'More › Backup',icon:'restore',popup:'backup',
+  target:'restoreBackupBtn',
+  keys:'restore backup import load recover file cabackup new phone guidance'},
+ {label:'Backup folder',path:'More › Backup',icon:'save',popup:'backup',
+  target:'backupFolderBox',keys:'backup folder automatic auto save place'},
+ {label:'Last backup',path:'More › Backup',icon:'clock',popup:'backup',
+  target:'lastBackupText',keys:'last backup when saved date'},
+ {label:'Edit PIN',path:'More',icon:'shield',popup:'security',
+  keys:'edit pin security password lock code change remove set'},
+ {label:'Security question',path:'More › Edit PIN',icon:'shield',
+  popup:'security',target:'pinControls',
+  keys:'security recovery question answer forgot pin reset mother school'},
+ {label:'Forgot PIN',path:'More › Edit PIN',icon:'shield',
+  popup:'security',target:'pinControls',
+  keys:'forgot pin recovery question reset locked password'},
+ {label:'Semester',path:'More',icon:'layers',popup:'semester',
+  keys:'semester switch current archived view term'},
+ {label:'Start new semester',path:'More › Semester',icon:'plus',
+  popup:'semester',target:'startSemesterBtn',
+  keys:'start new semester rollover next term carry students'},
+ {label:'Delete semester',path:'More › Semester',icon:'trash',
+  popup:'semester',target:'semesterList',
+  keys:'delete semester remove archived term erase'},
+ {label:'Academic calendar',path:'More › Semester',icon:'calendar',
+  popup:'semester',target:'academicCalendarRow',
+  keys:'academic calendar atelligance forecast possible lectures commencement classes commence mid term midterm final exams teaching ends resume breaks holidays dates'},
+ {label:'Mid-term exams',path:'More › Semester',icon:'calendar',
+  popup:'semester',target:'academicCalendarRow',
+  keys:'mid term midterm exams academic calendar atelligance till mid possible lectures'},
+ {label:'Final exams',path:'More › Semester',icon:'calendar',
+  popup:'semester',target:'academicCalendarRow',
+  keys:'final exams term academic calendar atelligance teaching ends semester ends'},
+ {label:'Classes commence',path:'More › Semester',icon:'calendar',
+  popup:'semester',target:'academicCalendarRow',
+  keys:'classes commence commencement start academic calendar atelligance'},
+ {label:'Breaks / holidays',path:'More › Semester',icon:'calendar',
+  popup:'semester',target:'academicCalendarRow',
+  keys:'breaks holidays vacation academic calendar atelligance'},
+ {label:'Data status',path:'More',icon:'database',popup:'data',
+  keys:'data status storage records counts check health'},
+ {label:'Logs',path:'More',icon:'list',action:'logs',
+  keys:'logs log history backup failed reason diagnostics problem'},
+ {label:'Recently deleted',path:'More',icon:'trash',
+  popup:'recently-deleted',
+  keys:'recently deleted delete marking undo restore deleted lectures trash recover'},
+ {label:'Storage',path:'More › Data status',icon:'database',popup:'data',
+  target:'dataStatusBody',keys:'storage space used size full device'},
+ {label:'Change log',path:'More › Data status',icon:'list',popup:'data',
+  target:'changeLogRow',openTarget:true,
+  keys:'change log edits history audit finished lectures'},
+ {label:'Safety snapshots',path:'More › Data status',icon:'layers',
+  popup:'data',target:'dataStatusBody',
+  keys:'safety snapshots snapshot automatic copies restore final'},
+ {label:'Copy diagnostics',path:'More › Data status',icon:'copy',
+  popup:'data',target:'copyDiagnosticsRow',
+  keys:'diagnostics copy debug errors version report problem'},
+ {label:'Clear all data',path:'More › Data status',icon:'trash',
+  popup:'data',target:'dangerZone',
+  keys:'clear all data delete everything erase reset wipe danger'},
+ {label:'Preferences',path:'More',icon:'toggle',popup:'preferences',
+  keys:'preferences settings roll format thresholds haptics defaults'},
+ {label:'Roll format',path:'More › Preferences',icon:'list',
+  popup:'preferences',target:'prefPrefix',
+  keys:'roll format prefix digits number 2026 se pattern'},
+ {label:'Eligibility threshold',path:'More › Preferences',icon:'chart',
+  popup:'preferences',target:'prefEligibilityValue',
+  keys:'eligibility threshold percent 75 needed attendance rules'},
+ {label:'Warning threshold',path:'More › Preferences',icon:'alert',
+  popup:'preferences',target:'prefWarningValue',
+  keys:'warning threshold level percent 80 listed attendance rules'},
+ {label:'Minimum lectures',path:'More › Preferences',icon:'chart',
+  popup:'preferences',target:'prefMinValue',
+  keys:'minimum lectures held before warning threshold rules'},
+ {label:'Haptic feedback',path:'More › Preferences',icon:'toggle',
+  popup:'preferences',target:'hapticsToggle',
+  keys:'haptics haptic vibration feedback buzz tap'},
+ {label:'Revert to defaults',path:'More › Preferences',icon:'restore',
+  popup:'preferences',target:'prefResetBtn',
+  keys:'revert defaults reset preferences restore settings'},
+ {label:'Updates',path:'More',icon:'download',popup:'updates',
+  keys:'updates update version check download install crucial later alerts notifications'},
+ {label:'Check for updates',path:'More › Updates',icon:'download',
+  popup:'updates',target:'updateCheckBtn',
+  keys:'check for updates update version latest download install'},
+ {label:'Update alerts',path:'More › Updates',icon:'alert',
+  popup:'updates',target:'updateNormalAlerts',
+  keys:'update alerts notifications normal crucial background check'},
+ {label:'Mobile data downloads',path:'More › Updates',icon:'download',
+  popup:'updates',target:'updateMobileDownloads',
+  keys:'mobile data download updates wifi wi-fi cellular'},
+ {label:'About',path:'More',icon:'help',popup:'about',
+  keys:'about version maker made by app'},
+ {label:'Version',path:'More › About',icon:'help',popup:'about',
+  target:'aboutVersion',keys:'version about build number update'},
+ {label:'What’s new',path:'More › About',icon:'list',popup:'about',
+  action:'whats-new',
+  keys:'whats new what is new release notes changelog updates version changes'},
+ {label:'Privacy Policy',path:'More › About',icon:'shield',popup:'about',
+  action:'privacy',keys:'privacy policy data tracking account ads analytics'},
+ {label:'Terms of Use',path:'More › About',icon:'list',popup:'about',
+  action:'terms',
+  keys:'terms of use conditions agreement legal accept beta rules'},
+ {label:'License',path:'More › About',icon:'list',popup:'about',
+  action:'license',
+  keys:'license gpl open source copyright free software fork'},
+ {label:'Responsibility',path:'More › About',icon:'shield',popup:'about',
+  action:'responsibility',
+  keys:'responsibility disclaimer warranty beta as is official university verify records'},
+ {label:'Report a bug',path:'More › About',icon:'help',popup:'about',
+  action:'support-bug',
+  keys:'contact support bug report feedback issue problem'},
+ {label:'Suggest a feature',path:'More › About',icon:'help',popup:'about',
+  action:'support-feature',
+  keys:'contact support suggestion feature feedback idea request'},
+ {label:'Security issue',path:'More › About',icon:'shield',popup:'about',
+  action:'support-security',
+  keys:'contact support security advisory vulnerability report data loss'},
+ {label:'LinkedIn',path:'More › About',icon:'open',popup:'about',
+  target:'aboutLinkedinRow',keys:'linkedin contact general muhammad hammad profile maker'},
+ {label:'GitHub',path:'More › About',icon:'open',popup:'about',
+  target:'aboutGithubRow',keys:'github muhammad hammad profile'},
+ {label:'Source code',path:'More › About',icon:'open',popup:'about',
+  target:'aboutSourceRow',keys:'source code github repository repo open source gpl'},
+ {label:'Utilities',path:'More',icon:'toggle',popup:'utilities',
+  keys:'utilities share app backup apk tools'},
+ {label:'Share app',path:'More › Utilities',icon:'open',
+  popup:'utilities',target:'shareAppBtn',
+  keys:'share app apk send install friend utilities'},
+ {label:'Share backup',path:'More › Utilities',icon:'open',
+  popup:'utilities',target:'shareBackupBtn',
+  keys:'share backup backup file cabackup records send transfer utilities'},
+ {label:'Share app + backup',path:'More › Utilities',icon:'open',
+  popup:'utilities',target:'shareAppBackupBtn',
+  keys:'share app backup apk records send transfer utilities'}
+];
+function moreSearchMatches(entry,q){
+  var hay=searchNorm(entry.label+' '+entry.path+' '+entry.keys);
+  return q.split(' ').every(function(t){ return hay.indexOf(t)>=0; });
+}
+function renderMoreSearch(){
+  var input=$('moreSearch'), box=$('moreSearchResults'),
+      normal=$('moreNormal');
+  if(!input||!box||!normal) return;
+  var raw=input.value.trim(), q=searchNorm(raw);
+  if(!q){
+    box.hidden=true; box.innerHTML=''; normal.hidden=false;
+    return;
+  }
+  normal.hidden=true; box.hidden=false;
+  var hits=MORE_SEARCH_INDEX.filter(function(e){
+    return moreSearchMatches(e,q);
+  }).map(function(e){
+    var label=searchNorm(e.label);
+    var score=label===q?0:label.indexOf(q)===0?1:
+      label.indexOf(q)>=0?2:3;
+    return {entry:e,score:score};
+  }).sort(function(a,b){ return a.score-b.score; })
+   .map(function(x){ return x.entry; });
+  box.innerHTML=hits.length
+    ? '<div class="more-results-group">'+hits.map(function(e){
+        var i=MORE_SEARCH_INDEX.indexOf(e);
+        return '<button class="more-result-row" type="button" '+
+          'data-more-result="'+i+'"'+
+          (e.mode?' data-export-mode="'+e.mode+'"':'')+
+          ' aria-label="'+esc(e.label)+', '+esc(e.path)+'">'+
+          icon(e.icon)+
+          '<span class="more-result-main">'+
+          '<span class="more-result-label">'+esc(e.label)+'</span>'+
+          '<span class="more-result-path">'+esc(e.path)+'</span>'+
+          '</span>'+
+          '<span class="lecture-action-chev" aria-hidden="true">›</span>'+
+          '</button>';
+      }).join('')+'</div>'
+    : '<div class="more-results-group"><p class="more-no-results">'+
+      'No settings match “'+esc(raw)+'”.</p></div>';
+  box.querySelectorAll('[data-more-result]').forEach(function(row){
+    row.addEventListener('click',function(){
+      openMoreSearchResult(
+        MORE_SEARCH_INDEX[+row.dataset.moreResult],row);
+    });
+  });
+}
+function openMoreSearchResult(entry,row){
+  if(!entry) return;
+  /* Timetable is a Subjects-tab segment, not a popup: open it
+     there, with Back returning to this exact search. */
+  if(entry.action==='timetable'){
+    openTimetableView(row); return;
+  }
+  if(entry.action==='logs'){ openAppLogs(); return; }
+  if(entry.action&&entry.action.indexOf('attendance-')===0){
+    openAttendanceViewer(entry.action.slice(11),row); return;
+  }
+  /* Every result opens its canonical page and highlights the exact
+     row — search never executes the action itself, share included.
+     Back returns to the query, results and scroll left behind. */
+  openPopup(entry.popup,row);
+  if(entry.action==='whats-new'||entry.action==='privacy'||
+     entry.action==='terms'||entry.action==='license'||
+     entry.action==='responsibility'||
+     (entry.action&&entry.action.indexOf('support-')===0)){
+    /* Deep link: About first, then its sheet; Back closes the
+       sheet to About, then returns to this exact search. */
+    setTimeout(function(){
+      if(entry.action==='whats-new')
+        openWhatsNew($('aboutWhatsNewBtn'));
+      else if(entry.action==='privacy')
+        openPrivacyPolicy($('aboutPrivacyBtn'));
+      else if(entry.action==='terms')
+        openTermsOfUse($('aboutTermsBtn'));
+      else if(entry.action==='responsibility')
+        openResponsibility($('aboutResponsibilityBtn'));
+      else if(entry.action&&entry.action.indexOf('support-')===0)
+        openSupport(entry.action.slice(8));
+      else openLicense($('aboutLicenseBtn'));
+    },90);
+    return;
+  }
+  if(!entry.target&&!entry.targetSelector) return;
+  /* Let the popup render its section, then land on it. Scroll
+     and highlight only — destructive rows are never clicked. */
+  setTimeout(function(){
+    var page=$('popup-'+entry.popup); if(!page) return;
+    if(entry.expandBatch){
+      var toggle=$('batchExportToggle');
+      if(toggle&&toggle.getAttribute('aria-checked')!=='true')
+        toggle.click();
+    }
+    var target=entry.target?$(entry.target)
+      :page.querySelector(entry.targetSelector);
+    if(!target) return;
+    if(entry.openTarget){ target.click(); return; }
+    var body=page.querySelector('.popup-body');
+    if(body&&target.getBoundingClientRect){
+      var top=body.scrollTop+
+        target.getBoundingClientRect().top-
+        body.getBoundingClientRect().top-16;
+      body.scrollTop=Math.max(0,top);
+    }
+    target.classList.remove('search-flash');
+    void target.offsetWidth;
+    target.classList.add('search-flash');
+    setTimeout(function(){
+      target.classList.remove('search-flash');
+    },1500);
+  },90);
+}
+if($('moreSearch')){
+  $('moreSearch').addEventListener('input',
+    debouncedRender(function(){
+      renderMoreSearch(); topMainList();
+    }));
+  renderMoreSearch();
+}
+
+function initPopupPages(){
+  /* Popup markup sits beside its tab's menu in the source; move the
+     pages to body level so no tab transform/scroll container can
+     clip or offset their fixed full-screen layout. Moving a node
+     keeps every listener already bound inside it. */
+  var modal=$('modalBackdrop');
+  document.querySelectorAll('.popup-page').forEach(function(el){
+    el.hidden=true;
+    modal.parentNode.insertBefore(el,modal);
+  });
+}
+
+/* ---------- TIMETABLE (suggestions only — never locks marking) ---------- */
+var DAY_NAMES=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+var DAY_ORDER=[1,2,3,4,5,6,0];
+function timetableEntryById(id){ return state.timetable.find(function(t){return t.id===id;})||null; }
+function ttQuery(){
+  var input=$('subjectSearch');
+  return {q:searchNorm(input?input.value:''),
+    raw:input?input.value.trim():''};
+}
+function ttMatches(sub,q){
+  if(!q) return true;
+  var text=subjectSearchText(sub);
+  return q.split(' ').every(function(t){
+    return text.indexOf(t)>=0;
+  });
+}
+/* Clashes inside the timetable view count active subjects only:
+   an archived subject is out of the normal timetable, so its
+   slots never badge a live block. Canonical slot editing keeps
+   its own full clash warning. */
+function ttBlockClash(block){
+  var conflicts=timetableConflicts(block.t,block.t.id)
+    .filter(function(t){
+      var other=subjectById(t.subjectId);
+      return other&&!other.archived;
+    });
+  var invalid=slotHasInvalidEnd(block.t);
+  if(!conflicts.length&&!invalid) return null;
+  var parts=[];
+  if(conflicts.length){
+    var seen={}, names=[];
+    conflicts.forEach(function(t){
+      var name=slotSubjectName(t);
+      if(!seen[name]){ seen[name]=true; names.push(name); }
+    });
+    parts.push('Slot clash · Overlaps '+names.join(', ')+
+      ' · '+clashOverlapLabel(block.t,conflicts[0]));
+  }
+  if(invalid) parts.push('Check slot time · End before start');
+  return parts.join(' · ');
+}
+/* Plain academic-calendar context, only when the selected
+   weekday is today and today is not a teaching day. The weekly
+   timetable stays viewable; manual marking rules are unchanged
+   (today's Mark/Open action below is manual, never suggested). */
+function ttPhaseContextHTML(){
+  if(timetableDay!==new Date().getDay()) return '';
+  if(typeof selectedCalendar!=='function'||
+     typeof academicPhase!=='function') return '';
+  var cal=selectedCalendar();
+  if(!cal) return '';
+  var phase=academicPhase(cal,todayISO());
+  if(phase.kind==='none'||phase.kind==='teaching') return '';
+  var title='', sub='';
+  if(phase.kind==='before'){
+    title='Classes commence '+fmtDate(cal.commence);
+  }else if(phase.kind==='mid'){
+    title='Mid-term exams';
+    sub=cal.resume?'Classes resume '+fmtDate(cal.resume)
+      :'No normal lectures';
+  }else if(phase.kind==='break'){
+    title=phase.break.label||'Break';
+    sub=fmtDate(phase.break.from)+' – '+fmtDate(phase.break.to);
+  }else if(phase.kind==='afterTeaching'){
+    title='Teaching ended';
+    sub=cal.finalStart?'Final exams '+fmtDate(cal.finalStart):'';
+  }else if(phase.kind==='final'){
+    title='Final exams';
+    sub=cal.semesterEnd?'Semester ends '+fmtDate(cal.semesterEnd):'';
+  }else if(phase.kind==='afterSemester'){
+    title='Semester ended';
+    sub='Start a new semester in More → Semester';
+  }
+  if(!title) return '';
+  return '<p class="tt-context" role="status"><strong>'+
+    esc(title)+'</strong>'+(sub?' · '+esc(sub):'')+'</p>';
+}
+
+/* ---------- Lectures row actions ----------
+   Lectures is the weekly timetable template only — scheduled
+   slots, never dated occurrence history. Today earns Mark/Open;
+   past/future weekdays show the slot with row tap = subject
+   Overview and no action label. Hold carries Edit slot /
+   Edit subject / Export / Mark extra where valid. Recorded
+   past lectures live in Attendance / subject recent; a
+   missed date is marked via Other date / backfill with an
+   explicit date, never a timetable history dump. */
+function ttWeekdayRelation(day){
+  var today=new Date().getDay();
+  var diff=DAY_ORDER.indexOf(day)-DAY_ORDER.indexOf(today);
+  return diff===0?'today':diff<0?'past':'future';
+}
+function ttISODate(d){
+  return d.getFullYear()+'-'+
+    String(d.getMonth()+1).padStart(2,'0')+'-'+
+    String(d.getDate()).padStart(2,'0');
+}
+/* The dated occurrence this weekday means in the current week:
+   most recent past weekday, today, or the coming future day. */
+function ttDateForWeekday(day){
+  var now=new Date();
+  var diff=DAY_ORDER.indexOf(day)-
+    DAY_ORDER.indexOf(now.getDay());
+  return ttISODate(new Date(now.getFullYear(),
+    now.getMonth(),now.getDate()+diff));
+}
+function ttOccurrenceAction(block,todayState){
+  /* Lectures is the weekly timetable template only. The one
+     dated action a row earns is today's Mark/Open; past and
+     future weekdays carry no action label (row tap = subject
+     Overview, chevron on the row) and never list previous
+     dated occurrences. Past records live in Attendance;
+     a missed date is marked via Other date / backfill. */
+  if(isReadOnly()||block.sub.archived) return null;
+  if(ttWeekdayRelation(block.t.day)!=='today') return null;
+  var name=subjectNameText(block.sub);
+  if(todayState&&todayState.lec)
+    return {kind:'today',label:'Open',
+      aria:(todayState.cancelled
+        ?'View cancelled lecture — '+name+' today'
+        :'Open lecture — '+name+' today')};
+  return {kind:'today',label:'Mark',
+    aria:'Mark attendance — '+name+' today'};
+}
+function ttActionHTML(block,action){
+  if(!action) return '';
+  /* No chevron beside the action: the row tap (subject
+     Overview) and the Mark/Open action are the two targets,
+     a third duplicate chevron only blurs which is which. */
+  return '<button class="tt-action" type="button" '+
+    'data-tt-today-action="'+esc(block.t.id)+'" '+
+    'data-tt-today-kind="'+action.kind+'" '+
+    'data-tt-today-day="'+block.t.day+'" '+
+    'aria-label="'+esc(action.aria)+'">'+action.label+
+    '</button>';
+}
+function ttBlockHTML(block,opts){
+  opts=opts||{};
+  var sub=block.sub, t=block.t;
+  var range=slotRangeLabel(t.start,t.end);
+  var clash=ttBlockClash(block);
+  var stateText='';
+  if(opts.todayState&&opts.todayState.cancelled)
+    stateText='Cancelled today';
+  else if(opts.todayState&&opts.todayState.skipped)
+    stateText='Skipped today';
+  var meta=sub.instructor+(sub.archived?' · Archived':'')+
+    (stateText?' · '+stateText:'');
+  var label=DAY_NAMES[t.day]+' '+range+', '+
+    subjectNameText(sub)+', '+sub.instructor+
+    (sub.archived?', archived':'')+
+    (stateText?'. '+stateText:'')+
+    (clash?'. '+clash:'')+
+    '. Tap for subject stats. Hold for actions.';
+  var html='<li class="list-item tt-item">'+
+    '<button class="tt-open" type="button" data-tt-block="'+
+    esc(t.id)+'" data-tt-subject="'+esc(sub.id)+
+    '" data-tt-day="'+t.day+'" aria-haspopup="dialog" '+
+    'aria-label="'+esc(label)+'">'+
+    '<span class="tt-main">'+
+    '<span class="tt-time">'+esc(range)+'</span>'+
+    '<span class="tt-name">'+esc(subjectNameText(sub))+'</span>'+
+    '<span class="tt-sub">'+esc(meta)+'</span></span>'+
+    (opts.occurrence?''
+      :'<span class="subject-chev" aria-hidden="true">›</span>')+
+    '</button>'+ttActionHTML(block,opts.occurrence);
+  if(clash){
+    if(isReadOnly())
+      html+='<div class="tt-clash" role="alert">'+
+        esc(clash)+'</div>';
+    else
+      html+='<button class="tt-clash" type="button" '+
+        'data-tt-clash="'+esc(sub.id)+'" aria-label="'+
+        esc(clash+'. Edit '+subjectNameText(sub)+' slots.')+
+        '">'+esc(clash)+'</button>';
+  }
+  return html+'</li>';
+}
+function ttPossibleText(subject,maps){
+  if(!maps||typeof subjectPossible!=='function') return '';
+  var parts=[];
+  var cal=typeof selectedCalendar==='function'
+    ?selectedCalendar():null;
+  var mid=subjectPossible(subject,'mid',maps.mid);
+  /* After mid exams the till-mid count is history, not guidance;
+     the quiet line leads with what is still ahead. */
+  if(mid&&mid.available&&
+     !(cal&&cal.midStart&&todayISO()>=cal.midStart))
+    parts.push('Till mid '+mid.total);
+  var full=subjectPossible(subject,'full',maps.full);
+  if(full&&full.available)
+    parts.push('Full semester '+full.total);
+  return parts.length
+    ?'Possible lectures · '+parts.join(' · '):'';
+}
+function ttSubjectGroupHTML(subject,maps){
+  var blocks=[];
+  DAY_ORDER.forEach(function(day){
+    timetableBlocksForWeekday(day).forEach(function(b){
+      if(b.t.subjectId===subject.id) blocks.push(b);
+    });
+  });
+  var possible=subject.archived?''
+    :ttPossibleText(subject,maps);
+  var meta=subject.instructor+
+    (subject.archived?' · Archived':'')+
+    (blocks.length?'':' · No slots');
+  var label=subjectNameText(subject)+', '+subject.instructor+
+    (subject.archived?', archived':'')+
+    (blocks.length?'':'. No slots')+
+    (possible?'. '+possible:'')+
+    '. Tap for subject stats. Hold for actions.';
+  var html='<div class="tt-group">'+
+    '<button class="tt-subject-open" type="button" '+
+    'data-tt-subject-row="'+esc(subject.id)+'" '+
+    'aria-haspopup="dialog" aria-label="'+esc(label)+'">'+
+    '<span class="tt-main">'+
+    '<span class="tt-name">'+
+    esc(subjectNameText(subject))+'</span>'+
+    '<span class="tt-sub">'+esc(meta)+'</span>'+
+    (possible?'<span class="tt-sub">'+esc(possible)+
+      '</span>':'')+
+    '</span>'+
+    '<span class="subject-chev" aria-hidden="true">›</span>'+
+    '</button>';
+  var todayWeekday=new Date().getDay(), todayById={};
+  if(typeof resolveSlotsForDate==='function')
+    resolveSlotsForDate(todayISO(),todayWeekday)
+      .forEach(function(x){ todayById[x.t.id]=x; });
+  html+=blocks.map(function(b){
+    var clash=ttBlockClash(b);
+    var range=slotRangeLabel(b.t.start,b.t.end);
+    var todayState=b.t.day===todayWeekday
+      ?todayById[b.t.id]:null;
+    var occurrence=ttOccurrenceAction(b,todayState);
+    var stateText=todayState&&todayState.cancelled
+      ?' · Cancelled today'
+      :todayState&&todayState.skipped?' · Skipped today':'';
+    var slotLabel=DAY_NAMES[b.t.day]+' '+range+', '+
+      subjectNameText(subject)+stateText+
+      (clash?'. '+clash:'')+
+      (isReadOnly()||subject.archived
+        ?'. Tap for subject stats.'
+        :b.periodCount>1?'. Tap to edit slots.'
+        :'. Tap to edit slot.')+
+      ' Hold for actions.';
+    /* Slot tap edits the weekly slot; today's trailing plain
+       action marks/opens today. Past/future slots carry only
+       the chevron on the slot tap — no history action. */
+    return '<div class="tt-slot-row">'+
+      '<button class="tt-slot-open" type="button" '+
+      'data-tt-slot="'+esc(b.t.id)+'" data-tt-slot-subject="'+
+      esc(subject.id)+'" data-tt-day="'+b.t.day+'" '+
+      'aria-label="'+esc(slotLabel)+'">'+
+      '<span class="tt-slot-day">'+TT_DAY_SHORT[b.t.day]+
+      '</span>'+
+      '<span class="tt-slot-range">'+esc(range)+
+      esc(stateText)+'</span>'+
+      (clash?'<span class="tt-slot-clash">'+
+        (slotHasInvalidEnd(b.t)?'Check time':'Clash')+
+        '</span>':'')+
+      (occurrence?''
+        :'<span class="subject-chev" aria-hidden="true">›</span>')+
+      '</button>'+
+      (occurrence
+        ?'<button class="tt-action" type="button" '+
+          'data-tt-today-action="'+esc(b.t.id)+'" '+
+          'data-tt-today-kind="'+occurrence.kind+'" '+
+          'data-tt-today-day="'+b.t.day+'" '+
+          'aria-label="'+esc(occurrence.aria)+'">'+
+          occurrence.label+'</button>'
+        :'')+
+      '</div>';
+  }).join('');
+  return html+'</div>';
+}
+function wireTimetableBody(body){
+  if(!body) return;
+  body.querySelectorAll('[data-tt-block]').forEach(function(b){
+    b.addEventListener('click',function(){
+      subjectSummaryModal(subjectById(b.dataset.ttSubject),b);
+    });
+  });
+  body.querySelectorAll('[data-tt-subject-row]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        subjectSummaryModal(
+          subjectById(b.dataset.ttSubjectRow),b);
+      });
+    });
+  body.querySelectorAll('[data-tt-clash]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var subject=subjectById(b.dataset.ttClash);
+      if(subject) subjectFormModal(subject,{focusSlots:true});
+    });
+  });
+  body.querySelectorAll('[data-tt-today-action]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        checkDayRollover();
+        var day=+b.dataset.ttTodayDay;
+        var block=timetableBlocksForWeekday(day).filter(
+          function(x){
+            return x.t.id===b.dataset.ttTodayAction;
+          })[0];
+        if(!block) return;
+        /* Anchor Back on the row itself, not the action text. */
+        var row=b.closest('.tt-item,.tt-slot-row');
+        var opener=row?row.querySelector(
+          '[data-tt-block],[data-tt-slot]'):b;
+        /* Today only: markTimetableSlot resolves the block against
+           today and opens an existing (or cancelled) lecture
+           instead of ever copying it. */
+        markTimetableSlot(block.t.id,
+          {originView:'subjects',opener:opener});
+        showRosterFromOrigin('subjects');
+      });
+    });
+  body.querySelectorAll('[data-tt-slot]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var subject=subjectById(b.dataset.ttSlotSubject);
+      if(!subject) return;
+      if(isReadOnly()||subject.archived){
+        subjectSummaryModal(subject,b); return;
+      }
+      var day=+b.dataset.ttDay;
+      var block=timetableBlocksForWeekday(day).filter(
+        function(x){ return x.t.id===b.dataset.ttSlot; })[0];
+      if(block&&block.periodCount>1)
+        subjectFormModal(subject,{focusSlots:true});
+      else{
+        var entry=timetableEntryById(b.dataset.ttSlot);
+        if(entry) timetableFormModal(entry);
+      }
+    });
+  });
+  body.querySelectorAll('[data-tt-see-subjects]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        setTimetableView('subject');
+      });
+    });
+}
+function renderTimetableDay(body){
+  var query=ttQuery(), q=query.q;
+  var blocks=timetableBlocksForWeekday(timetableDay);
+  var active=blocks.filter(function(b){
+    return !b.sub.archived&&ttMatches(b.sub,q);
+  });
+  /* Archived subjects stay out of the normal timetable; search
+     finds them in their own section, as in the directory. */
+  var archived=q?blocks.filter(function(b){
+    return b.sub.archived&&ttMatches(b.sub,q);
+  }):[];
+  var isToday=timetableDay===new Date().getDay();
+  var todayById={};
+  if(isToday&&typeof resolveSlotsForDate==='function')
+    resolveSlotsForDate(todayISO(),timetableDay)
+      .forEach(function(x){ todayById[x.t.id]=x; });
+  var html=ttPhaseContextHTML();
+  if(active.length){
+    html+='<ul class="list">'+active.map(function(b){
+      var todayState=isToday?todayById[b.t.id]:null;
+      return ttBlockHTML(b,{
+        todayState:todayState,
+        occurrence:ttOccurrenceAction(b,todayState)});
+    }).join('')+'</ul>';
+  }else if(!archived.length){
+    var dayName=DAY_NAMES[timetableDay];
+    var noSubjects=!semesterSubjects().length;
+    var noSlots=!noSubjects&&!semesterTimetable().some(
+      function(t){
+        var s=subjectById(t.subjectId);
+        return s&&!s.archived;
+      });
+    html+='<div class="tt-empty">'+
+      (noSubjects&&!q
+        ?'No subjects yet.'
+        :q?'No lectures on '+dayName+' match “'+esc(query.raw)+'”.'
+        :'No lectures on '+dayName+'.')+
+      (noSubjects&&!q&&!isReadOnly()
+        ?'<div class="tt-empty-action">'+
+          '<button class="btn primary small-btn" type="button" '+
+          'data-action="add-subject">+ Add subject</button></div>'
+        :noSlots&&!q
+        ?'<div class="tt-empty-action">'+
+          '<button class="btn small-btn soft" type="button" '+
+          'data-tt-see-subjects>See subjects</button></div>'
+        :'')+
+      '</div>';
+  }
+  if(archived.length){
+    html+='<p class="subjects-section">Archived subjects</p>'+
+      '<ul class="list">'+archived.map(function(b){
+        return ttBlockHTML(b,{});
+      }).join('')+'</ul>';
+  }
+  body.innerHTML=html;
+  wireTimetableBody(body);
+}
+function renderTimetableBySubject(body){
+  var query=ttQuery(), q=query.q;
+  var active=activeSubjects().filter(function(s){
+    return ttMatches(s,q);
+  });
+  var archived=semesterSubjects()
+    .filter(function(s){ return s.archived&&ttMatches(s,q); })
+    .sort(function(a,b){ return naturalCmp(a.name,b.name); });
+  /* Quiet Atelligance possible counts, only when an academic
+     calendar makes them exact; partial dates show what exists. */
+  var maps=null;
+  if(typeof selectedCalendar==='function'&&
+     typeof remainingOccurrences==='function'&&
+     selectedCalendar()){
+    maps={mid:remainingOccurrences('mid'),
+      full:remainingOccurrences('full')};
+  }
+  var html='';
+  if(active.length){
+    html+=active.map(function(s){
+      return ttSubjectGroupHTML(s,maps);
+    }).join('');
+  }else if(!archived.length){
+    var noSubjects=!semesterSubjects().length;
+    html+='<div class="tt-empty">'+
+      (noSubjects&&!q?'No subjects yet.'
+        :'No subjects match “'+esc(query.raw)+'”.')+
+      (noSubjects&&!q&&!isReadOnly()
+        ?'<div class="tt-empty-action">'+
+          '<button class="btn primary small-btn" type="button" '+
+          'data-action="add-subject">+ Add subject</button></div>'
+        :'')+
+      '</div>';
+  }
+  if(archived.length){
+    html+='<p class="subjects-section">Archived subjects</p>'+
+      archived.map(function(s){
+        return ttSubjectGroupHTML(s,null);
+      }).join('');
+  }
+  body.innerHTML=html;
+  wireTimetableBody(body);
+}
+/* Hold a timetable block / subject group: canonical edit and
+   export flows only — the timetable is an organised view, never
+   a second editing form. Archived/read-only keep the subject
+   menu (restore/delete/export) exactly as the directory. */
+function ttMenuWire(subject,opener,block){
+  document.querySelectorAll('[data-tt-menu-action]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        var action=b.dataset.ttMenuAction;
+        closeModal();
+        var fresh=subjectById(subject.id);
+        if(!fresh) return;
+        if(action==='occurrence'&&block){
+          var relation=ttWeekdayRelation(block.t.day);
+          if(relation==='today'){
+            markTimetableSlot(block.t.id,
+              {originView:'subjects',opener:opener});
+            showRosterFromOrigin('subjects');
+          }
+        }else if(action==='extra'&&block){
+          markAnotherLecture(fresh.id,
+            ttDateForWeekday(block.t.day),
+            {title:'Mark extra lecture',
+             originView:'subjects',opener:opener});
+        }else if(action==='edit-slot'&&block){
+          var entry=timetableEntryById(block.t.id);
+          if(entry) timetableFormModal(entry);
+        }else if(action==='slots'){
+          subjectFormModal(fresh,{focusSlots:true});
+        }else if(action==='edit'){
+          subjectFormModal(fresh);
+        }else if(action==='export'){
+          openSubjectExportShortcut(fresh,opener||null);
+        }else if(action==='archive'){
+          archiveSubjectFlow(fresh);
+        }else if(action==='delete'){
+          deleteSubjectFlow(fresh);
+        }
+      });
+    });
+  var close=$('ttMenuClose');
+  if(close) close.onclick=closeModal;
+}
+function openTimetableBlockMenu(el){
+  var subject=subjectById(el.dataset.ttSubject||
+    el.dataset.ttSlotSubject);
+  if(!subject) return;
+  if(isReadOnly()||subject.archived){
+    openSubjectMenu(subject.id); return;
+  }
+  var day=+el.dataset.ttDay;
+  var blockId=el.dataset.ttBlock||el.dataset.ttSlot;
+  var block=timetableBlocksForWeekday(day).filter(
+    function(b){ return b.t.id===blockId; })[0];
+  if(!block){ openSubjectMenu(subject.id); return; }
+  var relation=ttWeekdayRelation(day);
+  var todayState=null;
+  if(relation==='today'&&typeof resolveSlotsForDate==='function')
+    todayState=resolveSlotsForDate(todayISO(),day).filter(
+      function(x){ return x.t.id===block.t.id; })[0]||null;
+  var occurrenceRow='';
+  if(relation==='today')
+    occurrenceRow='<button class="btn" type="button" '+
+      'data-tt-menu-action="occurrence">'+
+      icon(todayState&&todayState.lec
+        ?(todayState.cancelled?'eye':'open'):'check')+
+      (todayState&&todayState.lec
+        ?(todayState.cancelled
+          ?' View cancelled lecture':' Open lecture')
+        :' Mark attendance')+'</button>';
+  var extraRow=relation!=='future'
+    ?'<button class="btn" type="button" '+
+      'data-tt-menu-action="extra">'+icon('plus')+
+      ' Mark extra lecture</button>':'';
+  var slotAction=block.periodCount>1
+    ?'<button class="btn" type="button" '+
+      'data-tt-menu-action="slots">'+icon('calendar')+
+      ' Edit slots</button>'
+    :'<button class="btn" type="button" '+
+      'data-tt-menu-action="edit-slot">'+icon('calendar')+
+      ' Edit slot</button>';
+  openModal('<h2 id="modalTitle">'+
+    esc(subjectNameText(subject))+'</h2>'+
+    '<p class="context-menu-sub">'+esc(subject.instructor)+
+    ' · '+DAY_NAMES[day]+' '+
+    esc(slotRangeLabel(block.t.start,block.t.end))+
+    (todayState&&todayState.cancelled?' · Cancelled today':'')+
+    '</p>'+
+    '<div class="sheet-actions">'+occurrenceRow+extraRow+
+    '<button class="btn" type="button" '+
+    'data-tt-menu-action="edit">'+icon('edit')+
+    ' Edit subject</button>'+slotAction+
+    '<button class="btn" type="button" '+
+    'data-tt-menu-action="export">'+icon('download')+
+    ' Export this subject</button>'+
+    '<button class="btn" type="button" '+
+    'data-tt-menu-action="archive">'+icon('layers')+
+    ' Archive subject</button>'+
+    '<button class="btn cancel" type="button" '+
+    'data-tt-menu-action="delete">'+icon('trash')+
+    ' Delete subject</button></div>'+
+    '<div class="sheet-cancel"><button class="btn" '+
+    'type="button" id="ttMenuClose">Close</button></div>');
+  ttMenuWire(subject,el,block);
+}
+function openTimetableSubjectMenu(el){
+  var subject=subjectById(el.dataset.ttSubjectRow);
+  if(!subject) return;
+  openSubjectMenu(subject.id);
+}
+function renderTimetable(){
+  /* Subjects directory keeps its compact clash summary; the
+     Timetable segment shows clashes inline on affected blocks. */
+  var box=$('timetableClashSummary');
+  if(box){
+    var pairs=clashPairs(semesterTimetable()).sort(function(a,b){
+      return DAY_ORDER.indexOf(a[0].day)-DAY_ORDER.indexOf(b[0].day)||
+        (a[0].start||'').localeCompare(b[0].start||'')||
+        naturalCmp(slotSubjectName(a[0]),slotSubjectName(b[0]));
+    });
+    var invalidSlots=semesterTimetable().filter(slotHasInvalidEnd)
+      .sort(function(a,b){
+        return DAY_ORDER.indexOf(a.day)-DAY_ORDER.indexOf(b.day)||
+          (a.start||'').localeCompare(b.start||'')||
+          naturalCmp(slotSubjectName(a),slotSubjectName(b));
+      });
+    if(!pairs.length&&!invalidSlots.length){
+      box.innerHTML='';
+    }else{
+      var clashRow=function(titleHTML,sub,subjectId,label){
+        var subject=subjectId?subjectById(subjectId):null;
+        var inner='<span class="clash-main">'+
+          '<span class="clash-title">'+titleHTML+'</span>'+
+          '<span class="clash-sub">'+esc(sub)+'</span></span>';
+        if(subject&&!isReadOnly())
+          return '<div class="clash-item">'+
+            '<button class="clash-row" type="button" '+
+            'data-clash-subject="'+esc(subject.id)+'" '+
+            'aria-label="'+esc(label)+'">'+inner+
+            '<span class="clash-chev" aria-hidden="true">›</span>'+
+            '</button></div>';
+        return '<div class="clash-item">'+
+          '<div class="clash-row clash-row-static">'+inner+
+          '<span></span></div></div>';
+      };
+      var rows=pairs.map(function(pair){
+        var a=pair[0], b=pair[1];
+        var subject=subjectById(a.subjectId)||
+          subjectById(b.subjectId);
+        var names=slotSubjectName(a)===slotSubjectName(b)
+          ?slotSubjectName(a)+' · two slots'
+          :slotSubjectName(a)+' · '+slotSubjectName(b);
+        var when=clashSpanLabel(a,b);
+        return clashRow(
+          '<span class="clash-word">Slot clash</span> · '+
+            esc(when),
+          names,subject?subject.id:null,
+          'Slot clash '+when+', '+names+
+            '. Edit subject slots.');
+      }).concat(invalidSlots.map(function(t){
+        var when=TT_DAY_SHORT[t.day]+' '+fmtTime(t.start)+
+          (t.end?'–'+fmtTime(t.end):'');
+        return clashRow(
+          '<span class="clash-word">Check slot time</span> · '+
+            esc(when),
+          slotSubjectName(t)+' · End before start',t.subjectId,
+          'Check slot time '+when+', '+slotSubjectName(t)+
+            '. Edit subject slots.');
+      }));
+      box.innerHTML='<div class="clash-list" role="alert">'+
+        rows.join('')+'</div>';
+      box.querySelectorAll('[data-clash-subject]')
+        .forEach(function(btn){
+          btn.addEventListener('click',function(){
+            var subject=subjectById(btn.dataset.clashSubject);
+            if(subject)
+              subjectFormModal(subject,{focusSlots:true});
+          });
+        });
+    }
+  }
+  syncSubjectsSegment();
+  var days=$('timetableDays'), body=$('timetableBody');
+  if(!days||!body) return;
+  var todayWeekday=new Date().getDay();
+  var daysHadFocus=days.contains(document.activeElement);
+  days.innerHTML=DAY_ORDER.map(function(day){
+    return '<button class="tt-day'+
+      (day===todayWeekday?' is-today':'')+'" type="button" '+
+      'data-timetable-day="'+day+'" aria-pressed="'+
+      String(day===timetableDay)+'" aria-label="'+
+      DAY_NAMES[day]+(day===todayWeekday?', today':'')+'">'+
+      TT_DAY_SHORT[day]+'</button>';
+  }).join('');
+  if(daysHadFocus){
+    var selected=days.querySelector(
+      '[data-timetable-day="'+timetableDay+'"]');
+    if(selected) focusWithoutScroll(selected);
+  }
+  if(timetableView==='subject') renderTimetableBySubject(body);
+  else renderTimetableDay(body);
+}
+function minutesToTime(mins){
+  mins=Math.max(0,Math.min(23*60+59,mins));
+  return String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');
+}
+/* A new slot never starts at the current/random time (which is what an
+   empty time input shows in the Android picker) and never at 00:00.
+   Empty day: 09:00–10:00. A day that already has slots: the new slot
+   starts when the day's last slot ends, for one hour. */
+function defaultSlotTimes(day,excludeId){
+  var slots=semesterTimetable().filter(function(t){return t.day===day&&t.id!==excludeId;});
+  var lastEnd=null;
+  slots.forEach(function(t){
+    var r=slotRange(t);
+    if(r&&(lastEnd===null||r.end>lastEnd)) lastEnd=r.end;
+  });
+  if(lastEnd===null||lastEnd>=23*60) return {start:'09:00',end:'10:00'};
+  return {start:minutesToTime(lastEnd),end:minutesToTime(lastEnd+60)};
+}
+function timetableFormModal(entry,preselectSubjectId,opts){
+  opts=opts||{};
+  if(recoveryLocked('changed')) return;
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var subs=activeSubjects();
+  if(entry){
+    var cur=subjectById(entry.subjectId);
+    if(cur && cur.archived) subs=subs.concat([cur]);
+  }
+  if(!subs.length){
+    confirmModal({title:'Add a subject first',ok:'Go to Subjects',cancel:'Not now',
+      body:'No subjects yet.',
+      onOk:function(){ openSubjectsPage(null); }});
+    return;
+  }
+  var isNew=!entry;
+  var slotDraftKey=entry?'slot:'+entry.id
+    :'slot:new:'+(preselectSubjectId||'any');
+  var slotDraft=formDrafts[slotDraftKey]||null;
+  /* Editing shows the saved times; a saved slot with no end time gets
+     start+1 hour (the same length clash detection already assumed),
+     so the picker never opens on a random time. A restored draft
+     refills exactly as left. */
+  var initialDay=slotDraft?slotDraft.day
+    :(entry?entry.day:DAY_ORDER[0]);
+  var defaults=defaultSlotTimes(initialDay,entry?entry.id:null);
+  var initialStart=slotDraft?slotDraft.start
+    :(entry?(entry.start||'09:00'):defaults.start);
+  var initialEnd=slotDraft?slotDraft.end
+    :(entry?(entry.end||minutesToTime((timeToMinutes(initialStart)||540)+60)):defaults.end);
+  /* A slot is directed by its subject: editing one — and adding
+     one from inside Edit subject — shows that subject read-only
+     and owns day/start/end only. Only a slot created with no
+     directing subject chooses one. Delete slot lives on the
+     slot row in Edit subject, never duplicated in this form. */
+  var directedSubject=entry?subjectById(entry.subjectId)
+    :(preselectSubjectId?subjectById(preselectSubjectId):null);
+  openModal('<h2 id="modalTitle">'+(isNew?'Add slot':'Edit slot')+'</h2>'+
+    (directedSubject
+      ?'<input type="hidden" id="ttSubject" value="'+directedSubject.id+'">'+
+       subjectOwnerRowHTML(directedSubject)
+      :'<div class="field"><label for="ttSubject">Subject &amp; instructor</label>'+pf('ttSubject','select','',{label:'Subject & instructor',options:subs.map(function(s){return '<option value="'+s.id+'"'+(((slotDraft&&slotDraft.subjectId)||preselectSubjectId)===s.id?' selected':'')+'>'+esc(subjectNameText(s))+' — '+esc(s.instructor)+(s.archived?' (archived)':'')+'</option>';}).join('')})+'</div>')+
+    '<div class="field"><label for="ttDay">Day</label>'+pf('ttDay','select','',{label:'Day',options:DAY_ORDER.map(function(d){return '<option value="'+d+'"'+(initialDay===d?' selected':'')+'>'+DAY_NAMES[d]+'</option>';}).join('')})+'</div>'+
+    '<div class="grid2"><div class="field"><label for="ttStart">Start time</label>'+pf('ttStart','time',initialStart,{label:'Start time'})+'</div>'+
+    '<div class="field"><label for="ttEnd">End time <span class="muted">(optional)</span></label>'+pf('ttEnd','time',initialEnd,{label:'End time',placeholder:'Optional'})+'</div></div>'+
+    '<p class="small" id="ttError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div id="ttClashWarning"></div>'+
+    '<div class="actions"><button class="btn" type="button" id="ttCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="ttSave">'+(isNew?'Add slot':'Save')+'</button></div>');
+  $('ttCancel').onclick=function(){
+    closeModal(); if(opts.onDone) opts.onDone();
+  };
+  guardModalForm(slotDraftKey,function(){
+    return {subjectId:$('ttSubject').value,day:+$('ttDay').value,
+      start:$('ttStart').value,end:$('ttEnd').value};
+  },entry?{subjectId:entry.subjectId,day:entry.day,
+      start:entry.start||'09:00',
+      end:entry.end||initialEnd}
+    :{subjectId:directedSubject?directedSubject.id
+        :(subs[0]?subs[0].id:''),
+      day:DAY_ORDER[0],start:defaults.start,end:defaults.end},
+    opts.onDone);
+  /* Any change to the slot withdraws a clash warning: the override
+     below only ever applies to the exact slot that was warned about. */
+  ['ttSubject','ttDay','ttStart','ttEnd'].forEach(function(id){
+    $(id).addEventListener('input',function(){
+      $('ttClashWarning').innerHTML='';
+      $('ttError').textContent='';
+      $('ttStart').removeAttribute('aria-invalid');
+      $('ttEnd').removeAttribute('aria-invalid');
+    });
+    $(id).addEventListener('change',function(){ $('ttClashWarning').innerHTML=''; });
+  });
+  /* New slot: changing the day re-defaults the times for that day
+     (09:00–10:00, or after that day's last slot) until the CR edits
+     a time by hand — after that, his times are left alone. */
+  var timesEdited=false;
+  ['ttStart','ttEnd'].forEach(function(id){
+    $(id).addEventListener('input',function(){ timesEdited=true; });
+  });
+  $('ttDay').addEventListener('change',function(){
+    if(!isNew||timesEdited) return;
+    var d=defaultSlotTimes(+$('ttDay').value,null);
+    $('ttStart').value=d.start; $('ttEnd').value=d.end;
+  });
+  /* Moving the start keeps a sensible one-hour end if the end would
+     otherwise be empty or not after the start. */
+  $('ttStart').addEventListener('change',function(){
+    var s=timeToMinutes($('ttStart').value), e=timeToMinutes($('ttEnd').value);
+    if(s!==null&&(e===null||e<=s)) $('ttEnd').value=minutesToTime(s+60);
+  });
+  function readSlot(){
+    var subjectId=directedSubject?directedSubject.id:$('ttSubject').value,
+        day=+$('ttDay').value,
+        start=$('ttStart').value, end=$('ttEnd').value;
+    $('ttError').textContent='';
+    if(!start){
+      $('ttError').textContent='Choose a start time.';
+      $('ttStart').setAttribute('aria-invalid','true'); $('ttStart').focus();
+      return null;
+    }
+    if(end && timeToMinutes(end)<=timeToMinutes(start)){
+      $('ttError').textContent='End time must be after start time.';
+      $('ttEnd').setAttribute('aria-invalid','true'); $('ttEnd').focus();
+      return null;
+    }
+    var sub=subjectById(subjectId);
+    return {id:entry?entry.id:null,semesterId:entry?entry.semesterId:state.selectedSemesterId,
+      subjectId:subjectId,subjectName:sub?sub.name:'',day:day,start:start,end:end||''};
+  }
+  function commitSlot(slot,keptClash){
+    if(recoveryLocked('changed')) return;
+    var stateSnap=snapshotStateJson();
+    if(isNew) state.timetable.push({id:uid(),semesterId:slot.semesterId,subjectId:slot.subjectId,subjectName:slot.subjectName,day:slot.day,start:slot.start,end:slot.end});
+    else { entry.day=slot.day; entry.start=slot.start; entry.end=slot.end; }
+    if(commitOrRollback(stateSnap)===false){
+      $('ttError').textContent='Saving could not be completed — nothing was changed. See the warning at the top, then try again.';
+      return;
+    }
+    closeModal(); renderAll();
+    if(keptClash) toast('Saved with clash');
+    if(opts.onDone) opts.onDone();
+  }
+  $('ttSave').onclick=function(){
+    var slot=readSlot();
+    if(!slot) return;
+    var dup=semesterTimetable().find(function(t){
+      return (!entry||t.id!==entry.id) && t.subjectId===slot.subjectId && t.day===slot.day && t.start===slot.start;
+    });
+    if(dup){
+      $('ttClashWarning').innerHTML='';
+      $('ttError').textContent='This subject already starts '+TT_DAY_SHORT[slot.day]+' '+fmtTime(slot.start)+'. Edit that slot.';
+      return;
+    }
+    var conflicts=timetableConflicts(slot,entry?entry.id:null);
+    if(conflicts.length){
+      /* Stop and warn. Default is to go back and fix the time; saving
+         anyway needs the explicit override button, for genuinely
+         parallel sessions such as split labs. */
+      $('ttClashWarning').innerHTML='<div class="clash-warning" role="alert">'+
+        '<strong>Slot clash</strong>'+
+        conflicts.map(function(other){
+          return '<p>'+esc(clashText(slot,other))+'</p>';
+        }).join('')+
+        '<div class="actions"><button class="btn" type="button" id="ttFixTime">Go back</button>'+
+        '<button class="btn danger" type="button" id="ttKeepBoth">Keep both</button></div></div>';
+      $('ttFixTime').onclick=function(){ $('ttStart').focus(); };
+      $('ttKeepBoth').onclick=function(){
+        var again=readSlot();
+        if(!again) return;
+        if(again.subjectId!==slot.subjectId||again.day!==slot.day||again.start!==slot.start||again.end!==slot.end){
+          $('ttClashWarning').innerHTML='';
+          $('ttError').textContent='Slot changed — save again to recheck.';
+          return;
+        }
+        commitSlot(again,true);
+      };
+      $('ttFixTime').focus();
+      return;
+    }
+    commitSlot(slot,false);
+  };
+}
+
+/* ---------- QUICK MARK: one tap to the roster ----------
+   Daily path, in tap order: (1) the timetable class that is on now /
+   next today as one big button, (2) today's classes as compact rows,
+   (3) Other subject from ONE dropdown + Mark attendance — never a
+   full scroll of subject cards. Other subject NEVER shows a subject
+   already marked or cancelled today: its selector defaults (and
+   auto-advances) to the first subject with no lecture today that is
+   not the hero or its theory/lab family, its picker excludes every
+   recorded subject, and the whole section hides when every subject
+   is recorded today. Reopening a recorded lecture happens from its
+   Today's classes row or Past lectures; a genuine extra lecture
+   happens from the ellipsis (Mark extra lecture). The date/time
+   form (Other date / backfill) keeps the old duplicate protection:
+   an exact existing occurrence opens that lecture, never a copy. */
+function nowHHMM(){
+  var d=new Date();
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+/* Occurrence identity: consecutive timetable periods for the same
+   subject + instructor on one weekday are ONE lecture block —
+   AICTL Thu 9–10, 10–11, 11–12 is one 9:00–12:00 lecture, marked
+   once. A gap/break, a different subject/instructor, or another
+   day starts a separate block. The stored slots stay individual
+   periods (editing/clash detection unchanged); grouping is derived
+   here, and every consumer — Today, hero, Other subject, cancel,
+   whole day off, backfill — sees blocks, never periods.
+   A lecture record resolves a block when it starts at the block
+   start, inside the block (a historical per-period record, or
+   marked a few minutes in), or overlaps it; otherwise the nearest
+   block that day, so marking via Other subject still resolves the
+   scheduled lecture. One record resolves one block. Historical
+   separate records are never merged or deleted: the earliest one
+   inside a block resolves it and opens from Today, the others
+   remain in Attendance / Excel / stats exactly as recorded. */
+function timetableBlocksForWeekday(weekday){
+  var entries=semesterTimetable().filter(function(t){return t.day===weekday;})
+    .sort(function(a,b){
+      return (a.start||'').localeCompare(b.start||'')||
+        (a.end||'').localeCompare(b.end||'')||
+        naturalCmp(slotSubjectName(a),slotSubjectName(b));
+    });
+  var blocks=[];
+  entries.forEach(function(t){
+    var sub=subjectById(t.subjectId);
+    if(!sub) return;
+    var range=slotRange(t);
+    if(!range) return;
+    var key=t.subjectId+'|'+norm(sub.instructor);
+    var block=null;
+    for(var i=blocks.length-1;i>=0;i--){
+      if(blocks[i].key===key&&blocks[i].endMin===range.start){
+        block=blocks[i]; break;
+      }
+    }
+    if(block){
+      block.slots.push(t);
+      block.endMin=range.end;
+      block.t.end=minutesToTime(range.end);
+      block.t.slotIds.push(t.id);
+      block.periodCount=block.slots.length;
+      if(slotHasInvalidEnd(t)) block.t.invalidEnd=true;
+    }else{
+      block={key:key,sub:sub,slots:[t],periodCount:1,
+        startMin:range.start,endMin:range.end,
+        t:{id:t.id,semesterId:t.semesterId,subjectId:t.subjectId,
+          subjectName:sub.name,day:t.day,start:t.start,
+          end:minutesToTime(range.end),slotIds:[t.id]}};
+      if(slotHasInvalidEnd(t)) block.t.invalidEnd=true;
+      blocks.push(block);
+    }
+  });
+  return blocks.sort(function(a,b){
+    return a.startMin-b.startMin||a.endMin-b.endMin||
+      naturalCmp(a.sub.name,b.sub.name);
+  });
+}
+function resolveSlotsForDate(date,weekday){
+  var blocks=timetableBlocksForWeekday(weekday);
+  var lectures=semesterLectures().filter(function(l){return l.date===date;});
+  var pairs=[];
+  blocks.forEach(function(block){
+    lectures.forEach(function(l){
+      if(l.subjectId!==block.t.subjectId) return;
+      var lr=lectureRangeMinutes(l.time,l.endTime), cost;
+      if(lr){
+        if(lr.start===block.startMin&&lr.end===block.endMin) cost=0;
+        else if(lr.start===block.startMin) cost=0.1;
+        else if(lr.start>=block.startMin&&lr.start<block.endMin)
+          cost=1+(lr.start-block.startMin)/10000;
+        else if(lr.start<block.endMin&&block.startMin<lr.end)
+          cost=1.5;
+        else{
+          var distance=lr.end<=block.startMin
+            ? block.startMin-lr.end : lr.start-block.endMin;
+          cost=2+Math.min(distance,10000)/10000;
+        }
+      }else cost=3;
+      if(l.status==='cancelled') cost+=0.5;
+      pairs.push({block:block,lec:l,cost:cost});
+    });
+  });
+  pairs.sort(function(a,b){
+    return a.cost-b.cost||
+      a.block.startMin-b.block.startMin||
+      (a.lec.time||'').localeCompare(b.lec.time||'')||
+      (a.lec.createdAt||0)-(b.lec.createdAt||0);
+  });
+  var byBlock={}, usedLec={};
+  pairs.forEach(function(pr){
+    if(byBlock[pr.block.t.id]||usedLec[pr.lec.id]) return;
+    byBlock[pr.block.t.id]=pr.lec; usedLec[pr.lec.id]=true;
+  });
+  return blocks.map(function(block){
+    var lec=byBlock[block.t.id]||null;
+    var skipped=state.skipped.some(function(sk){
+      return sk.date===date&&block.t.slotIds.indexOf(sk.timetableId)>=0;
+    });
+    return {t:block.t, slots:block.slots, periodCount:block.periodCount,
+      sub:block.sub, lec:lec, skipped:skipped,
+      cancelled:!!(lec&&lec.status==='cancelled'),
+      marked:!!(lec&&lec.status!=='cancelled'),
+      resolved:!!lec||skipped};
+  });
+}
+function todaySlots(){
+  return resolveSlotsForDate(todayISO(),new Date().getDay());
+}
+function hasTimetable(){
+  return semesterTimetable().some(function(t){return !!subjectById(t.subjectId);});
+}
+/* The one lecture to suggest, by the clock: in session now (from
+   15 minutes before block start until block end — 10:30 is inside
+   a 9:00–12:00 block) first, then the earliest
+   missed class today, then the next upcoming class today.
+   Resolved occurrences are never suggested again. */
+function suggestedTodaySlot(){
+  if(isReadOnly()||!activeStudents().length) return null;
+  /* Academic calendar context: no normal lecture is suggested
+     during mid/final exams, breaks, before classes commence or
+     after teaching ends. Manual Other/backfill stays available. */
+  if(typeof selectedCalendar==='function'&&
+     !isTeachingDate(selectedCalendar(),todayISO())) return null;
+  var open=todaySlots().filter(function(x){return !x.resolved;});
+  if(!open.length) return null;
+  var d=new Date(), now=d.getHours()*60+d.getMinutes();
+  var current=open.find(function(x){
+    var r=slotRange(x.t); return r&&now>=r.start-15&&now<r.end;
+  });
+  if(current){ current.kind='now'; return current; }
+  var missed=open.filter(function(x){
+    var r=slotRange(x.t); return !r||r.end<=now;
+  });
+  if(missed.length){ missed[0].kind='missed'; return missed[0]; }
+  var next=open.find(function(x){
+    var r=slotRange(x.t); return r&&r.start-15>now;
+  });
+  if(next){ next.kind='next'; return next; }
+  open[0].kind='missed'; return open[0];
+}
+/* The hero is actionable ONLY for today's timetable. A future
+   class is information, never a Mark button — suggesting Monday's
+   AICT on Wednesday, already marked or not, was the bug. When
+   today is finished the hero says All done today; with no slots
+   today it says No classes today; both name the next class as
+   info only. No timetable at all: no hero, the picker is the way. */
+function heroSlot(){
+  var today=suggestedTodaySlot();
+  if(today){ today.date=todayISO(); today.dayOffset=0; return today; }
+  return null;
+}
+function nextScheduledClass(){
+  if(!hasTimetable()) return null;
+  var now=new Date();
+  var cal=(typeof selectedCalendar==='function')
+    ?selectedCalendar():null;
+  for(var offset=1;offset<=366;offset++){
+    var d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset);
+    var date=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+
+      String(d.getDate()).padStart(2,'0');
+    if(cal&&cal.teachingEnd&&date>cal.teachingEnd) return null;
+    if(cal&&cal.semesterEnd&&date>cal.semesterEnd) return null;
+    if(cal&&!isTeachingDate(cal,date)) continue;
+    var slots=resolveSlotsForDate(date,d.getDay());
+    for(var i=0;i<slots.length;i++){
+      if(!slots[i].resolved){
+        slots[i].date=date; slots[i].dayOffset=offset;
+        return slots[i];
+      }
+    }
+  }
+  return null;
+}

@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.spark.crattendance"
-    android:versionCode="80"
-    android:versionName="2.9.9-beta">
+    android:versionCode="106"
+    android:versionName="3.0.10">
 
-    <!-- Fully offline by design: NO INTERNET permission, no accounts,
-         no analytics, no sync. Data stays on this device. -->
-
+    <!-- Internet is used only by the native updater to check GitHub
+         for a stable release and download the signed update file.
+         Attendance records never leave the phone for updates, and
+         the WebView itself is blocked from all network access. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-sdk
         android:minSdkVersion="21"
@@ -21,6 +27,7 @@
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true">
 
         <activity
@@ -35,6 +42,28 @@
             </intent-filter>
         </activity>
 
+        <!-- Daily background update check, including while the app
+             is closed. Persisted across reboot; the boot receiver
+             below also re-arms it. -->
+        <service
+            android:name=".UpdateJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".UpdateBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Notification Later / Download actions. -->
+        <receiver
+            android:name=".UpdateActionReceiver"
+            android:exported="false" />
+
         <!-- Explicit-component chooser callback (Android 14+ rejects
              mutable PendingIntents wrapping implicit intents). -->
         <receiver
@@ -47,6 +76,14 @@
         <provider
             android:name=".ShareProvider"
             android:authorities="com.spark.crattendance.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- Verified update APK only, for Android's installer under
+             a temporary read grant. -->
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="com.spark.crattendance.updates"
             android:exported="false"
             android:grantUriPermissions="true" />
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Final extensive QA v2.9.9-beta against extracted APK asset.
+/* Final extensive QA v3.0.2 against extracted APK asset.
    Independent oracle + real workbook builder + fixtures + static/native. */
 'use strict';
 const fs=require('fs'), path=require('path');
@@ -10,7 +10,7 @@ for(const block of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[
   let ast; try{ast=acorn.parse(block,{ecmaVersion:2022});}catch(e){console.log('PARSE FAIL',e.message);process.exit(2);}
   for(const n of ast.body) if(n.type==='FunctionDeclaration') fnMap[n.id.name]=block.slice(n.start,n.end);
 }
-const wanted=['rollExampleNumber','rollNumberPart','isValidRoll','rollDigitsError','parseRollInput','rollMatches','timeToMinutes','slotHasInvalidEnd','slotRange','slotsOverlap','timetableConflicts','clashPairs','cleanText','escapeRegExp','rollTokenPattern','cleanBulkName','stateHasData','lectureMedical','learnTeacher','teacherSuggestions','uid','esc','todayISO','fmtDate','fmtTime','plural','naturalCmp','norm','cleanRollPrefix','rollPrefix','prefInt','prefSettings','rollDigits','attendanceRules','isBelowEligibility','isWarningLevel','absencesLeft','presentsToRecover','padRollNumber','shortRoll','normalizeRoll','rollCmp','defaultState','migrateState','selectedSemester','semesterStudents','activeStudents','eligibleOnDate','medicalLeaveOn','statusIn','countedStatus','lectureCounts','nameRollAt','studentsByN','sheetStudents','xmlEsc','colLetter','crc32','zipEntries','zipBuild','zipStore','zipDeflate','deflateEntry','xlsxStyles','buildSheetXML','safeSheetName','workbookFiles','buildWorkbook','buildWorkbookAsync','fileSafe','filePart','fileRangePart','cappedExcelName','studentExcelName','instructorExcelName','uniqueExcelName','attendanceSummary','pctText','chrono','inRange','rangeLabel','semesterLectures','subjectById','studentAttendanceData','warningRows','buildStudentSheetXML','simpleHash','validStateShape','stateCounts','parseBulk','parseBulkLine','duplicateRoll','isSafeId','sanitizeIds','coerceStateTypes','cleanNumList','compactState','compactLecture','lectureLists','trimLecture','assignStudentNumbers','studentById','cleanName','rollKey','hasLetter','derivedCandidate','rawStatusIn','medicalLeaveError','teacherKey','sanitiseTeachers','mergeTeachers','seedTeachers','normalizeRecoveryAnswer','hashPin','hashRecoveryAnswer','deepCopy','buildBackupObject','buildBackupJson','wrapBackupObject','buildBackupFileText','parseBackupFileText','backupFilename','lectureRangeMinutes','lectureTimeLabel','timeRangeLabel','minutesToTime','semesterTimetable','slotSubjectName','timetableBlocksForWeekday','resolveSlotsForDate','backfillWeekday','scheduledBlocksFor','studentTrendPoints','subjectDistributionHTML','ssBarHTML','ssBarClass','studentPctClass','subjectNameText','lectureNameText','convertLectureToHeld','isRealDateStr','validateBackupData','mirrorNow','scheduleMirror','flushMirror','historyMatchesSearch','historySearchText','historySearchNormalize','historyStatus','historyRowTitleMeta','backupRejectionTitle','warningCategory','warningsFilterLabel','warningsSortLabel','sortWarningRows','warningRowHTML','searchNorm','normalizeAcademicCalendar','validateAcademicCalendar','academicPhase','academicRanges','breakOnDate','calDateAdd','isTeachingDate','forecastMath','validateJsonTextCaps','validateJsonTextCapsReason','validateParsedJsonCaps','statusChangeNeedsPin','requireRetroPin','studentStatusLabel','scrubDiagnosticsText','exportableLecture','supportScrubText','subjectPossible','remainingOccurrences','calendarOf','breakOnDate','calWeekday','selectedCalendar','subjectHasTimetable','academicRanges','forecastMissingDates','leadForecastScope','isRealDateStr'];
+const wanted=['rollExampleNumber','rollNumberPart','isValidRoll','rollDigitsError','parseRollInput','rollMatches','timeToMinutes','slotHasInvalidEnd','slotRange','slotsOverlap','timetableConflicts','clashPairs','cleanText','escapeRegExp','rollTokenPattern','cleanBulkName','stateHasData','lectureMedical','learnTeacher','teacherSuggestions','uid','esc','todayISO','fmtDate','fmtTime','plural','naturalCmp','norm','cleanRollPrefix','rollPrefix','prefInt','prefSettings','rollDigits','attendanceRules','isBelowEligibility','isWarningLevel','absencesLeft','presentsToRecover','padRollNumber','shortRoll','normalizeRoll','rollCmp','defaultState','migrateState','selectedSemester','semesterStudents','activeStudents','eligibleOnDate','medicalLeaveOn','statusIn','countedStatus','lectureCounts','nameRollAt','studentsByN','sheetStudents','xmlEsc','colLetter','crc32','zipEntries','zipBuild','zipStore','zipDeflate','deflateEntry','xlsxStyles','buildSheetXML','safeSheetName','workbookFiles','buildWorkbook','buildWorkbookAsync','fileSafe','filePart','fileRangePart','cappedExcelName','studentExcelName','instructorExcelName','uniqueExcelName','attendanceSummary','pctText','chrono','inRange','rangeLabel','semesterLectures','subjectById','studentAttendanceData','warningRows','buildStudentSheetXML','simpleHash','validStateShape','stateCounts','parseBulkLines','parseBulkLine','duplicateRoll','isSafeId','sanitizeIds','coerceStateTypes','cleanNumList','compactState','compactLecture','lectureLists','trimLecture','assignStudentNumbers','studentById','cleanName','rollKey','hasLetter','derivedCandidate','rawStatusIn','medicalLeaveError','teacherKey','sanitiseTeachers','mergeTeachers','seedTeachers','normalizeRecoveryAnswer','hashPin','hashRecoveryAnswer','deepCopy','buildBackupObject','buildBackupJson','wrapBackupObject','buildBackupFileText','parseBackupFileText','backupFilename','lectureRangeMinutes','lectureTimeLabel','timeRangeLabel','minutesToTime','semesterTimetable','slotSubjectName','timetableBlocksForWeekday','resolveSlotsForDate','backfillWeekday','scheduledBlocksFor','studentTrendPoints','subjectDistributionHTML','ssBarHTML','ssBarClass','studentPctClass','subjectNameText','lectureNameText','convertLectureToHeld','isRealDateStr','validateBackupData','mirrorNow','scheduleMirror','flushMirror','historyMatchesSearch','historySearchText','historySearchNormalize','historyStatus','historyRowTitleMeta','backupRejectionTitle','warningCategory','warningsFilterLabel','warningsSortLabel','sortWarningRows','warningRowHTML','searchNorm','normalizeAcademicCalendar','validateAcademicCalendar','academicPhase','academicRanges','breakOnDate','calDateAdd','isTeachingDate','forecastMath','validateJsonTextCaps','validateJsonTextCapsReason','validateParsedJsonCaps','statusChangeNeedsPin','requireRetroPin','studentStatusLabel','scrubDiagnosticsText','exportableLecture','supportScrubText','subjectPossible','remainingOccurrences','calendarOf','breakOnDate','calWeekday','selectedCalendar','subjectHasTimetable','academicRanges','forecastMissingDates','leadForecastScope','isRealDateStr'];
 const calFieldsMatch = html.match(/var CAL_FIELDS=\[[\s\S]*?\];/);
 const calLabelsMatch = html.match(/var CAL_LABELS=\{[\s\S]*?\};/);
 let src=''; if(calFieldsMatch)src+=calFieldsMatch[0]+'\n'; if(calLabelsMatch)src+=calLabelsMatch[0]+'\n'; const crc=html.match(/var CRC_TABLE=[\s\S]*?;\n/); if(crc)src+=crc[0]; const pref=html.match(/PREF_DEFAULTS=\{[^}]+\};/); if(pref)src+='var '+pref[0]+'\n';
@@ -140,9 +140,9 @@ try{const wrapT=syntheticFixtures.timetableFixture(); const b=wrapT.payload;
 
 /* Bulk/parser/long-line/duplicate performance + safety. */
 const lines=[];for(let i=0;i<600;i++)lines.push('Student '+i+' '+(401+(i%60)));
-let bt=Date.now(); const parsed=F.parseBulk(lines.join('\n')); const bulkMs=Date.now()-bt;
+let bt=Date.now(); const parsed=F.parseBulkLines(lines.join('\n')); const bulkMs=Date.now()-bt;
 t('bulk parse 600 lines fast',bulkMs<1000&&!!parsed,bulkMs+'ms');
-bt=Date.now(); const long=F.parseBulk('X'.repeat(40000)+' 435'); const longMs=Date.now()-bt;
+bt=Date.now(); const long=F.parseBulkLines('X'.repeat(40000)+' 435'); const longMs=Date.now()-bt;
 t('40k long line rejected fast no freeze',longMs<500,longMs+'ms '+JSON.stringify(long).slice(0,160));
 t('duplicate roll bare/full identity',!!F.duplicateRoll('2026-SE-401',null)&&!!F.duplicateRoll('401',null));
 
@@ -152,8 +152,8 @@ const manifest=fs.readFileSync(base+'app/src/main/AndroidManifest.xml','utf8');
 const java=fs.readFileSync(base+'app/src/main/java/com/spark/crattendance/MainActivity.java','utf8');
 const prov=fs.readFileSync(base+'app/src/main/java/com/spark/crattendance/ShareProvider.java','utf8');
 t('manifest v57 zero perm allowBackup false singleTask no alias exported provider false',
-  manifest.includes('versionCode="80"')&&manifest.includes('versionName="2.9.9-beta"')
-  &&!manifest.includes('<uses-permission')&&manifest.includes('android:allowBackup="false"')
+  manifest.includes('versionCode="106"')&&manifest.includes('versionName="3.0.10"')
+  &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')&&manifest.includes('android:allowBackup="false"')
   &&manifest.includes('android:launchMode="singleTask"')&&!manifest.includes('activity-alias')
   &&manifest.includes('android:name=".ShareProvider"')&&manifest.includes('android:exported="false"')
   &&manifest.includes('android:usesCleartextTraffic="false"'));
@@ -301,7 +301,7 @@ t('storage caps: snapshots 7, snapshot 10MB cap, share prune 10min, no-cache',
   java.includes('SNAPSHOTS_KEPT = 7')&&java.includes('10 * 1024 * 1024')
   &&java.includes('pruneShareCache(10 * 60 * 1000L)')
   &&java.includes('WebSettings.LOAD_NO_CACHE')
-  &&html.includes("fmtBytes(bytes)+' records'"));
+  &&html.includes('fmtBytes(bytes)') && html.includes('>Storage</span>'));
 t('eye toggle every secret field contract static',
   html.includes('SECRET_EYE_SLASH_SVG')&&html.includes('},10000)')
   &&html.includes("'Show '+secretKind(input)")&&html.includes('aria-pressed'));
@@ -325,13 +325,11 @@ t('Other subject never marked/cancelled: eligible filter + hide when none',
   &&html.includes('Other subject NEVER'));
 t('medical empty state grouped row, no pill text clip',
   html.includes('<li class="list-item empty-row">No medical leave recorded.</li>'));
-t('header mask solid through title + short steep fade edge',
-  html.includes('height:calc(62px + env(safe-area-inset-top,0px));')
-  &&html.includes('var(--bg) calc(56px + env(safe-area-inset-top,0px)),')
-  &&html.includes('fadeO=Math.min(1,Math.max(0,(y-2)/14));')
-  &&!html.includes('calc(80px + env(safe-area-inset-top')
-  &&html.includes('height:calc(100% + 12px)')
-  &&!html.includes('calc(100% + 28px)'));
+t('137 header soft roll-over edge supersedes solid mask',
+  html.includes('Defect 137 (Spark')
+  &&html.includes('height:calc(92px + env(safe-area-inset-top,0px))!important')
+  &&html.includes('fadeO=Math.min(1,Math.max(0,y/24));')
+  &&html.includes('height:calc(100% + 36px)'));
 t('student stats page + export shortcut + ellipsis manage static',
   html.includes('function openStudentStats(id,opener)')
   &&html.includes('function openStudentExportShortcut(')
@@ -339,8 +337,8 @@ t('student stats page + export shortcut + ellipsis manage static',
   &&!html.includes('data-student-sort')
   &&!html.includes('Lowest %')
   &&html.includes('View stats for'));
-t('APP_VERSION stamp 2.9.9-beta in shipped asset',
-  html.includes("window.APP_VERSION='2.9.9-beta'"));
+t('APP_VERSION stamp 3.0.10 in shipped asset',
+  html.includes("window.APP_VERSION='3.0.10'"));
 /* Palette: every CSS hex is near-neutral or green/red/amber hue. */
 (function(){
   const css=[...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n');
@@ -453,14 +451,14 @@ t('v2.8.15 Past parent label/solid head/static date sections/full-width rows',
   &&html.includes('position:static!important;top:auto!important')
   &&html.includes('Search subject, teacher or topic')
   &&!html.includes('Filter / search lectures'));
-t('v2.8.15 solid header no gradient ghost',
-  html.includes('Solid single-layer headers')
-  &&html.includes('.popup-head::before{display:none!important'));
+t('137 popup head soft edge supersedes solid head',
+  html.includes('.popup-head{background:transparent!important')
+  &&html.includes('opacity:var(--edge-o,0)'));
 t('v2.8.15 today row names wrap fully',
   html.includes('One subject name, displayed in full')
   &&html.includes('.today-row{align-items:flex-start}'));
-t('v2.9.9-beta version stamp + dummy seed stripped',
-  html.includes("window.APP_VERSION='2.9.9-beta'")
+t('v3.0.10 version stamp + dummy seed stripped',
+  html.includes("window.APP_VERSION='3.0.10'")
   && !html.includes('previewSeed')
   && !html.includes("name:'Student '+n"));
 
@@ -689,6 +687,30 @@ t('v2.8.14 search placeholders short + clear controls',
     F.validateBackupData(d,{}).ok===true);
   d=clone(baseData()); d.students[1].n=1;
   t('v2.8.15 validator rejects duplicate student n',
+    F.validateBackupData(d,{}).ok===false);
+  d=clone(baseData()); d.lectures[0].time='10:00'; d.lectures[0].endTime='10:00';
+  t('132 validator rejects lecture end equal start',
+    F.validateBackupData(d,{}).ok===false);
+  d=clone(baseData()); d.lectures[0].time='10:00'; d.lectures[0].endTime='09:00';
+  t('132 validator rejects lecture end before start',
+    F.validateBackupData(d,{}).ok===false);
+  d=clone(baseData()); d.lectures[0].time='9:00'; d.lectures[0].endTime='10:00';
+  t('132 validator accepts unpadded hour end after start',
+    F.validateBackupData(d,{}).ok===true);
+  d=clone(baseData()); d.students[0].name='x'.repeat(501);
+  t('132 validator rejects absurd student name length',
+    F.validateBackupData(d,{}).ok===false);
+  d=clone(baseData()); d.students[0].name='x'.repeat(300);
+  t('132 validator accepts long stored student name whole',
+    F.validateBackupData(d,{}).ok===true);
+  d=clone(baseData()); d.subjects[0].name='x'.repeat(1001);
+  t('132 validator rejects absurd subject name length',
+    F.validateBackupData(d,{}).ok===false);
+  d=clone(baseData()); d.subjects[0].instructor='x'.repeat(501);
+  t('132 validator rejects absurd instructor name length',
+    F.validateBackupData(d,{}).ok===false);
+  d=clone(baseData()); d.teachers=[{name:'x'.repeat(501)}];
+  t('132 validator rejects absurd teacher name length',
     F.validateBackupData(d,{}).ok===false);
   t('v2.8.15 restore handler validates path-scoped before confirm/migrate',
     html.indexOf('var verdict=validateBackupData(data,parsed);')>0
@@ -998,7 +1020,8 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     && java.includes('intent.setType("*/*")') && !java.includes('EXTRA_MIME_TYPES')
     && provider.includes('endsWith(".cabackup")')
     && java.includes('public String hapticStatus()')
-    && !manifest.includes('uses-permission')
+    && (manifest.match(/<uses-permission/g)||[]).length===5
+    && !manifest.includes('android.permission.VIBRATE')
     && !java.includes('grantReadToResolvers')
     && (java.match(/grantUriPermission\(/g)||[]).length===1);
   t('v2.8.20 first-run i guidance markers',
@@ -1075,7 +1098,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&html.includes('.tt-action{flex:none;align-self:center;min-height:44px'));
   t('v2.8.22 switcher inventory: primary/form segmented + roster chips kept',
     html.includes('data-subjects-segment')&&html.includes('data-export-mode="instructor"')
-    &&html.includes('One by one')&&html.includes('Paste list')
+    &&html.includes('One by one')&&html.includes('Roll range')&&!html.includes('Paste list')
     &&html.includes('data-preset="semester"')&&html.includes('syncRosterFilterChips')
     &&html.includes('warningsSortBtn')&&html.includes('data-history-group="instructor"'));
   t('v2.8.22 native prompt bridge kinds + direct picker + result callback',
@@ -1101,7 +1124,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     !html.includes('Tap a student for stats.')&&!html.includes('Tap a subject for stats.')
     &&html.includes('Saves a .cabackup file. Keep it private.')
     &&html.includes('Not encryption. PIN/recovery never included.')
-    &&html.includes('Send only to someone you trust. PIN not included.')
+    &&html.includes('Send only to someone you trust.')&&html.includes('PIN not included')
     &&html.includes('Type CLEAR ALL to confirm')
     &&html.includes('scanner/PDF converters may show blank')
     &&html.includes('excused, excluded from %')
@@ -1109,8 +1132,8 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   t('v2.8.24 brand tagline About/share + version stamp',
     html.includes('<div class="about-tagline">Mark. Export. Defend the record.</div>')
     &&(html.match(/Mark\. Export\. Defend the record\./g)||[]).length>=2
-    &&html.includes("window.APP_VERSION='2.9.9-beta'")
-    &&manifest.includes('versionCode="80"')&&manifest.includes('versionName="2.9.9-beta"'));
+    &&html.includes("window.APP_VERSION='3.0.10'")
+    &&manifest.includes('versionCode="106"')&&manifest.includes('versionName="3.0.10"'));
 }
 
 /* ---- v2.8.23 declutter: guidance purge inventory, Help sheets,
@@ -1151,7 +1174,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   t('v2.8.23 risk facts once: backup private/PIN, share trust, DELETE/CLEAR, scanner, medical',
     html.includes('Saves a .cabackup file. Keep it private.')
     &&html.includes('Not encryption. PIN/recovery never included.')
-    &&html.includes('Send only to someone you trust. PIN not included.')
+    &&html.includes('Send only to someone you trust.')&&html.includes('PIN not included')
     &&html.includes('Type CLEAR ALL to confirm')
     &&html.includes('scanner/PDF converters may show blank')
     &&html.includes('Medical/cancelled excluded.'));
@@ -1238,7 +1261,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   const fns=['ttWeekdayRelation','ttISODate','ttDateForWeekday','ttOccurrenceAction','supportDiagnostics','supportScrubText','supportSummary','supportIssueUrl','buildBugReport','buildFeatureReport']
     .map(n=>fn2[n]||'').join('\n');
   const savedState=global.state;
-  global.window={APP_VERSION:'2.9.9-beta'};
+  global.window={APP_VERSION:'3.0.10'};
   const sandbox={};
   eval(consts+'\nvar state=global.state;\nfunction isReadOnly(){return false;}\n'+
     'function subjectNameText(s){return s.name;}\n'+
@@ -1288,12 +1311,14 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   t('v2.8.24 Whats new structured notes dynamic version, prev collapsed',
     Array.isArray(sandbox.RELEASE_NOTES)&&sandbox.RELEASE_NOTES[0].version===null
     &&sandbox.RELEASE_NOTES[0].notes.length>=3&&sandbox.RELEASE_NOTES[0].notes.length<=6
-    &&sandbox.RELEASE_NOTES[1].version==='2.9.8-beta'
+    &&sandbox.RELEASE_NOTES[1].version==='2.9.9-beta'
     &&html.includes("trustSheet('What’s new','whatsNewClose'")
     &&html.includes('<details class="trust-prev">'));
-  t('v2.8.24 Privacy copy: offline/no tracking/cabackup plaintext/PIN/diagnostics',
+  t('v3.0 Privacy copy: core offline/updater/no tracking/cabackup plaintext/PIN/diagnostics',
     html.includes('No account, no ads, no analytics, no tracking.')
-    &&html.includes('uploads automatically. Android Auto Backup is off.')
+    &&html.includes('Android Auto Backup is off.')
+    &&html.includes('checks GitHub for stable updates')
+    &&html.includes('student names, rolls, subjects, teachers or records ')
     &&html.includes('A .cabackup backup is plain text, not encryption.')
     &&html.includes('excluded from backups, exports and ')
     &&html.includes('scrubbed ')
@@ -1328,7 +1353,7 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&bugUrl.origin+bugUrl.pathname==='https://github.com/RealMuhammadHammad/class-attendance/issues/new'
     &&bugUrl.searchParams.get('template')==='bug_report.yml'
     &&bugUrl.searchParams.get('title')===bug.title
-    &&bugUrl.searchParams.get('app-version')==='2.9.9-beta'
+    &&bugUrl.searchParams.get('app-version')==='3.0.10'
     &&/Category: Excel/.test(bugUrl.searchParams.get('steps'))
     &&/Severity: Blocks marking/.test(bugUrl.searchParams.get('steps'))
     &&bug.copyText.includes('Never attach a .cabackup'));
@@ -1352,10 +1377,10 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&html.includes('/security/advisories/new')
     &&html.includes('Private advisory link only — no prefilled details.')
     &&!bug.copyText.includes('2026-SE-')&&!feat.copyText.includes('2026-SE-'));
-  t('v2.8.24 release-freeze manifest/version/zero-permission source',
-    manifest.includes('versionCode="80"')&&manifest.includes('versionName="2.9.9-beta"')
-    &&!manifest.includes('<uses-permission')
-    &&html.includes("window.APP_VERSION='2.9.9-beta'"));
+  t('v3.0 manifest/version/updater-permission source',
+    manifest.includes('versionCode="106"')&&manifest.includes('versionName="3.0.10"')
+    &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')
+    &&html.includes("window.APP_VERSION='3.0.10'"));
   global.state=savedState;
 }
 
@@ -1395,9 +1420,9 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
   t('v2.8.25 strong PIN hash sha256x10000, diagnostics method only',
     html.includes('sha256x10000:')&&html.includes('function sha256Hex')
     &&html.includes('hash method:'));
-  t('v2.8.25 dataExtractionRules + zero permissions + vc66',
-    manifest.includes('dataExtractionRules')&&manifest.includes('versionCode="80"')
-    &&!manifest.includes('<uses-permission'));
+  t('v3.0 dataExtractionRules + updater permissions + vc95',
+    manifest.includes('dataExtractionRules')&&manifest.includes('versionCode="106"')
+    &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
   t('v2.8.25 share metadata opaque, no EXTRA_SUBJECT roll/name',
     !java.includes('putExtra(Intent.EXTRA_SUBJECT')&&prov2.includes('DISPLAY_NAMES')
     &&java.includes('No EXTRA_SUBJECT'));
@@ -1575,11 +1600,11 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&possible2.held===0&&possible2.remaining===possible1.remaining+1
     &&possible2.total===possible1.total+1,
     JSON.stringify({p1:possible1,p2:possible2}));
-  t('v2.9.9 manifest vc80 zero permissions, asset stamp',
-    manifest.includes('versionCode="80"')
-    &&manifest.includes('versionName="2.9.9-beta"')
-    &&!manifest.includes('<uses-permission')
-    &&html.includes("window.APP_VERSION='2.9.9-beta'"));
+  t('v3.0 manifest vc95 updater permissions, asset stamp',
+    manifest.includes('versionCode="106"')
+    &&manifest.includes('versionName="3.0.10"')
+    &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')
+    &&html.includes("window.APP_VERSION='3.0.10'"));
 }
 
 
@@ -1659,11 +1684,11 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
 
   /* Derived membership paths gate: undo archive/delete, bulk
      add into past semester, bulk delete of active student. */
-  t('v2.9.2 undo-archive/delete + bulk-add/delete membership gates wired',
+  t('v2.9.2 undo-archive/delete + range-add/delete membership gates wired',
     html.includes("requireRetroPin('undo this bulk '")
     &&html.includes('restoresActive')
     &&html.includes("requireRetroPin('add these students',semesterHasPast")
-    &&html.includes("kind:'student-added',\n        via:'bulk'")
+    &&html.includes("kind:'student-added',\n        via:'roll-range'")
     &&html.includes("return s.status==='active'||studentHasCountedPast(s)"));
 
   /* Prototype-key enums refused/dropped/defaulted everywhere. */
@@ -1728,11 +1753,11 @@ t('v2.8.15 batch static: confirm/toast/Utilities/parent/header/warnings/badge',
     &&html.includes("['workflow',form.workflow||'Other']")
     &&!html.includes("form.screen||'Not specified']")
     &&!html.includes("form.workflow||'Not specified']"));
-  t('v2.9.9 manifest vc80 zero permissions, asset stamp, time travel kept',
-    manifest.includes('versionCode="80"')
-    &&manifest.includes('versionName="2.9.9-beta"')
-    &&!manifest.includes('<uses-permission')
-    &&html.includes("window.APP_VERSION='2.9.9-beta'")
+  t('v3.0 manifest vc95 updater permissions, asset stamp, time travel kept',
+    manifest.includes('versionCode="106"')
+    &&manifest.includes('versionName="3.0.10"')
+    &&(manifest.match(/<uses-permission/g)||[]).length===5&&manifest.includes('android.permission.INTERNET')&&manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES')
+    &&html.includes("window.APP_VERSION='3.0.10'")
     &&html.includes("We don't believe in time travel."));
 }
 

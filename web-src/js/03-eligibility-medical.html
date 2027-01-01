@@ -1,0 +1,1436 @@
+function medicalLeaveOn(student,date){
+  if(!student||!date||!Array.isArray(student.medicalLeaves)) return null;
+  for(var i=0;i<student.medicalLeaves.length;i++){
+    var p=student.medicalLeaves[i];
+    if(p&&p.from&&p.to&&date>=p.from&&date<=p.to) return p;
+  }
+  return null;
+}
+function medicalLeaveError(student,from,to,excludeId){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!/^\d{4}-\d{2}-\d{2}$/.test(to||''))
+    return 'Choose both the From and To dates.';
+  if(from>to) return 'The From date is after the To date — swap them, or fix the dates.';
+  var clash=(student.medicalLeaves||[]).find(function(p){
+    return p.id!==excludeId&&from<=p.to&&to>=p.from;
+  });
+  if(clash) return 'That overlaps the medical leave already saved ('+
+    fmtDate(clash.from)+' – '+fmtDate(clash.to)+'). Edit that period instead, or choose dates outside it.';
+  return '';
+}
+function rawStatusIn(lec,student){
+  if(!student||typeof student.n!=='number') return null;
+  var n=student.n;
+  if((lec.absent||[]).indexOf(n)>=0) return 'A';
+  if((lec.blank||[]).indexOf(n)>=0||(lec.skip||[]).indexOf(n)>=0) return null;
+  if((lec.present||[]).indexOf(n)>=0) return 'P';
+  return derivedCandidate(lec,student)?'P':null;
+}
+/* Per-lecture medical exception (long-press on the roster): this
+   lecture only, excused exactly like a medical-leave period. The
+   underlying P/A mark is kept underneath; long-pressing again
+   clears the exception and puts the student back to Present. */
+function lectureMedical(lec,student){
+  return !!(lec&&student&&typeof student.n==='number'&&
+    (lec.medical||[]).indexOf(student.n)>=0);
+}
+function statusIn(lec,student){
+  if(!student||typeof student.n!=='number') return null;
+  if(medicalLeaveOn(student,lec.date)||lectureMedical(lec,student)) return 'M';
+  return rawStatusIn(lec,student);
+}
+function compactLecture(st,lec,byId){
+  var hadOld=!!(lec.records||lec.roster);
+  lectureLists(lec);
+  if(!hadOld){ trimLecture(lec); return false; }
+  var records=lec.records||{}, roster=lec.roster||{};
+  var absent=[],present=[],blank=[],skip=[],medical=[],extra={};
+  function allocN(){
+    var n=st.settings.nextStudentN||1;
+    st.settings.nextStudentN=n+1;
+    return n;
+  }
+  var nForId={};
+  function nOf(id){
+    if(nForId[id]) return nForId[id];
+    var student=byId[id];
+    var n=student?student.n:allocN();
+    nForId[id]=n;
+    return n;
+  }
+  Object.keys(roster).forEach(function(id){
+    var student=byId[id], snap=roster[id]||{};
+    var n=nOf(id);
+    if(!student||student.semesterId!==lec.semesterId){
+      extra[n]={roll:snap.roll||'',name:snap.name||''};
+    }else{
+      var derived=nameRollAt(student,lec.date);
+      if((snap.roll||'')!==derived.roll||(snap.name||'')!==derived.name)
+        extra[n]={roll:snap.roll||'',name:snap.name||''};
+    }
+    if(!Object.prototype.hasOwnProperty.call(records,id)) blank.push(n);
+  });
+  Object.keys(records).forEach(function(id){
+    var student=byId[id], n=nOf(id), v=records[id];
+    if(!student&&!extra[n]) extra[n]={roll:'',name:'',hide:1};
+    if(v==='M') medical.push(n);
+    else if(v==='A') absent.push(n);
+    else if(v==='P'){
+      if(!(student&&derivedCandidate(lec,student))) present.push(n);
+    }
+  });
+  /* Eligible students who were not on the roster were blank in the old
+     format; keep them blank (skip: no roster row) instead of deriving
+     Present for them. */
+  (st.students||[]).forEach(function(student){
+    if(student.semesterId!==lec.semesterId) return;
+    if(Object.prototype.hasOwnProperty.call(roster,student.id)) return;
+    if(Object.prototype.hasOwnProperty.call(records,student.id)) return;
+    if(derivedCandidate(lec,student)) skip.push(student.n);
+  });
+  lec.absent=cleanNumList(absent); lec.present=cleanNumList(present);
+  lec.medical=cleanNumList(medical);
+  lec.blank=cleanNumList(blank); lec.skip=cleanNumList(skip);
+  lec.extra=extra;
+  if(Object.keys(records).length) lec.marked=true;
+  delete lec.records; delete lec.roster;
+  /* Validate status-for-status against the old format; encode any
+     remaining discrepancy explicitly rather than losing it. */
+  (st.students||[]).forEach(function(student){
+    if(student.semesterId!==lec.semesterId&&
+       !Object.prototype.hasOwnProperty.call(records,student.id)&&
+       !Object.prototype.hasOwnProperty.call(roster,student.id)) return;
+    var oldStatus=Object.prototype.hasOwnProperty.call(records,student.id)?records[student.id]:null;
+    if(oldStatus==='M') return; /* excused exception already encoded */
+    if(oldStatus!=='P'&&oldStatus!=='A') oldStatus=null;
+    var newStatus=rawStatusIn(lec,student);
+    if(oldStatus===newStatus) return;
+    var n=student.n;
+    lec.blank=lec.blank.filter(function(x){return x!==n;});
+    lec.skip=lec.skip.filter(function(x){return x!==n;});
+    lec.present=lec.present.filter(function(x){return x!==n;});
+    lec.absent=lec.absent.filter(function(x){return x!==n;});
+    if(oldStatus==='A') lec.absent.push(n);
+    else if(oldStatus==='P') lec.present.push(n);
+    else if(derivedCandidate(lec,student)) lec.skip.push(n);
+  });
+  trimLecture(lec);
+  return true;
+}
+function compactState(st){
+  assignStudentNumbers(st);
+  var byId={};
+  (st.students||[]).forEach(function(x){ byId[x.id]=x; });
+  var converted=false;
+  (st.lectures||[]).forEach(function(lec){
+    if(compactLecture(st,lec,byId)) converted=true;
+  });
+  return converted;
+}
+function isLegacyFormat(parsed){
+  return !!parsed&&((parsed.version&&parsed.version<3)||
+    (Array.isArray(parsed.lectures)&&parsed.lectures.some(function(l){
+      return l&&(l.records||l.roster);
+    })));
+}
+
+/* ---------- native bridge (APK) ----------
+   Contracts implemented natively: mirrorState/getMirror,
+   saveSnapshot/saveSealedSnapshot/listSnapshots/getSnapshot,
+   chooseBackupFolderDirect/hasBackupFolder/clearBackupFolder
+   (chooseBackupFolderDirect opens the SAF folder picker
+   directly — no native explanation dialog before it; the old
+   chooseBackupFolder, which showed a native AlertDialog, is
+   deprecated and only a fallback for older APKs),
+   NO native AlertDialog user-facing prompts anywhere: native
+   requests a prompt with window.__nativePrompt(kind) and the
+   web layer shows its Apple sheet and answers through
+   AndroidBridge.nativePromptResult(kind, choice). Kinds:
+   'auto-backup-folder' (Not now | Choose folder),
+   'storage-error', 'share-failed', 'picker-cancelled',
+   'restore-error', 'unknown-apps' (future updater). Copy is
+   fixed in the web layer per kind — native sends the kind
+   only, never a paragraph. App name in every prompt is
+   Class Attendance.
+   shareFiles(json)/shareFile(filename,base64,mime) for batch
+   student export — shareFiles takes a JSON array of
+   {filename,base64,mime}, writes each to cache under a token name,
+   and fires ACTION_SEND_MULTIPLE with ClipData + a read-URI grant
+   for every file, then prunes the cache; display names stay exact,
+   haptic(kind) for marking feedback (performHapticFeedback; no
+   permission needed) — kind is one of tick / present / primary /
+   toggle / absent / finish / error, passed through distinctly so
+   native can map each to its own effect (collapsing them all to
+   one subtle tick made Samsung feedback imperceptible); unknown
+   kinds fall back to 'present' on the web side. It returns false
+   only when native did not handle it, and only then does the web
+   layer fall back to navigator.vibrate. Optional
+   hapticStatus() -> short string for Copy diagnostics (absent on
+   older builds; the web layer feature-detects it), and the
+   window.__backupConfirmed callback.
+   AUTOMATIC backup is chosen-folder ONLY: never Downloads,
+   never a share target. With no folder chosen native writes
+   nothing and may only prompt (auto-backup-folder); clearing
+   the folder stops automatic backup. The native side calls
+   window.__getBackupJson() / __getAutoBackupJson() — both
+   return null unless a folder is chosen — and writes that
+   string verbatim into the chosen SAF folder under
+   window.__getBackupFilename() / __getAutoBackupFilename():
+   Class-Attendance-Auto-Backup-YYYY-MM-DD.cabackup.
+   Pruning/rotation may delete ONLY files with the
+   Class-Attendance-Auto-Backup- prefix; manual backups
+   (Class-Attendance-Backup-YYYY-MM-DD.cabackup, from explicit
+   Save backup taps, including explicit Save to Downloads)
+   must NEVER be pruned. window.__autoBackupPolicy() returns
+   this contract as JSON. The payload is the .cabackup wrapper
+   (magic + format version + checksum around the full
+   schema-v3 payload, see wrapBackupObject) — native must not
+   rebuild a partial backup from the mirror. Same-day
+   collisions suffixed -2, -3 before the extension, never a
+   silent overwrite; MIME application/octet-stream
+   (window.__getBackupMimeType()), consistently in the
+   FileProvider paths, the download handler and share intents;
+   never append .json or serve it as application/json.
+   window.__getBackupFile() returns one JSON string
+   {filename,mime,content} (auto filename), or null when no
+   folder is chosen, for native writers that want all three
+   at once. Manual writers use the explicit filename/text
+   passed to saveBackupToFolderAsync, never these getters.
+   clearAllData() -> boolean (Clear all data): delete every native
+   snapshot file (daily + sealed), delete the mirror file, and
+   release the backup-folder SAF permission (takePersistableUriPermission
+   counterpart). It must NOT clear WebView localStorage (the web layer
+   has already saved the fresh empty state there) and must NOT delete
+   backup files already saved to Downloads / the chosen folder.
+   Return false only when something could not be removed.
+   shareAppAsync(includeBackup boolean, backupText string,
+   backupFilename string) -> boolean accepted (Share app): MUST
+   return immediately. The web layer generates the .cabackup
+   text first and passes it in; native must never fetch it back with
+   evaluateJavascript from the JS bridge thread — the old synchronous
+   share call deadlocked exactly there and froze
+   the app with no share menu. Native copies
+   applicationInfo.sourceDir to cache/shared/Class-Attendance-v<versionName>.apk
+   (application/vnd.android.package-archive) and, with
+   includeBackup, writes backupText verbatim to cache/shared/
+   <backupFilename> — a .cabackup name, MIME
+   application/octet-stream (not application/json) — then fires
+   ACTION_SEND / ACTION_SEND_MULTIPLE with FileProvider URIs +
+   read grants + ClipData via the system chooser, and reports
+   back through window.__shareAppResult(ok, code, detailJson)
+   with code 'shared', 'fallback-apk-backup-saved-folder'
+   (chooser failed; app shared alone, backup verified-saved in
+   the explicitly chosen SAF folder only, detail {filename,
+   where:'folder'}), 'fallback-apk-backup-unsaved' (app shared
+   alone; backup NOT saved or sent — web asks Share backup only
+   / explicit Save to Downloads on Android 10+ / Cancel),
+   'fallback-backup-saved-folder-app-failed',
+   'fallback-backup' (backup shared alone, app failed), or
+   'error:<short>'. The fallback must NEVER silently write the
+   plaintext backup to Downloads/shared storage. Sharing never
+   changes app
+   state (no lastBackupAt, no __backupConfirmed); cancelling
+   the chooser changes nothing. Every call is guarded so the
+   plain-browser build behaves exactly as before.
+   shareAppWithTextAsync(includeBackup, backupText,
+   backupFilename, shareText) -> boolean accepted: the same
+   share plus EXTRA_TEXT transfer guidance ("1 Install APK
+   2 Open app 3 Restore backup 4 Choose .cabackup; delete the
+   transfer copy after restoring") for targets that show text.
+   The web layer feature-detects it and falls back to
+   shareAppAsync, so an older native build still shares.
+   canSaveToDownloads() -> boolean: true only on Android 10+
+   (API 29+), where the MediaStore Downloads write exists.
+   API 21-28 web copy must not offer Save to Downloads.
+   saveBackupToFolderAsync(filename, backupText, mime,
+   destination) -> boolean accepted (Save backup): MUST return
+   immediately and write DIRECTLY — destination 'folder' writes
+   into the chosen SAF backup folder, 'downloads' into Downloads
+   — never a share sheet/chooser, never ACTION_SEND. Same-day
+   collisions suffixed -2, -3 before .cabackup, never overwrite.
+   After writing, native RE-READS the file and verifies magic,
+   wrapper checksum and counts against backupText, then reports
+   window.__backupConfirmed(actualFilename, success, destination,
+   detail) where detail is a JSON string {filename,checksum,
+   counts,bytes} of the verified readback (checksum/counts from
+   the wrapper). Failure (folder permission lost, storage full,
+   readback mismatch) reports success=false with detail
+   {error:'<short>'} and writes nothing partial. The web layer
+   moves lastBackupAt only on a verified success whose filename
+   (collision suffix allowed) and checksum match what it sent.
+   Direct folder/Downloads writes take NO URI grants (F-01 grants
+   are for sharing only, to the chosen target, exactly the shared
+   URIs). The WebView download handler must likewise never turn
+   a backup download into a share popup.
+   shareBackupAsync(backupText, backupFilename, shareText) ->
+   boolean accepted (Share backup, Utilities + Backup page):
+   backup file ONLY (no APK), octet-stream, EXTRA_TEXT guidance,
+   chosen-target-only read grant + ClipData, reports
+   window.__shareBackupResult(ok, code). Sharing never moves
+   lastBackupAt; cancelling the chooser confirms nothing. The
+   web layer feature-detects it and falls back to the existing
+   shareFile/shareFiles single-file share on older builds.
+   Restore picker (native file chooser behind
+   #backupFileInput): accept every file type — a renamed
+   .cabackup must stay selectable; the web layer validates
+   magic/format version/checksum/counts from the content, so
+   the picker must not filter by extension or MIME. */
+function bridgeFn(name){
+  try{
+    return (window.AndroidBridge&&typeof AndroidBridge[name]==='function')
+      ? AndroidBridge[name] : null;
+  }catch(e){ return null; }
+}
+function callBridge(name){
+  var f=bridgeFn(name);
+  if(!f) return undefined;
+  var args=Array.prototype.slice.call(arguments,1);
+  return f.apply(window.AndroidBridge,args);
+}
+/* ---------- haptics: mark by feel, feel every action ----------
+   Kinds: 'tick' lightest (tab switch, popup open/close, swipe
+   commit, dropdown select), 'present' light, 'primary' firmer
+   (primary buttons), 'toggle' (chips, segmented, switches),
+   'absent' stronger single buzz (the one that must register
+   without looking), 'finish' success double tap (leaving a roster,
+   day-off/cancel confirms, undo, export/backup saved), 'error'
+   heavy double. Native bridge first (APK; the native side honours
+   the system haptic-feedback setting), navigator.vibrate as the
+   web fallback; both guarded so unsupported devices stay silent.
+   On unless turned off in More > Preferences (settings.haptics) — that
+   one toggle governs every kind. Throttled so rapid-fire taps
+   never stack into one long buzz, and repeated errors (e.g.
+   storage full while marking) buzz at most about once a second.
+   Haptics are fire-and-forget: they never block a tap or marking. */
+/* Apple mapping: 'tick' = selection (tab, segmented, long-press,
+   dropdown), 'present' = light impact, 'absent' = medium impact,
+   'primary'/'toggle' = light impact, 'finish' = success
+   (export/backup saved, lecture finished), 'error' = error
+   (wrong PIN, delete). Each kind passes to the native bridge
+   distinctly: collapsing tick/present/primary/toggle into one
+   native 'present' (a very subtle clock-tick effect) left Samsung
+   phones with no perceptible feedback even with system vibration
+   on, while Tecno rendered it. Native maps every kind to its own
+   effect; an unknown kind still sends 'present'. */
+var HAPTIC_PATTERNS={tick:6,present:12,primary:14,toggle:10,absent:28,
+  finish:[14,60,20],error:[24,50,24]};
+/* Distinct kinds straight through to native — never collapsed. */
+var HAPTIC_NATIVE={tick:'tick',present:'present',primary:'primary',
+  toggle:'toggle',absent:'absent',finish:'finish',error:'error'};
+var lastHapticAt=0,lastErrorHapticAt=0;
+function haptic(kind){
+  try{
+    if(typeof state!=='undefined'&&state&&state.settings&&state.settings.haptics===false) return;
+    var now=Date.now();
+    if(now-lastHapticAt<50) return;
+    if(kind==='error'&&now-lastErrorHapticAt<900) return;
+    lastHapticAt=now;
+    if(kind==='error') lastErrorHapticAt=now;
+    if(bridgeFn('haptic')){
+      var r=callBridge('haptic',HAPTIC_NATIVE[kind]||'present');
+      if(r!==false) return; /* native handled it */
+    }
+    if(navigator.vibrate) navigator.vibrate(HAPTIC_PATTERNS[kind]||15);
+  }catch(e){
+    try{ if(navigator.vibrate) navigator.vibrate(HAPTIC_PATTERNS[kind]||15); }catch(e2){}
+  }
+}
+/* Delegated feel for controls everywhere, so no handler has to
+   remember: tab taps tick, primary buttons feel firmer, chips /
+   segmented / switches toggle, dropdowns tick on select. Popup
+   open/close and swipe commit tick in their own handlers. The
+   50ms throttle in haptic() merges any double-fire. */
+document.addEventListener('click',function(e){
+  var t=e.target;
+  if(!t||!t.closest) return;
+  if(t.closest('.nav-btn')){ haptic('tick'); return; }
+  if(t.closest('.btn.primary,.big-mark,.big-mark-btn')){ haptic('primary'); return; }
+  if(t.closest('.chip,.segmented button,.switch-row')){ haptic('tick'); return; }
+},true);
+document.addEventListener('change',function(e){
+  if(e.target&&e.target.tagName==='SELECT') haptic('tick');
+},true);
+function hasNativeSnapshots(){
+  return !!(bridgeFn('saveSnapshot')&&bridgeFn('listSnapshots')&&bridgeFn('getSnapshot'));
+}
+function mirrorNow(json,immediate){
+  var name=(immediate&&bridgeFn('mirrorStateImmediate'))?'mirrorStateImmediate'
+    :bridgeFn('mirrorState')?'mirrorState'
+    :bridgeFn('setMirror')?'setMirror'
+    :bridgeFn('saveMirror')?'saveMirror':null;
+  if(!name) return false;
+  /* Newest wins: this payload supersedes any scheduled older one,
+     so a stale debounced copy can never land after it. Sequence
+     makes the ordering explicit even if timers race. */
+  mirrorNow._seq=(mirrorNow._seq||0)+1;
+  if(mirrorTimer){ clearTimeout(mirrorTimer); mirrorTimer=null; }
+  mirrorLastJson=json;
+  mirrorPendingJson=immediate?null:json;
+  try{
+    var r=callBridge(name,json);
+    if(r===false||r==='false'){
+      if(mirrorPendingJson===json) mirrorPendingJson=null;
+      return false;
+    }
+    /* Native boolean = verified write. No return value (older
+       native) = queued only — callers must not claim verified. */
+    return (r===true||r==='true')?true:'queued';
+  }catch(e){
+    if(mirrorPendingJson===json) mirrorPendingJson=null;
+    return false;
+  }
+}
+/* Mirror writes are debounced ~1.2s idle (the native side debounces
+   too and flushes on pause); flushMirror runs on hide/pause so a
+   backgrounded app never leaves the mirror behind. */
+function scheduleMirror(json){
+  if(!bridgeFn('mirrorState')&&!bridgeFn('setMirror')&&!bridgeFn('saveMirror')) return;
+  mirrorNow._seq=(mirrorNow._seq||0)+1;
+  mirrorPendingJson=json; mirrorLastJson=json;
+  if(mirrorTimer) clearTimeout(mirrorTimer);
+  var seq=mirrorNow._seq;
+  mirrorTimer=setTimeout(function(){
+    if(seq===mirrorNow._seq) flushMirror();
+  },1200);
+}
+function flushMirror(){
+  if(mirrorTimer){ clearTimeout(mirrorTimer); mirrorTimer=null; }
+  /* Only the newest pending payload is ever sent. Never read
+     localStorage here: after a failed browser-store save it is
+     stale while this payload already holds the new mark. A
+     payload already sent immediately leaves nothing pending,
+     so pause-flush after clear-all stays a no-op. */
+  var json=mirrorPendingJson;
+  mirrorPendingJson=null;
+  if(json) mirrorNow(json,true);
+}
+window.__flushMirror=flushMirror;
+
+/* Rotating safety snapshots. In the APK they live in native files
+   (7 rotating + sealed semester-final copies, outside the browser
+   storage quota); in a plain browser at most 2 daily copies (plus any
+   sealed semester-final) are kept in localStorage. A snapshot is only
+   taken from a verified save and never from an empty app. */
+function readBrowserSnapshots(){
+  try{
+    var parsed=JSON.parse(localStorage.getItem(SNAPSHOT_KEY)||'[]');
+    if(!Array.isArray(parsed)) return [];
+    return parsed.filter(function(s){
+      if(!s||typeof s.json!=='string'||!s.savedAt) return false;
+      if(s.checksum&&s.checksum!==simpleHash(s.json)) return false;
+      try{ var sp=JSON.parse(s.json); return validStateShape(sp)&&!(sp.version&&sp.version>3); }catch(e){ return false; }
+    }).sort(function(a,b){return b.savedAt-a.savedAt;});
+  }catch(e){ return []; }
+}
+function readNativeSnapshots(){
+  if(!hasNativeSnapshots()) return [];
+  try{
+    var raw=callBridge('listSnapshots');
+    var list=typeof raw==='string'?JSON.parse(raw||'[]'):raw;
+    if(!Array.isArray(list)) return [];
+    return list.filter(function(s){return s&&s.dateKey;}).map(function(s){
+      return {id:String(s.dateKey),nativeKey:String(s.dateKey),
+        date:String(s.dateKey).slice(0,10),
+        savedAt:typeof s.modified==='number'?s.modified:Date.parse(s.modified)||0,
+        label:s.sealed?'Semester final':'Daily',sealed:!!s.sealed,
+        bytes:typeof s.bytes==='number'?s.bytes:null,json:null};
+    }).sort(function(a,b){return b.savedAt-a.savedAt;});
+  }catch(e){ return []; }
+}
+function readSnapshots(){
+  var native=readNativeSnapshots(), browser=readBrowserSnapshots();
+  var seen={};
+  native.forEach(function(s){ seen[s.id]=true; });
+  return native.concat(browser.filter(function(s){return !seen[s.id];}))
+    .sort(function(a,b){return b.savedAt-a.savedAt;});
+}
+function snapshotJson(snap){
+  if(!snap) return null;
+  if(typeof snap.json==='string') return snap.json;
+  if(snap.nativeKey&&bridgeFn('getSnapshot')){
+    try{
+      var raw=callBridge('getSnapshot',snap.nativeKey);
+      return typeof raw==='string'&&raw?raw:null;
+    }catch(e){ return null; }
+  }
+  return null;
+}
+function snapshotCounts(snap){
+  if(snap&&typeof snap.lectures==='number')
+    return {semesters:snap.semesters||0,students:snap.students||0,
+            subjects:snap.subjects||0,lectures:snap.lectures};
+  var json=snapshotJson(snap);
+  if(!json||!validateJsonTextCaps(json)) return null;
+  try{
+    var parsed=JSON.parse(json);
+    if(!validateParsedJsonCaps(parsed)||!validStateShape(parsed))
+      return null;
+    return stateCounts(parsed);
+  }catch(e){ return null; }
+}
+function writeSnapshots(list){
+  var sealed=list.filter(function(s){return s.sealed;});
+  var daily=list.filter(function(s){return !s.sealed;}).slice(0,2);
+  var trimmed=sealed.concat(daily).sort(function(a,b){return b.savedAt-a.savedAt;});
+  try{
+    localStorage.setItem(SNAPSHOT_KEY,JSON.stringify(trimmed));
+    snapshotWriteError=false;
+    return true;
+  }catch(e){
+    try{
+      localStorage.setItem(SNAPSHOT_KEY,JSON.stringify(sealed.concat(daily.slice(0,1))));
+      snapshotWriteError=false;
+      return true;
+    }catch(e2){ snapshotWriteError=true; return false; }
+  }
+}
+function slugLabel(label){
+  return String(label||'snapshot').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+}
+function snapshotTimetableCount(json){
+  try{
+    var parsed=JSON.parse(json);
+    var data=parsed&&parsed.data?parsed.data:parsed;
+    return data&&Array.isArray(data.timetable)?data.timetable.length:0;
+  }catch(e){ return 0; }
+}
+function takeSnapshot(json,label,force){
+  if(typeof state!=='undefined'&&state&&!stateHasData(state)) return false;
+  var today=todayISO();
+  /* A daily copy that still holds the timetable is never replaced
+     by one with no slots: if slots were lost upstream, today's
+     snapshot remains the recovery source instead of being
+     overwritten by the empty state on the next save. */
+  if(label==='Daily'&&snapshotTimetableCount(json)===0){
+    var existingToday=readSnapshots().find(function(snap){
+      return snap.date===today&&snap.label==='Daily'&&!snap.sealed;
+    });
+    if(existingToday&&snapshotTimetableCount(snapshotJson(existingToday))>0)
+      return false;
+  }
+  if(hasNativeSnapshots()){
+    if(!force&&readNativeSnapshots().some(function(s){return s.nativeKey===today;}))
+      return false;
+    /* Native snapshot keys stay <=40 chars whatever the label
+       (subject/semester names ride in labels): date + short
+       slug + timestamp, never the full name. */
+    var key=(!force||label==='Daily')?today
+      :today+'-'+slugLabel(label).slice(0,12)+'-'+
+        Date.now().toString(36);
+    try{
+      var r=callBridge('saveSnapshot',key,json);
+      if(r===false||r==='false'){
+        snapshotWriteError=true; return false;
+      }
+      snapshotWriteError=false;
+      return true;
+    }catch(e){ snapshotWriteError=true; return false; }
+  }
+  var list=readBrowserSnapshots();
+  if(label==='Daily'&&force){
+    /* Updating today's daily copy replaces it in place — it must not
+       eat the second browser slot and evict yesterday's copy. */
+    list=list.filter(function(s){return !(s.date===today&&s.label==='Daily'&&!s.sealed);});
+  }else if(!force&&list.some(function(s){return s.date===today&&s.label==='Daily'&&!s.sealed;}))
+    return false;
+  var c=(typeof state!=='undefined'&&state)?stateCounts(state):{semesters:0,students:0,subjects:0,lectures:0};
+  list.unshift({id:uid(),date:today,savedAt:Date.now(),label:label||'Daily',
+    semesters:c.semesters,students:c.students,subjects:c.subjects,lectures:c.lectures,
+    checksum:simpleHash(json),json:json});
+  return writeSnapshots(list);
+}
+/* Sealed semester-final snapshot: never rotated away. */
+function sealedSnapshotId(semesterId){
+  /* <=40 chars for any semester id, stable per semester. */
+  return 'sealed-'+simpleHash(String(semesterId));
+}
+function takeSealedSnapshot(semesterId,semesterName,json){
+  if(bridgeFn('saveSealedSnapshot')){
+    try{
+      var r=callBridge('saveSealedSnapshot',
+        sealedSnapshotId(semesterId),json);
+      if(r!==false&&r!=='false') return true;
+      /* native refused: fall through to browser copy */
+    }catch(e){ /* fall through to browser copy */ }
+  }
+  var list=readBrowserSnapshots().filter(function(s){
+    return s.id!==sealedSnapshotId(semesterId)&&
+      s.id!=='semester-'+semesterId+'-final';
+  });
+  var c=(typeof state!=='undefined'&&state)?stateCounts(state):{semesters:0,students:0,subjects:0,lectures:0};
+  list.unshift({id:sealedSnapshotId(semesterId),date:todayISO(),savedAt:Date.now(),
+    label:'Semester final — '+(semesterName||'semester'),sealed:true,
+    semesters:c.semesters,students:c.students,subjects:c.subjects,lectures:c.lectures,
+    checksum:simpleHash(json),json:json});
+  return writeSnapshots(list);
+}
+/* Destructive flows use this: the snapshot must not only report
+   success, it must read back byte-for-byte. False = do not claim
+   a snapshot was saved; block or warn-and-ask explicitly. */
+function takeSnapshotVerified(json,label){
+  try{
+    if(!takeSnapshot(json,label,true)) return false;
+    return readSnapshots().some(function(snap){
+      return snapshotJson(snap)===json;
+    });
+  }catch(e){ return false; }
+}
+/* Keep the pre-migration (old-format) copy retained under its own key,
+   verified by reading it back, so conversion always has a rollback
+   source. The earliest copy wins. Best-effort under quota pressure:
+   snapshots are evicted before giving up. The mirror is never
+   overwritten with the old copy. */
+/* PIN/recovery secrets never ride in the pre-update copy: it is
+   downloadable as a backup, so hashes, salts and questions are
+   stripped before retention. The records stay schema-2 and
+   restorable through the normal migration. */
+function stripPinSecrets(obj){
+  try{
+    if(obj&&obj.settings&&typeof obj.settings==='object'){
+      Object.keys(obj.settings).forEach(function(k){
+        if(/^pin/i.test(k)||/^recovery/i.test(k))
+          delete obj.settings[k];
+      });
+    }
+  }catch(e){}
+  return obj;
+}
+function sanitizedLegacyRaw(raw){
+  try{
+    var parsed=JSON.parse(raw);
+    if(!parsed||typeof parsed!=='object') return null;
+    return JSON.stringify(stripPinSecrets(parsed));
+  }catch(e){ return null; }
+}
+/* A pre-update copy retained by an older build may still carry
+   PIN/recovery fields: strip them in place on boot, or remove
+   the copy entirely if it cannot be rewritten safely. */
+function sanitizeStoredLegacyCopy(){
+  try{
+    var existing=localStorage.getItem(LEGACY_KEY);
+    if(!existing) return;
+    var clean=sanitizedLegacyRaw(existing);
+    if(!clean){ localStorage.removeItem(LEGACY_KEY); return; }
+    if(clean!==existing){
+      try{ localStorage.setItem(LEGACY_KEY,clean); }
+      catch(e){ try{ localStorage.removeItem(LEGACY_KEY); }catch(e2){} }
+    }
+  }catch(e){}
+}
+function retainLegacyCopy(raw){
+  if(!raw) return false;
+  var clean=sanitizedLegacyRaw(raw);
+  if(!clean) return false; /* unparseable: retain nothing */
+  try{
+    var existing=localStorage.getItem(LEGACY_KEY);
+    if(existing){
+      sanitizeStoredLegacyCopy();
+      return !!localStorage.getItem(LEGACY_KEY);
+    }
+    localStorage.setItem(LEGACY_KEY,clean);
+    if(localStorage.getItem(LEGACY_KEY)===clean) return true;
+    throw new Error('legacy verify failed');
+  }catch(e){
+    try{
+      localStorage.removeItem(SNAPSHOT_KEY);
+      localStorage.setItem(LEGACY_KEY,clean);
+      return localStorage.getItem(LEGACY_KEY)===clean;
+    }catch(e2){ return false; }
+  }
+}
+function pruneBrowserSnapshots(){
+  /* Convert any old-format browser snapshots to the slim format and
+     keep at most 2 daily copies (sealed finals stay), freeing quota. */
+  var list=readBrowserSnapshots();
+  if(!list.length) return;
+  var changed=list.length>2;
+  list.forEach(function(s){
+    try{
+      var parsed=JSON.parse(s.json);
+      if(isLegacyFormat(parsed)){
+        var slim=JSON.stringify(migrateState(parsed));
+        s.json=slim; s.checksum=simpleHash(slim); changed=true;
+      }
+    }catch(e){}
+  });
+  if(changed) writeSnapshots(list);
+}
+/* Schema history:
+   v1: single-semester lists. v2: semesters + per-semester roster records
+   linked by a stable personId, with status and roll/name change history,
+   and a full roster copy inside every lecture.
+   v3: compact lectures — absent ids + explicit blank/skip/present
+   exceptions, Present derived from eligibility (see compact model).
+   Migration never drops records: everything from v1 lands in Semester 1,
+   and v2 lectures convert status-for-status with validation. */
+/* IDs are interpolated into HTML attributes all over the app, so an ID
+   arriving from a backup file (or damaged storage) must never be able
+   to break out of an attribute. Any ID that is not a plain safe token
+   — or is duplicated — is regenerated here, with every reference to
+   it remapped, so records stay linked exactly as they were. */
+function isSafeId(id){ return typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id); }
+function sanitizeIds(st){
+  ['students','subjects','lectures','timetable','skipped','semesters'].forEach(function(k){
+    if(!Array.isArray(st[k])) st[k]=[];
+    st[k]=st[k].filter(function(x){return x&&typeof x==='object';});
+  });
+  function remap(list){
+    var map={}, seen={};
+    list.forEach(function(x){
+      var old=x.id;
+      if(!isSafeId(old)||seen[old]){
+        var fresh=uid();
+        if(typeof old==='string'&&!(old in map)) map[old]=fresh;
+        x.id=fresh;
+      }
+      seen[x.id]=true;
+    });
+    return map;
+  }
+  var semMap=remap(st.semesters), stuMap=remap(st.students),
+      subMap=remap(st.subjects), ttMap=remap(st.timetable);
+  var lecMap=remap(st.lectures); remap(st.skipped);
+  if(!Array.isArray(st.undoOps)) st.undoOps=[];
+  st.undoOps=st.undoOps.filter(function(x){return x&&typeof x==='object';});
+  remap(st.undoOps);
+  function ref(map,id){
+    if(typeof id==='string'&&map[id]) return map[id];
+    if(isSafeId(id)) return id;
+    if(id===null||id===undefined||id==='') return id;
+    /* Orphan reference with an unsafe value: regenerate consistently
+       so it can never break out of an HTML attribute later. */
+    var key=String(id);
+    if(!map[key]) map[key]=uid();
+    return map[key];
+  }
+  st.currentSemesterId=ref(semMap,st.currentSemesterId);
+  st.selectedSemesterId=ref(semMap,st.selectedSemesterId);
+  if(st.settings) st.settings.lastSubjectId=ref(subMap,st.settings.lastSubjectId);
+  var personMap={};
+  st.students.forEach(function(x){
+    x.semesterId=ref(semMap,x.semesterId);
+    if(x.personId!==undefined&&!isSafeId(x.personId)){
+      if(!(x.personId in personMap)) personMap[x.personId]=uid();
+      x.personId=personMap[x.personId];
+    }
+  });
+  st.subjects.forEach(function(x){ x.semesterId=ref(semMap,x.semesterId); });
+  st.timetable.forEach(function(x){
+    x.semesterId=ref(semMap,x.semesterId);
+    x.subjectId=ref(subMap,x.subjectId);
+    if(!(x.day>=0&&x.day<=6)) x.day=1;
+    x.day=+x.day;
+  });
+  st.skipped.forEach(function(x){
+    x.semesterId=ref(semMap,x.semesterId);
+    x.timetableId=ref(ttMap,x.timetableId);
+  });
+  if(!Array.isArray(st.changeLog)) st.changeLog=[];
+  st.changeLog=st.changeLog.filter(function(x){return x&&typeof x==='object';});
+  remap(st.changeLog);
+  st.changeLog.forEach(function(x){
+    if(x.lectureId!==undefined&&x.lectureId!==null&&x.lectureId!=='')
+      x.lectureId=ref(lecMap,x.lectureId);
+    if(x.semesterId!==undefined&&x.semesterId!==null&&x.semesterId!=='')
+      x.semesterId=ref(semMap,x.semesterId);
+  });
+  st.lectures.forEach(function(l){
+    l.semesterId=ref(semMap,l.semesterId);
+    l.subjectId=ref(subMap,l.subjectId);
+    ['records','roster'].forEach(function(field){
+      if(!l[field]||typeof l[field]!=='object') return;
+      var rebuilt={};
+      Object.keys(l[field]).forEach(function(id){
+        var safeId=stuMap[id]||(isSafeId(id)?id:uid());
+        rebuilt[safeId]=l[field][id];
+      });
+      l[field]=rebuilt;
+    });
+  });
+  /* Undo journal: prior-lecture copies keep pointing at the same
+     lectures even if an ID had to be regenerated above. */
+  st.undoOps.forEach(function(op){
+    op.semesterId=ref(semMap,op.semesterId);
+    if(Array.isArray(op.createdIds))
+      op.createdIds=op.createdIds.map(function(id){return ref(lecMap,id);})
+        .filter(function(id){return isSafeId(id);});
+    if(Array.isArray(op.prior)) op.prior.forEach(function(l){
+      if(!l||typeof l!=='object') return;
+      l.id=ref(lecMap,l.id);
+      l.semesterId=ref(semMap,l.semesterId);
+      l.subjectId=ref(subMap,l.subjectId);
+    });
+    if(Array.isArray(op.priorSkipped)) op.priorSkipped.forEach(function(x){
+      if(!x||typeof x!=='object') return;
+      if(!isSafeId(x.id)) x.id=uid();
+      x.semesterId=ref(semMap,x.semesterId);
+      x.timetableId=ref(ttMap,x.timetableId);
+    });
+    if(op.post&&typeof op.post==='object'&&!Array.isArray(op.post)){
+      var post={};
+      Object.keys(op.post).forEach(function(id){ post[ref(lecMap,id)]=op.post[id]; });
+      op.post=post;
+    }
+    /* Bulk-student undo: prior student copies keep their identity
+       (a deleted student's id is not in stuMap and stays as-is when
+       safe); semester/person references remap like live records. */
+    if(Array.isArray(op.priorStudents)) op.priorStudents.forEach(function(e){
+      var x=e&&e.student;
+      if(!x||typeof x!=='object') return;
+      x.id=ref(stuMap,x.id);
+      x.semesterId=ref(semMap,x.semesterId);
+      if(x.personId!==undefined&&!isSafeId(x.personId)){
+        if(!(x.personId in personMap)) personMap[x.personId]=uid();
+        x.personId=personMap[x.personId];
+      }
+    });
+    if(op.postStudents&&typeof op.postStudents==='object'&&
+       !Array.isArray(op.postStudents)){
+      var postStudents={};
+      Object.keys(op.postStudents).forEach(function(id){
+        postStudents[ref(stuMap,id)]=op.postStudents[id];
+      });
+      op.postStudents=postStudents;
+    }
+    if(op.priorLectureIndex&&typeof op.priorLectureIndex==='object'&&
+       !Array.isArray(op.priorLectureIndex)){
+      var pli={};
+      Object.keys(op.priorLectureIndex).forEach(function(id){
+        pli[ref(lecMap,id)]=op.priorLectureIndex[id];
+      });
+      op.priorLectureIndex=pli;
+    }
+  });
+}
+/* Wrong-typed fields (damaged storage, hand-edited backup) are coerced
+   to safe types instead of throwing halfway through migration. */
+function coerceStateTypes(st){
+  if(st.settings) delete st.settings.warnPrompt; /* email prompt removed */
+  function str(v){ return typeof v==='string'?v:(v===null||v===undefined?'':String(v)); }
+  function num(v){ var n=+v; return isNaN(n)?0:n; }
+  st.semesters.forEach(function(x){
+    x.name=str(x.name)||'Semester'; x.startDate=str(x.startDate); x.endDate=str(x.endDate);
+    x.archived=!!x.archived; x.createdAt=num(x.createdAt);
+    /* Optional academic calendar: keep only real dates and
+       well-formed breaks; an empty/absent calendar stays absent
+       so old semesters and backups are preserved untouched. */
+    var cal=normalizeAcademicCalendar(x.calendar);
+    if(cal) x.calendar=cal; else delete x.calendar;
+  });
+  function coerceStudent(x){
+    x.roll=str(x.roll); x.name=str(x.name);
+    /* Canonical status only. Missing/empty is legacy (archived
+       flag decides); an unknown restored value becomes Inactive,
+       never Active and never a raw string any label can render. */
+    var rawStatus=str(x.status);
+    x.status=Object.assign(Object.create(null),
+      {active:1,inactive:1,left:1,dropped:1,repeating:1,
+      section:1})[rawStatus]?rawStatus
+      :(rawStatus?'inactive':(x.archived?'inactive':'active'));
+    if(typeof x.n!=='number'||!isFinite(x.n)||x.n<=0) x.n=null;
+    if(typeof x.addedSeq!=='number'||!isFinite(x.addedSeq)) x.addedSeq=0;
+    x.joinedDate=str(x.joinedDate); x.leftDate=str(x.leftDate);
+    /* Email/warned tracking was removed (nobody reads email): strip
+       stored addresses on migration so they leave the device records
+       and every future backup. Old backups still restore — their
+       email fields are simply ignored here. */
+    delete x.email; delete x.lastWarnedAt;
+    if(!Array.isArray(x.history)) x.history=[];
+    x.history=x.history.filter(function(h){
+      return h&&typeof h==='object'&&
+        (h.field==='roll'||h.field==='name'||h.field==='joinedDate'||
+         h.field==='status')&&
+        (!h.date||isRealDateStr(str(h.date)));
+    }).map(function(h){
+      return {field:h.field,old:cleanText(str(h.old),200),
+        new:cleanText(str(h.new),200),date:str(h.date)};
+    }).slice(0,1000);
+    /* Medical-leave periods: only well-formed inclusive ranges are
+       trusted from storage/backups; anything else is dropped rather
+       than guessed at. Older records simply have none. */
+    var seenLeaveIds={};
+    x.medicalLeaves=(Array.isArray(x.medicalLeaves)?x.medicalLeaves:[])
+      .filter(function(p){
+        return p&&typeof p==='object'&&
+          /^\d{4}-\d{2}-\d{2}$/.test(str(p.from))&&
+          /^\d{4}-\d{2}-\d{2}$/.test(str(p.to))&&str(p.from)<=str(p.to);
+      })
+      .map(function(p){
+        var id=isSafeId(p.id)&&!seenLeaveIds[p.id]?p.id:uid();
+        seenLeaveIds[id]=true;
+        return {id:id,from:str(p.from),to:str(p.to),note:cleanText(str(p.note),200)};
+      })
+      .sort(function(a,b){ return a.from<b.from?-1:a.from>b.from?1:0; })
+      .slice(0,50);
+  }
+  st.students.forEach(coerceStudent);
+  st.subjects.forEach(function(x){
+    x.instructor=str(x.instructor); x.archived=!!x.archived;
+    /* One-name migration: a subject has exactly one name. Old
+       records carried a short name in `name` plus an optional
+       long form in `fullName`; the long form, when present, is
+       the name the CR actually chose for the subject, so it
+       becomes the one name and the short form is dropped.
+       Short-only subjects (PF, DM) keep their name as-is. IDs,
+       instructor, slots and lecture history are untouched. */
+    var legacyLong=cleanText(str(x.fullName),200);
+    x.name=legacyLong||cleanText(str(x.name),200);
+    delete x.fullName;
+  });
+  st.teachers=sanitiseTeachers(st.teachers);
+  function coerceLecture(l){
+    l.instructor=str(l.instructor);
+    /* Lecture snapshots migrate the same way: the old long form
+       wins, then the legacy field is dropped for good. */
+    var legacyLong=cleanText(str(l.subjectFullName),200);
+    l.subjectName=legacyLong||cleanText(str(l.subjectName),200);
+    delete l.subjectFullName;
+    l.date=str(l.date); l.time=str(l.time); l.endTime=str(l.endTime); l.topic=str(l.topic);
+    l.status=l.status==='cancelled'?'cancelled':'held';
+    l.cancelReason=str(l.cancelReason);
+    l.createdAt=num(l.createdAt);
+    l.finalisedAt=(typeof l.finalisedAt==='number'&&isFinite(l.finalisedAt)&&l.finalisedAt>0)
+      ? l.finalisedAt : null;
+    if(typeof l.createdSeq!=='number'||!isFinite(l.createdSeq)) l.createdSeq=0;
+    l.marked=!!l.marked;
+    ['absent','blank','skip','present','medical'].forEach(function(k){
+      if(l[k]!==undefined) l[k]=cleanNumList(l[k]);
+    });
+    if(l.extra!==undefined){
+      if(!l.extra||typeof l.extra!=='object'||Array.isArray(l.extra)) l.extra={};
+      Object.keys(l.extra).forEach(function(k){
+        var r=l.extra[k];
+        if(!r||typeof r!=='object'||!(+k>0)){ delete l.extra[k]; return; }
+        var entry={roll:str(r.roll),name:str(r.name)};
+        if(r.hide) entry.hide=1;
+        l.extra[k]=entry;
+      });
+    }
+    if(l.records!==undefined&&(!l.records||typeof l.records!=='object'||Array.isArray(l.records))) l.records={};
+    if(l.roster!==undefined&&(!l.roster||typeof l.roster!=='object'||Array.isArray(l.roster))) l.roster={};
+    if(l.roster) Object.keys(l.roster).forEach(function(id){
+      var r=l.roster[id];
+      if(!r||typeof r!=='object'){ delete l.roster[id]; return; }
+      r.roll=str(r.roll); r.name=str(r.name);
+    });
+  }
+  st.lectures.forEach(coerceLecture);
+  /* Undo journal entries are only trusted in the exact shapes the app
+     writes; anything else is dropped rather than restored later. Prior
+     lectures are coerced and re-trimmed like live ones, so undoing
+     after a reload restores the same slim record that was snapshot. */
+  var UNDO_KINDS=Object.assign(Object.create(null),
+    {dayOff:1,cancelLecture:1,createCancelled:1,deleteLecture:1,bulkStudents:1});
+  st.undoOps=(Array.isArray(st.undoOps)?st.undoOps:[]).filter(function(op){
+    return op&&UNDO_KINDS[op.kind];
+  }).slice(-50);
+  st.undoOps.forEach(function(op){
+    op.date=str(op.date); op.reason=str(op.reason); op.label=str(op.label);
+    op.createdAt=num(op.createdAt);
+    op.index=(typeof op.index==='number'&&isFinite(op.index)&&op.index>=0)?Math.floor(op.index):null;
+    op.createdIds=(Array.isArray(op.createdIds)?op.createdIds:[])
+      .filter(function(id){return isSafeId(id);});
+    op.prior=(Array.isArray(op.prior)?op.prior:[])
+      .filter(function(l){return l&&typeof l==='object'&&isSafeId(l.id)&&typeof l.date==='string';});
+    op.prior.forEach(function(l){ coerceLecture(l); trimLecture(l); });
+    op.priorSkipped=(Array.isArray(op.priorSkipped)?op.priorSkipped:[])
+      .filter(function(x){return x&&typeof x==='object'&&isSafeId(x.id);});
+    op.priorSkipped.forEach(function(x){ x.date=str(x.date); });
+    if(!op.post||typeof op.post!=='object'||Array.isArray(op.post)) op.post={};
+    Object.keys(op.post).forEach(function(id){
+      if(!isSafeId(id)||typeof op.post[id]!=='string') delete op.post[id];
+    });
+    if(op.kind==='bulkStudents'){
+      op.action=(op.action==='archive'||op.action==='delete')?op.action:'delete';
+      op.count=(typeof op.count==='number'&&isFinite(op.count)&&op.count>0)
+        ?Math.floor(op.count):0;
+      op.rolls=(Array.isArray(op.rolls)?op.rolls:[])
+        .map(function(r){return cleanText(str(r),40);}).filter(Boolean)
+        .slice(0,500);
+      op.nextStudentN=(typeof op.nextStudentN==='number'&&
+        isFinite(op.nextStudentN)&&op.nextStudentN>0)
+        ?Math.floor(op.nextStudentN):0;
+      op.priorStudents=(Array.isArray(op.priorStudents)?op.priorStudents:[])
+        .filter(function(e){
+          return e&&typeof e==='object'&&e.student&&
+            typeof e.student==='object'&&isSafeId(e.student.id)&&
+            typeof e.student.n==='number'&&isFinite(e.student.n)&&
+            e.student.n>0;
+        }).slice(0,500);
+      op.priorStudents.forEach(function(e){
+        e.index=(typeof e.index==='number'&&isFinite(e.index)&&e.index>=0)
+          ?Math.floor(e.index):0;
+        coerceStudent(e.student);
+      });
+      if(!op.postStudents||typeof op.postStudents!=='object'||
+         Array.isArray(op.postStudents)) op.postStudents={};
+      Object.keys(op.postStudents).forEach(function(id){
+        if(!isSafeId(id)||
+           (op.postStudents[id]!==null&&
+            typeof op.postStudents[id]!=='string'))
+          delete op.postStudents[id];
+      });
+      if(!op.priorLectureIndex||typeof op.priorLectureIndex!=='object'||
+         Array.isArray(op.priorLectureIndex)) op.priorLectureIndex={};
+      Object.keys(op.priorLectureIndex).forEach(function(id){
+        var v=op.priorLectureIndex[id];
+        if(!isSafeId(id)||typeof v!=='number'||!isFinite(v)||v<0)
+          delete op.priorLectureIndex[id];
+        else op.priorLectureIndex[id]=Math.floor(v);
+      });
+    }else{
+      delete op.priorStudents; delete op.postStudents;
+      delete op.priorLectureIndex; delete op.action;
+      delete op.count; delete op.rolls; delete op.nextStudentN;
+    }
+  });
+  /* A bulk op with no prior students restores nothing — drop it. */
+  st.undoOps=st.undoOps.filter(function(op){
+    return op.kind!=='bulkStudents'||op.priorStudents.length;
+  });
+  /* Change log entries are only trusted in the shapes the app writes;
+     anything else is dropped, strings are capped, and the log is
+     trimmed to the newest 1000 entries. */
+  /* Null-prototype enum maps: restored kind/via values like
+     'toString' or '__proto__' are unknown and dropped/defaulted,
+     never inherited from Object.prototype. */
+  var LOG_KINDS=Object.assign(Object.create(null),
+    {mark:1,cancel:1,convert:1,delete:1,undo:1,'day-off':1,
+    details:1,restore:1,'semester-delete':1,'keep-deleted':1,'medical-leave':1,
+    'subject-delete':1,'delete-forever':1,'pin-reset':1,'pin-recovery-failed':1,
+    'bulk-archive':1,'bulk-delete':1,'student-status':1,
+    'student-added':1,'student-joined':1,'lecture-created':1});
+  var LOG_VIAS=Object.assign(Object.create(null),
+    {edit:1,'mark-all':1,undo:1,delete:1,cancel:1,convert:1,
+    'day-off':1,details:1,restore:1,'medical-leave':1,recovery:1,bulk:1,
+    status:1,reactivate:1,'add-student':1,'edit-student':1,
+    backfill:1});
+  st.changeLog=(Array.isArray(st.changeLog)?st.changeLog:[])
+    .map(function(x){
+      /* An ISO-string timestamp (hand-built fixture) normalises to
+         the epoch number the app writes; anything else stays as-is
+         for the filter below to drop. */
+      if(x&&typeof x.at==='string'){
+        var parsedAt=Date.parse(x.at);
+        if(isFinite(parsedAt)&&parsedAt>0) x=Object.assign({},x,{at:parsedAt});
+      }
+      if(x&&x.kind==='medical')
+        x=Object.assign({},x,{kind:'medical-leave'});
+      return x;
+    })
+    .filter(function(x){ return x&&LOG_KINDS[x.kind]&&
+      typeof x.at==='number'&&isFinite(x.at)&&x.at>0; })
+    .map(function(x){
+      return {id:isSafeId(x.id)?x.id:uid(),at:x.at,kind:x.kind,
+        via:LOG_VIAS[x.via]?x.via:'edit',
+        lectureId:isSafeId(x.lectureId)?x.lectureId:'',
+        semesterId:isSafeId(x.semesterId)?x.semesterId:'',
+        subject:cleanText(str(x.subject),100),date:str(x.date).slice(0,10),
+        time:str(x.time).slice(0,5),
+        roll:cleanText(str(x.roll),40),name:cleanName(str(x.name)),
+        from:(x.from==='P'||x.from==='A'||x.from==='M')?x.from:
+          (x.from==='Medical'?'M':null),
+        to:(x.to==='P'||x.to==='A'||x.to==='M')?x.to:
+          (x.to==='Medical'?'M':null),
+        detail:cleanText(str(x.detail),
+          (x.kind==='bulk-archive'||x.kind==='bulk-delete'||x.kind==='undo')?4000:300)};
+    }).slice(-1000);
+  st.timetable=st.timetable.filter(function(x){
+    return x&&typeof x.day==='number'&&
+      Math.floor(x.day)===x.day&&x.day>=0&&x.day<=6;
+  });
+  st.timetable.forEach(function(x){ x.start=str(x.start); x.end=str(x.end); });
+  st.skipped.forEach(function(x){ x.date=str(x.date); });
+  var set=st.settings;
+  ['pinHash','pinSalt','lastSubjectId']
+    .forEach(function(k){ if(set[k]!==null&&typeof set[k]!=='string') set[k]=null; });
+  /* Older versions had an app-open lock with a recovery question.
+     The PIN itself carries over as the edit PIN (same hash, no
+     re-setup); every recovery* field is dropped for good (incl.
+     recoveryHash, which the named deletes used to miss). Recovery
+     fields sitting next to a PIN are also the only marker that the
+     PIN came from the old lock rather than being set as an edit
+     PIN — remember that, so boot can say so once. */
+  set.editPinNoticeSeen=set.editPinNoticeSeen===true;
+  set.editPinNoticePending=set.editPinNoticePending===true;
+  var hadRecovery=Object.keys(set).some(function(k){ return /^recovery/.test(k); });
+  if(hadRecovery){
+    if(set.pinHash&&!set.editPinNoticeSeen) set.editPinNoticePending=true;
+    Object.keys(set).forEach(function(k){ if(/^recovery/.test(k)) delete set[k]; });
+  }
+  /* Edit-PIN recovery questions (this device only — never in a
+     backup). Both questions are stored as typed; each answer only as
+     its own salted hash of its normalised form. An incomplete set
+     (either question/answer missing), or recovery data with no PIN
+     beside it, is dropped rather than half-trusted. Legacy recovery*
+     fields above are a different, older feature and stay deleted;
+     these pinRecovery* fields are the current one. */
+  ['pinRecoveryQuestion','pinRecoveryAnswerHash','pinRecoveryAnswerSalt',
+   'pinRecoveryQ1','pinRecoveryA1Hash','pinRecoveryA1Salt',
+   'pinRecoveryQ2','pinRecoveryA2Hash','pinRecoveryA2Salt']
+    .forEach(function(k){ if(set[k]!==null&&typeof set[k]!=='string') set[k]=null; });
+  ['pinRecoveryQuestion','pinRecoveryQ1','pinRecoveryQ2'].forEach(function(k){
+    if(typeof set[k]==='string')
+      set[k]=set[k].trim().slice(0,200)||null;
+  });
+  /* One chosen question is the current model. A complete legacy
+     two-question set is kept only until the user chooses which one
+     to keep (Edit PIN prompt, or the next Forgot PIN reset); a
+     complete new set wins and the legacy hashes are deleted. An
+     incomplete set, or recovery data with no PIN, is dropped. */
+  var newRecovery=!!(set.pinRecoveryQuestion&&set.pinRecoveryAnswerHash&&
+    set.pinRecoveryAnswerSalt);
+  var legacyRecovery=!!(set.pinRecoveryQ1&&set.pinRecoveryA1Hash&&
+    set.pinRecoveryA1Salt&&set.pinRecoveryQ2&&set.pinRecoveryA2Hash&&
+    set.pinRecoveryA2Salt);
+  if(!set.pinHash||(!newRecovery&&!legacyRecovery)){
+    set.pinRecoveryQuestion=null; set.pinRecoveryAnswerHash=null;
+    set.pinRecoveryAnswerSalt=null;
+    set.pinRecoveryQ1=null; set.pinRecoveryA1Hash=null; set.pinRecoveryA1Salt=null;
+    set.pinRecoveryQ2=null; set.pinRecoveryA2Hash=null; set.pinRecoveryA2Salt=null;
+  }else if(newRecovery){
+    set.pinRecoveryQ1=null; set.pinRecoveryA1Hash=null; set.pinRecoveryA1Salt=null;
+    set.pinRecoveryQ2=null; set.pinRecoveryA2Hash=null; set.pinRecoveryA2Salt=null;
+  }else{
+    set.pinRecoveryQuestion=null; set.pinRecoveryAnswerHash=null;
+    set.pinRecoveryAnswerSalt=null;
+  }
+  set.pinRecoveryFails=(typeof set.pinRecoveryFails==='number'&&isFinite(set.pinRecoveryFails)&&set.pinRecoveryFails>0)
+    ?Math.floor(set.pinRecoveryFails):0;
+  set.pinRecoveryUntil=(typeof set.pinRecoveryUntil==='number'&&isFinite(set.pinRecoveryUntil)&&set.pinRecoveryUntil>0)
+    ?set.pinRecoveryUntil:0;
+  set.pinRecoveryPromptDismissed=set.pinRecoveryPromptDismissed===true;
+  if(!set.pinHash){
+    set.pinRecoveryFails=0; set.pinRecoveryUntil=0;
+    set.pinRecoveryPromptDismissed=false;
+  }
+  ['lastBackupAt','lastSavedAt','lockUntil'].forEach(function(k){
+    set[k]=(typeof set[k]==='number'&&isFinite(set[k]))?set[k]:null;
+  });
+  set.lockFails=(typeof set.lockFails==='number'&&isFinite(set.lockFails))?set.lockFails:0;
+  if(typeof set.nextStudentN!=='number'||!isFinite(set.nextStudentN)||set.nextStudentN<1) set.nextStudentN=1;
+  if(typeof set.seq!=='number'||!isFinite(set.seq)||set.seq<0) set.seq=0;
+  if(typeof set.lastSnapshotDate!=='string') set.lastSnapshotDate=null;
+  if(typeof set.lastSnapshotLectures!=='number'||!isFinite(set.lastSnapshotLectures)||set.lastSnapshotLectures<0) set.lastSnapshotLectures=null;
+  set.haptics=set.haptics!==false; /* haptic feedback: on unless turned off */
+  if(typeof set.rollPrefix!=='string') set.rollPrefix=PREF_DEFAULTS.rollPrefix;
+  /* Global-pack settings: old backups/migrations have none of these
+     and land on the defaults; corrupt values are clamped, and an
+     impossible warning<=eligibility pair is repaired, never kept. */
+  set.rollDigits=prefInt(set.rollDigits,PREF_DEFAULTS.rollDigits,2,6);
+  set.eligibilityPct=prefInt(set.eligibilityPct,PREF_DEFAULTS.eligibilityPct,1,100);
+  set.warningPct=prefInt(set.warningPct,PREF_DEFAULTS.warningPct,1,100);
+  set.minLectures=prefInt(set.minLectures,PREF_DEFAULTS.minLectures,1,50);
+  if(set.warningPct<=set.eligibilityPct){
+    if(set.eligibilityPct<100) set.warningPct=set.eligibilityPct+1;
+    else { set.eligibilityPct=99; set.warningPct=100; }
+  }
+}
+function migrateState(parsed){
+  var st=Object.assign(defaultState(),parsed||{});
+  st.settings=Object.assign(defaultState().settings,(parsed&&parsed.settings)||{});
+  sanitizeIds(st);
+  coerceStateTypes(st);
+  /* Snapshots follow their subject's one name, so a migrated
+     lecture never disagrees with the subject it belongs to.
+     Deleted subjects keep their migrated snapshot name. */
+  (function alignSubjectSnapshots(){
+    var byId={};
+    (st.subjects||[]).forEach(function(x){ byId[x.id]=x; });
+    function align(l){
+      var sub=l&&byId[l.subjectId];
+      if(sub) l.subjectName=sub.name;
+      if(l) delete l.subjectFullName;
+    }
+    (st.lectures||[]).forEach(align);
+    (st.undoOps||[]).forEach(function(op){
+      (op.prior||[]).forEach(align);
+    });
+    (st.timetable||[]).forEach(function(t){
+      var sub=byId[t.subjectId];
+      if(sub) t.subjectName=sub.name;
+    });
+  })();
+  /* Repair a prefix that ends in digits (e.g. "2026-SE-10"): left alone it
+     would prepend those digits to every roll typed. Student records
+     themselves are never rewritten here. */
+  st.settings.rollPrefix=cleanRollPrefix(st.settings.rollPrefix);
+  var pfx=st.settings.rollPrefix;
+  (st.students||[]).forEach(function(x){
+    if(x.roll) x.roll=normalizeRoll(x.roll,pfx);
+    (x.history||[]).forEach(function(h){ if(h.field==='roll'){ h.old=normalizeRoll(h.old,pfx); h.new=normalizeRoll(h.new,pfx); } });
+  });
+  (st.lectures||[]).forEach(function(l){
+    /* Older records may contain Late/Leave: map them onto the only two
+       statuses now used, so totals and exports stay correct. */
+    if(l.records) Object.keys(l.records).forEach(function(id){
+      if(l.records[id]==='L') l.records[id]='P';
+      else if(l.records[id]==='V') l.records[id]='A';
+      else if(l.records[id]!=='P'&&l.records[id]!=='A'&&l.records[id]!=='M') delete l.records[id];
+    });
+    if(l.roster) Object.keys(l.roster).forEach(function(id){
+      if(l.roster[id]&&l.roster[id].roll) l.roster[id].roll=normalizeRoll(l.roster[id].roll,pfx);
+    });
+  });
+  ['students','subjects','lectures','timetable','skipped','semesters','undoOps','teachers','changeLog'].forEach(function(k){
+    if(!Array.isArray(st[k])) st[k]=[];
+  });
+  if(!st.semesters.length){
+    var dates=st.lectures.map(function(l){return l.date;}).filter(Boolean).sort();
+    var sem={id:uid(),name:'Semester 1',startDate:dates[0]||todayISO(),endDate:'',archived:false,createdAt:Date.now()};
+    st.semesters=[sem]; st.currentSemesterId=sem.id; st.selectedSemesterId=sem.id;
+    st.subjects.forEach(function(x){ if(!x.semesterId) x.semesterId=sem.id; });
+    st.lectures.forEach(function(x){ if(!x.semesterId) x.semesterId=sem.id; });
+    st.timetable.forEach(function(x){ if(!x.semesterId) x.semesterId=sem.id; });
+    st.skipped.forEach(function(x){ if(!x.semesterId) x.semesterId=sem.id; });
+    st.students.forEach(function(x){
+      if(!x.semesterId) x.semesterId=sem.id;
+      if(!x.personId) x.personId=x.id;
+      if(!x.status) x.status=x.archived?'inactive':'active';
+      if(x.joinedDate===undefined) x.joinedDate='';
+      if(x.leftDate===undefined) x.leftDate='';
+      if(!Array.isArray(x.history)) x.history=[];
+      delete x.archived;
+    });
+  }
+  if(!st.semesters.some(function(x){return x.id===st.currentSemesterId;}))
+    st.currentSemesterId=st.semesters[st.semesters.length-1].id;
+  if(!st.semesters.some(function(x){return x.id===st.selectedSemesterId;}))
+    st.selectedSemesterId=st.currentSemesterId;
+  st.lectures.forEach(function(x){ if(!x.status) x.status='held'; if(x.cancelReason===undefined) x.cancelReason=''; });
+  /* Timetable survival. Slots live in st.timetable; older records
+     may carry them on the subject object itself (subject.slots),
+     and a partial copy (native mirror/backup rebuilt without the
+     timetable) can leave entries orphaned from their subject.
+     Harvest legacy subject slots into the timetable, reattach
+     orphans by their stored subject name, and align each slot's
+     semester with its subject — a slot must never silently stop
+     rendering on its subject card. Unknown subject fields are
+     otherwise preserved exactly as stored. */
+  (function repairTimetable(){
+    function str(v){ return typeof v==='string'?v:(v===null||v===undefined?'':String(v)); }
+    var seenSlotIds={};
+    st.timetable.forEach(function(t){ seenSlotIds[t.id]=true; });
+    function slotKey(subjectId,day,start){ return subjectId+'|'+day+'|'+start; }
+    var existing={};
+    st.timetable.forEach(function(t){
+      existing[slotKey(t.subjectId,t.day,t.start||'')]=true;
+    });
+    st.subjects.forEach(function(sub){
+      if(!Array.isArray(sub.slots)) return;
+      sub.slots.forEach(function(raw){
+        if(!raw||typeof raw!=='object') return;
+        var day=+raw.day, start=str(raw.start), end=str(raw.end);
+        if(!(day>=0&&day<=6)||!start) return;
+        if(existing[slotKey(sub.id,day,start)]) return;
+        var id=isSafeId(raw.id)&&!seenSlotIds[raw.id]?raw.id:uid();
+        seenSlotIds[id]=true;
+        existing[slotKey(sub.id,day,start)]=true;
+        st.timetable.push({id:id,semesterId:sub.semesterId,subjectId:sub.id,
+          subjectName:sub.name,day:day,start:start,end:end});
+      });
+      /* Consumed: keeping the legacy copy would resurrect a slot
+         the CR later deletes, on every load. */
+      delete sub.slots;
+    });
+    st.timetable.forEach(function(t){
+      var sub=st.subjects.find(function(x){return x.id===t.subjectId;});
+      if(!sub&&t.subjectName){
+        var matches=st.subjects.filter(function(x){
+          return norm(x.name)===norm(t.subjectName)&&
+            (!t.semesterId||x.semesterId===t.semesterId);
+        });
+        if(matches.length===1) sub=matches[0];
+        else if(matches.length>1){
+          var sameSem=matches.filter(function(x){
+            return x.semesterId===st.selectedSemesterId;});
+          if(sameSem.length===1) sub=sameSem[0];
+        }else{
+          /* Stale semesterId on the orphan (partial copy rebuilt
+             under another semester): a globally unique subject
+             name still identifies its owner unambiguously. */
+          var byName=st.subjects.filter(function(x){
+            return norm(x.name)===norm(t.subjectName);
+          });
+          if(byName.length===1) sub=byName[0];
+        }
+        if(sub) t.subjectId=sub.id;
+      }
+      if(sub){
+        t.semesterId=sub.semesterId;
+        t.subjectName=sub.name;
+      }
+    });
+  })();
+  st.students.forEach(function(x){
+    if(!x.personId) x.personId=x.id;
+    if(!x.status) x.status='active';
+    if(!Array.isArray(x.history)) x.history=[];
+  });
+  /* Schema v3: slim lectures (absent/exceptions only). Old full-roster
+     lectures convert losslessly; slim lectures pass through, so this
+     is safe to run on every load, restore and snapshot. */
+  compactState(st);
+  /* Old data/backups have no directory: seed it from the instructors
+     already on subjects in every semester. Idempotent. */
+  seedTeachers(st);
+  st.version=3;
+  return st;
+}
+function tryMirrorState(){
+  /* APK only: the native internal mirror. Tried when the main copy is
+     missing OR corrupt — a corrupt main copy must never be the reason
+     good mirrored records are overwritten by an empty app. */
+  try{
+    if(!bridgeFn('getMirror')) return null;
+    var mirrorRaw=callBridge('getMirror');
+    if(!mirrorRaw||typeof mirrorRaw!=='string') return null;
+    var parsed=JSON.parse(mirrorRaw);
+    if(!validStateShape(parsed)||(parsed.version&&parsed.version>3)) return null;
+    return {raw:mirrorRaw,parsed:parsed};
+  }catch(e){ return null; }
+}
+function savedAtOf(parsed){
+  return parsed&&parsed.settings&&typeof parsed.settings.lastSavedAt==='number'
+    ? parsed.settings.lastSavedAt : 0;
+}
+function loadState(){
+  try{
+    sanitizeStoredLegacyCopy();
+    var raw = localStorage.getItem(STORAGE_KEY);
+    var parsed=null;
+    if(raw){ try{ parsed=JSON.parse(raw); }catch(e){ parsed=null; } }
+    var mirror=tryMirrorState();
+    var recoveredFromMirror=false;
+    var mainParsed=parsed;
+    /* The mirror is written independently of the browser store, so if
+       a browser write ever failed (quota) the mirror can be NEWER than
+       the main copy. Whichever verified copy is newest wins. */
+    if(mirror&&(!raw||!validStateShape(parsed)||savedAtOf(mirror.parsed)>savedAtOf(parsed))){
+      raw=mirror.raw; parsed=mirror.parsed; recoveredFromMirror=true;
+      /* Adopting the mirror must also adopt its checksum: the stored
+         CHECKSUM_KEY still belongs to the older main copy, and
+         comparing the mirror against it would falsely flag
+         corruption and lock the app in recovery mode — exactly on
+         the path meant to rescue data after a failed write. */
+      try{
+        localStorage.setItem(STORAGE_KEY,raw);
+        localStorage.setItem(CHECKSUM_KEY,simpleHash(raw));
+      }catch(e){}
+    }
+    /* Empty-slots guard: if the copy that won has subjects but an
+       empty timetable while an equally-new other copy (main vs
+       native mirror) still holds slots for those subjects, the
+       slots come back — same-save damage only. A newer empty
+       timetable is intentional and is never undone below. */
+    var timetableRescued=false;
+    (function mergeTimetableFromOtherCopy(){
+      var other=recoveredFromMirror?mainParsed:(mirror?mirror.parsed:null);
+      if(!parsed||!other||!validStateShape(parsed)) return;
+      /* A NEWER copy with an empty timetable is intentional
+         (slots deleted on purpose): an older mirror/main copy
+         must never resurrect them. Rescue only when the other
+         copy is at least as new — same-save damage, not a
+         deliberate delete the mirror had not flushed yet. */
+      if(savedAtOf(other)<savedAtOf(parsed)) return;
+      var chosenSlots=Array.isArray(parsed.timetable)?parsed.timetable:[];
+      var otherSlots=Array.isArray(other.timetable)?other.timetable:[];
+      if(chosenSlots.length||!otherSlots.length) return;
+      var subjectIds={};
+      (parsed.subjects||[]).forEach(function(x){ subjectIds[x.id]=true; });
+      var rescued=otherSlots.filter(function(t){
+        return t&&subjectIds[t.subjectId];
+      });
+      if(!rescued.length) return;
+      parsed.timetable=rescued;
+      if(!Array.isArray(parsed.skipped)||!parsed.skipped.length)
+        parsed.skipped=Array.isArray(other.skipped)?other.skipped:[];
+      raw=JSON.stringify(parsed);
+      timetableRescued=true;
+      /* The merged copy gets a fresh checksum written with it,
+         so the integrity check below can never false-lock on
+         the rescue itself. */
+      try{
+        localStorage.setItem(STORAGE_KEY,raw);
+        localStorage.setItem(CHECKSUM_KEY,simpleHash(raw));
+      }catch(e){}
+    })();
+    if(!raw){
+      /* No main copy. On a first run there are no snapshots either;
+         if snapshots exist, data was here and must be offered back
+         instead of silently starting empty. */
+      if(readSnapshots().length) loadProblem='missing';
+      return migrateState(defaultState());
+    }
+    if(!validStateShape(parsed)){
+      if(readSnapshots().length) loadProblem='corrupt';
+      else loadProblem='corrupt-nosnapshot';
+      return migrateState(defaultState());
+    }
+    if(parsed.version&&parsed.version>3){
+      /* Written by a newer app version: never stamp it down or
+         overwrite it. Saves stay blocked until the user chooses. */
+      loadProblem='future';
+      return migrateState(defaultState());
+    }
+    if(isLegacyFormat(parsed)){
+      /* Sanitized copy retained before conversion (separate key,
+         PIN/recovery stripped), so the update has a rollback source. */
+      retainLegacyCopy(raw);
+      migratedFromLegacy=true;
+    }
+    var loaded=migrateState(parsed);
+    /* Launch integrity check: the stored copy must match the checksum
+       written with its last verified save. A missing checksum just
+       means an older version wrote it — that is established on the
+       next save, not treated as damage. (Skipped right after a format
+       migration: the slim copy is saved and checksummed at init.) */
+    if(!migratedFromLegacy&&!recoveredFromMirror&&!timetableRescued){
+      try{
+        var storedChecksum=localStorage.getItem(CHECKSUM_KEY);
+        if(storedChecksum&&storedChecksum!==simpleHash(raw)) integrityProblem='checksum';
+      }catch(e){}
+    }
+    lastPersistedJson=raw;
+    lastPersistedCounts=stateCounts(loaded);
+    if(!stateHasData(loaded)&&readSnapshots().some(function(s){
+         var c=snapshotCounts(s); return c&&(c.students>0||c.subjects>0||c.lectures>0);
+       })) loadProblem='empty';
+    return loaded;
+  }catch(e){
+    var mirrorFallback=tryMirrorState();
+    if(mirrorFallback){
+      try{
+        if(isLegacyFormat(mirrorFallback.parsed)){
+          retainLegacyCopy(mirrorFallback.raw);
+          migratedFromLegacy=true;
+        }
+        var recovered=migrateState(mirrorFallback.parsed);
+        /* Same rule as the main mirror path: refresh the main copy
+           and its checksum together, never one without the other. */
+        try{
+          localStorage.setItem(STORAGE_KEY,mirrorFallback.raw);
+          localStorage.setItem(CHECKSUM_KEY,simpleHash(mirrorFallback.raw));
+        }catch(e4){}
+        lastPersistedJson=mirrorFallback.raw;
+        lastPersistedCounts=stateCounts(recovered);
+        return recovered;
+      }catch(e3){}
+    }
+    try{ loadProblem=readSnapshots().length?'corrupt':'corrupt-nosnapshot'; }catch(e2){ loadProblem='corrupt-nosnapshot'; }
+    return migrateState(defaultState());
+  }
+}
+/* Every save is immediate and verified: one stringify, write, then a
+   byte-for-byte read-back comparison; the header stays silent when
+   that check passes. On a quota failure browser snapshots are evicted
+   and the write retried; the native mirror is written independently
+   either way. A failed save is loud and stays on screen until a later
+   save succeeds — it never fails silently. */
+/* Recovery lock: while the stored copy failed to load or failed its
+   integrity check, destructive actions must not mutate the in-memory
+   records either — otherwise resolving recovery afterwards (e.g.
+   "records look right — keep them") would silently persist a deletion
+   made against a copy that was never verified, and the success toast
+   would lie because save() is blocked. Restoring a snapshot/backup
+   and explicitly starting fresh are the intended ways out and clear
+   the flags themselves; everything destructive checks here first. */

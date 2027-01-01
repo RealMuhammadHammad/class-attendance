@@ -1,0 +1,1380 @@
+function recoveryLocked(what){
+  if(!loadProblem&&!integrityProblem) return false;
+  toast('Recovery needed — see warning at top','error');
+  return true;
+}
+/* Save-failure honesty. A mutation is only "done" when save() verified
+   it — or when the native mirror holds it after a browser-store
+   failure (the banner says so, and the mirror wins on next load).
+   commitOrRollback() is for the marking paths: snapshot the state
+   before mutating, and if the change ends up stored NOWHERE, put the
+   snapshot back so the screen never shows a mark that was not saved.
+   The one exception is the overwrite guard's confirmation prompt,
+   which owns the decision (confirm re-saves, cancel reloads the
+   stored copy), so that returns 'pending' and keeps the mutation. */
+function snapshotStateJson(){
+  try{ return JSON.stringify(state); }catch(e){ return null; }
+}
+function rollbackStateJson(json){
+  if(!json) return false;
+  try{ state=migrateState(JSON.parse(json)); return true; }catch(e){ return false; }
+}
+function saveCommitted(showError){
+  return save(showError)||mirrorSavedOnFailure;
+}
+function commitOrRollback(snapshotJson,showError){
+  if(save(showError)) return true;
+  if(mirrorSavedOnFailure) return true;
+  if(saveGuardPromptOpen) return 'pending';
+  rollbackStateJson(snapshotJson);
+  return false;
+}
+function save(showError){
+  /* Recovery unresolved (corrupt/missing/future/checksum): never let a
+     save overwrite the stored copy — or the APK mirror — with the
+     empty placeholder app. The user must restore or explicitly start
+     fresh first; both clear the flag before saving. */
+  if((loadProblem||integrityProblem)&&!saveGuardBypass){
+    mirrorSavedOnFailure=false; mirrorQueuedOnFailure=false;
+    toast('Recovery needed — see warning at top','error');
+    return false;
+  }
+  if(!validStateShape(state)){
+    mirrorSavedOnFailure=false;
+    storageBroken=true;
+    $('savedIndicator').hidden=false;
+    renderStorageError();
+    toast('Not saved — save a backup now','error');
+    return false;
+  }
+  /* Overwrite guard: a save that would silently replace a larger
+     stored dataset with an empty or drastically smaller one is
+     stopped and needs explicit confirmation. Restores the user
+     already confirmed set saveGuardBypass and pass straight through;
+     ordinary edits and single deletions never trigger this. */
+  if(!saveGuardBypass&&lastPersistedCounts&&
+     (lastPersistedCounts.lectures>0||lastPersistedCounts.students>0)){
+    var nowCounts=stateCounts(state);
+    var lectureDrop=lastPersistedCounts.lectures-nowCounts.lectures;
+    var studentDrop=lastPersistedCounts.students-nowCounts.students;
+    var drastic=(!stateHasData(state))||
+      lectureDrop>Math.max(5,Math.ceil(lastPersistedCounts.lectures*0.25))||
+      studentDrop>Math.max(5,Math.ceil(lastPersistedCounts.students*0.25));
+    if(drastic){
+      if(!saveGuardPromptOpen&&typeof confirmModal==='function'){
+        saveGuardPromptOpen=true;
+        confirmModal({title:'Remove a lot of records?',ok:'Save anyway',danger:true,
+          cancel:'Keep stored records',
+          body:'Stored: <strong>'+lastPersistedCounts.students+' students · '+lastPersistedCounts.lectures+
+            ' lectures</strong><br>This save: <strong>'+nowCounts.students+' students · '+
+            plural(nowCounts.lectures,'lecture')+'</strong>',
+          onOk:function(){
+            saveGuardPromptOpen=false; saveGuardBypass=true;
+            var ok=save(showError); saveGuardBypass=false;
+            if(ok&&typeof renderAll==='function') renderAll();
+          }});
+        var cancelBtn=$('mCancel');
+        if(cancelBtn) cancelBtn.onclick=function(){
+          saveGuardPromptOpen=false; closeModal();
+          try{
+            state=migrateState(JSON.parse(lastPersistedJson));
+            currentLectureId=null;
+            if(typeof renderAll==='function') renderAll();
+            toast('Stored records kept');
+          }catch(e){ toast('Could not reload — save a backup','error'); }
+        };
+      }
+      return false;
+    }
+  }
+  var wasBroken=storageBroken;
+  var previousSavedAt=state.settings.lastSavedAt;
+  state.settings.lastSavedAt=Date.now();
+  /* One stringify per save. Verification is a byte-for-byte read-back
+     comparison — no second stringify, no re-parse on every tap. */
+  var expected=JSON.stringify(state);
+  function writeMain(){
+    localStorage.setItem(STORAGE_KEY,expected);
+    if(localStorage.getItem(STORAGE_KEY)!==expected)
+      throw new Error('read-back check failed');
+  }
+  var evictedSnapshots=false;
+  try{
+    try{
+      writeMain();
+    }catch(firstError){
+      /* Quota pressure: evict browser snapshots and retry before
+         declaring the save failed. Records outrank safety copies
+         — except during restore, where evicting the verified
+         pre-restore snapshot would diverge from the promise
+         made to the user; there the save simply fails and the
+         restore rolls back. */
+      if(saveNoEvictSnapshots) throw firstError;
+      try{ localStorage.removeItem(SNAPSHOT_KEY); }catch(e){}
+      evictedSnapshots=true;
+      writeMain();
+    }
+  }catch(e){
+    state.settings.lastSavedAt=previousSavedAt;
+    storageBroken=true;
+    /* The native mirror is written independently of the browser
+       store, immediately (not debounced), so the safety net never
+       goes stale exactly when the browser write fails. On next load
+       the newer mirror copy wins. */
+    var mirrorResult=mirrorNow(expected,true);
+    mirrorSavedOnFailure=mirrorResult===true;
+    mirrorQueuedOnFailure=mirrorResult==='queued';
+    $('savedIndicator').hidden=false;
+    renderStorageError();
+    if(typeof renderDataStatus==='function') renderDataStatus();
+    if(showError!==false||!wasBroken)
+      toast('Not saved — save a backup now','error');
+    return false;
+  }
+  storageBroken=false;
+  mirrorSavedOnFailure=false;
+  mirrorQueuedOnFailure=false;
+  integrityProblem=null;
+  lastPersistedJson=expected;
+  lastPersistedCounts=stateCounts(state);
+  try{ localStorage.setItem(CHECKSUM_KEY,simpleHash(expected)); }catch(e){}
+  scheduleMirror(expected);
+  renderStorageError();
+  renderSnapshotOffer();
+  /* Defect 94: today's daily snapshot is REFRESHED whenever the
+     saved data changes — first save, absentee taps on an existing
+     lecture, a later class, edits — not only when the lecture
+     count grows. The old count-only rule left the day's copy at
+     the all-present first save, so a restore turned absentees
+     present and dropped later classes. The attempt key is the
+     content hash, so unchanged saves never rewrite it and a
+     failed write retries on the next change. */
+  var today=todayISO();
+  if(evictedSnapshots){
+    /* Browser snapshots were evicted to make room for the records
+       themselves; forget today's date so the next save retakes it. */
+    state.settings.lastSnapshotDate=null;
+    state.settings.lastSnapshotLectures=null;
+  }
+  var lectureCount=state.lectures.length;
+  var snapshotDue=stateHasData(state);
+  var attemptKey=today+':'+simpleHash(expected);
+  if(!evictedSnapshots&&snapshotDue&&snapshotAttemptKey!==attemptKey){
+    snapshotAttemptKey=attemptKey;
+    if(takeSnapshot(expected,'Daily',true)){
+      state.settings.lastSnapshotDate=today;
+      state.settings.lastSnapshotLectures=lectureCount;
+    }
+  }
+  $('savedIndicator').hidden=true;
+  if(typeof renderDataStatus==='function') renderDataStatus();
+  /* Data moved: warmed neighbour tabs are stale until the idle
+     warm-up re-renders them at the new version. */
+  if(typeof dataVersion!=='undefined'){
+    dataVersion++;
+    if(typeof scheduleWarmAdjacent==='function') scheduleWarmAdjacent(900);
+  }
+  return true;
+}
+function renderStorageError(){
+  var box=$('storageError'); if(!box) return;
+  var html = storageBroken
+    ? '<div class="notice error" role="alert"><strong>YOUR LAST CHANGE COULD NOT BE SAVED '+
+      'TO THE MAIN STORE.</strong> '+
+      (mirrorSavedOnFailure
+        ? 'A verified safety-mirror copy on this phone does hold it, and the app will recover from that copy — but free up space and save a backup file now to be safe. '
+        : mirrorQueuedOnFailure
+        ? 'It was sent to the safety mirror but that copy could not be verified — save a backup right now, before closing the app, to be safe. '
+        : 'The phone refused to store it (storage full or blocked). Your records on screen are NOT safely stored yet — save a backup right now, before closing the app, or the newest changes will be lost. ')+
+      '<button class="link-btn" type="button" data-action="goto-backup">Save a backup now</button></div>'
+    : '';
+  if(box._lastHtml!==html){ box._lastHtml=html; box.innerHTML=html; }
+}
+var toastTimer=null;
+function restartAnim(el,cls){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+/* One toast at a time: a new message replaces the old, the timer
+   restarts, swipe (or the Undo tap) dismisses. Compact + one
+   line by CSS; copy stays short at the call sites. */
+function dismissToast(){
+  var t=$('toast');
+  clearTimeout(toastTimer);
+  t.classList.remove('show');
+  t.style.transform='';
+}
+function armToast(ms){
+  var t=$('toast');
+  t.style.transform='';
+  t.classList.remove('show'); void t.offsetWidth;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(dismissToast,ms);
+}
+(function(){
+  var t=$('toast'); if(!t) return;
+  var startX=0,startY=0,dragging=false;
+  t.addEventListener('pointerdown',function(e){
+    if(e.target.closest&&e.target.closest('.toast-undo')) return;
+    dragging=true; startX=e.clientX; startY=e.clientY;
+    try{ t.setPointerCapture(e.pointerId); }catch(err){}
+  });
+  t.addEventListener('pointermove',function(e){
+    if(!dragging) return;
+    var dx=e.clientX-startX, dy=e.clientY-startY;
+    t.style.transform='translate(calc(-50% + '+dx+'px),'+dy+'px)';
+  });
+  function end(e){
+    if(!dragging) return;
+    dragging=false;
+    var dx=e.clientX-startX, dy=e.clientY-startY;
+    if(Math.abs(dx)>48||Math.abs(dy)>32||(Math.abs(dx)<8&&Math.abs(dy)<8)) dismissToast();
+    else t.style.transform='';
+  }
+  t.addEventListener('pointerup',end);
+  t.addEventListener('pointercancel',end);
+})();
+/* One toast component, every variant: bare SVG icon + left-
+   aligned title/subtitle in a compact floating banner. The
+   time-travel copy splits into its exact title and subtitle;
+   other two-part messages split on the first sentence or dash. */
+function toastParts(msg){
+  msg=String(msg==null?'':msg);
+  var exact="We don't believe in time travel. "+
+    "Future lectures can't be marked yet.";
+  if(msg===exact)
+    return {title:"We don't believe in time travel.",
+      subtitle:"Future lectures can't be marked yet.",
+      icon:'clock'};
+  var split=msg.match(/^(.+?[.!?])\s+(.+)$/)||
+    msg.match(/^(.+?)\s+—\s+(.+)$/);
+  if(split&&split[1].length<=64)
+    return {title:split[1],subtitle:split[2],icon:null};
+  return {title:msg,subtitle:'',icon:null};
+}
+function toastIconSVG(name){
+  var paths={
+    clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    alert:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5"/><path d="M12 16.4h.01"/>',
+    check:'<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.3 2.4 2.4 4.6-5"/>',
+    undo:'<path d="M8.5 6.5 5 10l3.5 3.5"/><path d="M5 10h8.5a5 5 0 0 1 0 10H11"/>'
+  };
+  return '<svg width="22" height="22" viewBox="0 0 24 24" '+
+    'fill="none" stroke="currentColor" stroke-width="1.8" '+
+    'stroke-linecap="round" stroke-linejoin="round" '+
+    'aria-hidden="true" focusable="false">'+
+    (paths[name]||paths.check)+'</svg>';
+}
+function renderToast(msg,kind,actionLabel,actionFn){
+  var t=$('toast'); if(!t) return;
+  var parts=toastParts(msg);
+  var icon=parts.icon||(actionLabel?'undo':
+    kind==='error'?'alert':'check');
+  t.innerHTML='';
+  var iconEl=document.createElement('span');
+  iconEl.className='toast-icon';
+  iconEl.innerHTML=toastIconSVG(icon);
+  var text=document.createElement('span');
+  text.className='toast-text toast-msg';
+  var title=document.createElement('span');
+  title.className='toast-title'; title.textContent=parts.title;
+  text.appendChild(title);
+  if(parts.subtitle){
+    var sub=document.createElement('span');
+    sub.className='toast-subtitle';
+    sub.textContent=parts.subtitle;
+    text.appendChild(sub);
+  }
+  t.appendChild(iconEl); t.appendChild(text);
+  if(actionLabel){
+    var btn=document.createElement('button');
+    btn.type='button'; btn.className='toast-undo';
+    btn.textContent=actionLabel;
+    btn.setAttribute('aria-label',actionLabel+': '+msg);
+    btn.onclick=function(){ dismissToast(); actionFn(); };
+    t.appendChild(btn);
+  }
+  t.classList.toggle('has-action',!!actionLabel);
+  t.classList.toggle('is-error',kind==='error');
+  t.setAttribute('role',kind==='error'?'alert':'status');
+}
+var pendingToast=null,pendingToastTimer=null;
+function flushPendingToast(){
+  if(!pendingToast) return;
+  var p=pendingToast; pendingToast=null;
+  clearTimeout(pendingToastTimer);
+  renderToast(p.msg,p.kind,null,null); armToast(2600);
+}
+function toast(msg,kind){
+  if(kind==='error') haptic('error');
+  /* Defect 146: a plain toast never covers an open sheet's
+     title/counts/buttons. Queue it; closeModal flushes, a new
+     sheet or 5s expiry drops it (visible in-sheet feedback,
+     e.g. Saved check, is the one feedback then). Errors and
+     Undo/action toasts still show immediately. */
+  if(kind!=='error'&&document.body.classList.contains('modal-open')){
+    pendingToast={msg:msg,kind:kind};
+    clearTimeout(pendingToastTimer);
+    pendingToastTimer=setTimeout(function(){ pendingToast=null; },5000);
+    return;
+  }
+  renderToast(msg,kind,null,null);
+  armToast(kind==='error'?4200:2600);
+}
+/* ---------- undo journal ----------
+   Whole-day off, cancelling a lecture and deleting a lecture each
+   snapshot the exact lectures they are about to touch into
+   state.undoOps (saved in the same write as the change itself), so
+   undo works from the 10-second toast AND later from Records / the
+   Mark today card, even after closing the app. Undo removes any
+   lectures the action created and puts the snapshot lectures back
+   byte-for-byte (marks included); skipped-slot entries the day-off
+   cleared come back too. The newest 50 non-delete actions are
+   kept; deleted lectures (defect 103) are never auto-purged —
+   they wait in More > Recently deleted until restored or
+   deleted forever by hand. */
+function deepCopy(obj){ return JSON.parse(JSON.stringify(obj)); }
+function undoOpsList(){
+  if(!Array.isArray(state.undoOps)) state.undoOps=[];
+  return state.undoOps;
+}
+function recordUndo(op){
+  op.id=uid(); op.createdAt=Date.now();
+  if(!op.prior) op.prior=[];
+  if(!op.createdIds) op.createdIds=[];
+  if(!op.priorSkipped) op.priorSkipped=[];
+  /* Fingerprint the post-action lectures: if one is edited later,
+     undo asks first instead of silently discarding that edit. */
+  op.post={};
+  op.prior.concat(op.createdIds.map(function(id){return {id:id};}))
+    .forEach(function(x){
+      var lec=state.lectures.find(function(l){return l.id===x.id;});
+      if(lec) op.post[lec.id]=simpleHash(JSON.stringify(lec));
+    });
+  var ops=undoOpsList();
+  ops.push(op);
+  /* Cap only the ordinary undo journal. A deleted lecture is a
+     record the user may still restore, so deleteLecture entries
+     are exempt: no automatic purge, ever. */
+  var ordinary=ops.filter(function(x){return x.kind!=='deleteLecture';});
+  while(ordinary.length>50){
+    var drop=ordinary.shift();
+    ops.splice(ops.indexOf(drop),1);
+  }
+  return op;
+}
+function findUndoOp(id){
+  return undoOpsList().find(function(op){return op.id===id;})||null;
+}
+/* The newest undoable action that touched this lecture, if any. */
+function undoOpForLecture(lectureId){
+  var ops=undoOpsList();
+  for(var i=ops.length-1;i>=0;i--){
+    var op=ops[i];
+    if(op.kind==='deleteLecture'||op.kind==='bulkStudents') continue;
+    if(op.createdIds.indexOf(lectureId)>=0) return op;
+    if(op.prior.some(function(l){return l.id===lectureId;})) return op;
+  }
+  return null;
+}
+/* A manual convert/edit/delete of one lecture supersedes the undo
+   entry for that lecture alone; the rest of a day-off group stays
+   undoable exactly as snapshot. */
+function detachLectureFromUndoOps(lectureId){
+  var ops=undoOpsList();
+  for(var i=ops.length-1;i>=0;i--){
+    var op=ops[i];
+    if(op.kind==='deleteLecture'||op.kind==='bulkStudents') continue;
+    op.createdIds=op.createdIds.filter(function(id){return id!==lectureId;});
+    op.prior=op.prior.filter(function(l){return l.id!==lectureId;});
+    delete op.post[lectureId];
+    if(!op.createdIds.length&&!op.prior.length&&!op.priorSkipped.length)
+      ops.splice(i,1);
+  }
+}
+function toastUndo(msg,opId){
+  renderToast(msg,null,'Undo',function(){ performUndo(opId); });
+  armToast(8000);
+}
+function toastAction(msg,label,fn){
+  renderToast(msg,null,label,fn);
+  armToast(8000);
+}
+function undoSuccessMessage(op){
+  if(op.kind==='bulkStudents')
+    return op.action==='archive'?'Archive undone':'Students restored';
+  if(op.kind==='dayOff')
+    return 'Day off undone';
+  if(op.kind==='deleteLecture')
+    return 'Marking restored';
+  if(op.kind==='createCancelled')
+    return 'Cancellation removed';
+  return 'Lecture converted back';
+}
+/* Bulk archive/delete undo: put back the exact student records
+   (status, medical periods, history, original list order), the exact
+   lectures the action changed (marks/exceptions), and never let
+   nextStudentN go backwards — a student added after the bulk action
+   keeps their number, so no number is ever reused. */
+function performBulkUndo(op){
+  if(recoveryLocked('undone')) return;
+  if(op.semesterId&&state.currentSemesterId&&
+     op.semesterId!==state.currentSemesterId){
+    toast('Archived semester — read only');
+    return;
+  }
+  var changed=false;
+  Object.keys(op.post||{}).forEach(function(id){
+    var lec=state.lectures.find(function(l){return l.id===id;});
+    if(!lec||simpleHash(JSON.stringify(lec))!==op.post[id]) changed=true;
+  });
+  Object.keys(op.postStudents||{}).forEach(function(id){
+    var stu=studentById(id), want=op.postStudents[id];
+    if(want===null){ if(stu) changed=true; }
+    else if(!stu||simpleHash(JSON.stringify(stu))!==want) changed=true;
+  });
+  /* A roll re-added after a bulk delete would duplicate on restore. */
+  var priorIds={};
+  (op.priorStudents||[]).forEach(function(e){ priorIds[e.student.id]=true; });
+  var dupRolls=[];
+  if(op.action==='delete'){
+    (op.priorStudents||[]).forEach(function(e){
+      var clash=state.students.some(function(x){
+        return x.semesterId===e.student.semesterId&&!priorIds[x.id]&&
+          rollKey(x.roll)===rollKey(e.student.roll);
+      });
+      if(clash) dupRolls.push(e.student.roll);
+    });
+    if(dupRolls.length) changed=true;
+  }
+  var apply=function(){
+    if(recoveryLocked('undone')) return;
+    var stateSnap=snapshotStateJson();
+    (op.prior||[]).forEach(function(priorLec){
+      var copy=deepCopy(priorLec), idx=-1;
+      state.lectures.forEach(function(l,i){ if(l.id===copy.id) idx=i; });
+      if(idx>=0) state.lectures[idx]=copy;
+      else{
+        var at=(op.priorLectureIndex||{})[copy.id];
+        if(typeof at==='number')
+          state.lectures.splice(Math.min(at,state.lectures.length),0,copy);
+        else state.lectures.push(copy);
+      }
+    });
+    (op.priorStudents||[]).slice()
+      .sort(function(a,b){return a.index-b.index;})
+      .forEach(function(e){
+        var copy=deepCopy(e.student), idx=-1;
+        state.students.forEach(function(x,i){ if(x.id===copy.id) idx=i; });
+        if(idx>=0) state.students[idx]=copy;
+        else state.students.splice(
+          Math.min(e.index,state.students.length),0,copy);
+      });
+    var maxN=0;
+    (op.priorStudents||[]).forEach(function(e){
+      if(e.student.n>maxN) maxN=e.student.n;
+    });
+    state.settings.nextStudentN=Math.max(
+      state.settings.nextStudentN||1,op.nextStudentN||0,maxN+1);
+    state.undoOps=undoOpsList().filter(function(x){return x.id!==op.id;});
+    auditEntry({kind:'undo',via:'undo',semesterId:op.semesterId||'',
+      detail:'Bulk '+(op.action==='archive'?'archive':'delete')+
+        ' undone: '+plural(op.count||(op.priorStudents||[]).length,'student')+
+        ' restored'+((op.rolls||[]).length
+          ?' ('+op.rolls.join(', ')+')':'')});
+    saveGuardBypass=true;
+    var ok=commitOrRollback(stateSnap);
+    saveGuardBypass=false;
+    if(typeof exitStudentSelect==='function') exitStudentSelect();
+    if(typeof renderAll==='function') renderAll();
+    if(ok===true){ haptic('finish'); toast(undoSuccessMessage(op)); }
+    else if(ok===false)
+      toast('Undo not saved — records unchanged. Save a backup','error');
+  };
+  var proceed=function(){
+    if(changed){
+      confirmModal({title:'Undo anyway?',ok:'Undo and restore',danger:true,
+        body:'Changed since the bulk '+(op.action==='archive'?'archive':'delete')+
+          '. Undo discards later changes.'+
+          (dupRolls.length
+            ?'<br>Roll '+esc(dupRolls.join(', '))+
+             ' added again — undo leaves a duplicate.'
+            :''),
+        onOk:apply});
+      return;
+    }
+    apply();
+  };
+  /* Restoring active membership is a status change like any
+     other: undoing a bulk archive (inactive -> active) or a bulk
+     delete (gone -> active) asks for the edit PIN when one is
+     set — the 5-minute session from the original bulk action
+     still covers the immediate toast Undo. Restoring deleted
+     marks into finished lectures additionally takes the lecture
+     gate (same session, no second prompt). */
+  var restoresActive=(op.priorStudents||[]).some(function(e){
+    return e.student&&e.student.status==='active';
+  });
+  requireRetroPin('undo this bulk '+
+    (op.action==='archive'?'archive':'delete'),restoresActive,
+    function(){
+      if(op.action==='delete'){
+        var affected=(op.prior||[]).slice();
+        requireEditUnlock(affected,'undo this bulk delete',proceed);
+      }else proceed();
+    });
+}
+function performUndo(opId){
+  var op=findUndoOp(opId);
+  if(!op){ toast('Undo no longer available'); return; }
+  if(op.kind==='bulkStudents'){ performBulkUndo(op); return; }
+  if(recoveryLocked('undone')) return;
+  if(op.semesterId&&state.currentSemesterId&&op.semesterId!==state.currentSemesterId){
+    toast('Archived semester — read only');
+    return;
+  }
+  /* Undoing a cancellation must not create a future held lecture.
+     (Undoing a delete restores an existing record, still uncounted
+     until its date, so that stays allowed.) */
+  if((op.kind==='cancelLecture'||op.kind==='dayOff')&&
+     (op.prior||[]).some(function(l){
+       return l.status!=='cancelled'&&isFutureDateStr(l.date);
+     })){
+    futureHeldBlocked(op.prior[0].date,'held');
+    return;
+  }
+  /* Changed since? A created lecture that was edited, a snapshot
+     lecture that no longer matches its post-action fingerprint, or
+     one that has vanished — undo would discard those later changes,
+     so ask rather than surprise. */
+  /* Defect 103: restoring a deleted lecture must never duplicate
+     or overwrite a live record. If the same lecture (or a new
+     marking for the same subject/date/time slot) already exists,
+     block plainly and keep the deleted copy where it is. */
+  if(op.kind==='deleteLecture'&&op.prior.length){
+    var gone=op.prior[0];
+    var goneRange=lectureRangeMinutes(gone.time,gone.endTime);
+    var clash=state.lectures.some(function(l){
+      if(l.id===gone.id) return true;
+      if(l.semesterId!==gone.semesterId||
+         l.subjectId!==gone.subjectId||l.date!==gone.date)
+        return false;
+      /* Overlap, not exact slot only: restoring 09:00-10:00 over
+         a live 09:30-10:30 would double-count the occurrence. */
+      var other=lectureRangeMinutes(l.time,l.endTime);
+      if(!goneRange||!other)
+        return (l.time||'')===(gone.time||'');
+      return goneRange.start<other.end&&other.start<goneRange.end;
+    });
+    if(clash){
+      toast('A lecture already exists for this slot — deleted copy kept in Recently deleted','error');
+      return;
+    }
+  }
+  var changed=false;
+  Object.keys(op.post).forEach(function(id){
+    var lec=state.lectures.find(function(l){return l.id===id;});
+    if(!lec||simpleHash(JSON.stringify(lec))!==op.post[id]) changed=true;
+  });
+  var apply=function(){
+    if(recoveryLocked('undone')) return;
+    var stateSnap=snapshotStateJson();
+    /* Change log: snapshot every affected lecture before the undo so
+       each restoration/removal/conversion is recorded. */
+    var auditIds={},auditBefore={};
+    op.createdIds.concat(op.prior.map(function(l){return l.id;}))
+      .forEach(function(id){
+        if(auditIds[id]) return; auditIds[id]=true;
+        var lec=state.lectures.find(function(l){return l.id===id;});
+        auditBefore[id]=lec?deepCopy(lec):null;
+      });
+    var created={};
+    op.createdIds.forEach(function(id){ created[id]=true; });
+    state.lectures=state.lectures.filter(function(l){return !created[l.id];});
+    op.prior.forEach(function(priorLec){
+      var copy=deepCopy(priorLec);
+      var idx=-1;
+      state.lectures.forEach(function(l,i){ if(l.id===copy.id) idx=i; });
+      if(idx>=0) state.lectures[idx]=copy;
+      else if(op.index!==null&&op.index!==undefined)
+        state.lectures.splice(Math.min(op.index,state.lectures.length),0,copy);
+      else state.lectures.push(copy);
+    });
+    (op.priorSkipped||[]).forEach(function(s){
+      if(!state.skipped.some(function(x){return x.id===s.id;}))
+        state.skipped.push(deepCopy(s));
+    });
+    state.undoOps=undoOpsList().filter(function(x){return x.id!==op.id;});
+    Object.keys(auditIds).forEach(function(id){
+      var lec=state.lectures.find(function(l){return l.id===id;});
+      auditLectureTransition(auditBefore[id],lec?deepCopy(lec):null,'undo');
+    });
+    var openGone=currentLectureId&&
+      !state.lectures.some(function(l){return l.id===currentLectureId;});
+    /* Undo is an explicit, confirmed action: removing the lectures
+       a day off created must never trip the overwrite guard. */
+    saveGuardBypass=true;
+    var ok=commitOrRollback(stateSnap);
+    saveGuardBypass=false;
+    if(ok===false){
+      if(typeof renderAll==='function') renderAll();
+      toast('Undo not saved — records unchanged. Save a backup','error');
+      return;
+    }
+    if(openGone&&typeof closeLecture==='function') closeLecture();
+    if(typeof renderAll==='function') renderAll();
+    if(ok===true){ haptic('finish'); toast(undoSuccessMessage(op)); }
+  };
+  var proceedUndo=function(){
+  if(changed&&typeof confirmModal==='function'){
+    confirmModal({title:'Undo anyway?',ok:'Undo and restore',danger:true,
+      body:'Changed since it was recorded. Undo discards later changes.',
+      onOk:apply});
+    return;
+  }
+  apply();
+  };
+  /* Undoing a finished/past lecture change is itself an edit of a
+     finished lecture: same PIN gate. Undoing an in-progress lecture
+     (the toast straight after cancelling today) stays one tap. */
+  var affected=op.prior.slice();
+  op.createdIds.forEach(function(id){
+    var lec=state.lectures.find(function(l){return l.id===id;});
+    if(lec) affected.push(lec);
+  });
+  requireEditUnlock(affected,'undo this change',proceedUndo);
+}
+/* Defect 103: Delete forever from Recently deleted. Plain
+   destructive confirm naming subject and date, edit PIN for a
+   finished/past lecture, audit entry, no automatic purge before
+   this explicit tap. */
+function deleteForeverOp(opId){
+  if(recoveryLocked('changed')) return;
+  var op=findUndoOp(opId);
+  var prior=op&&op.prior.length?op.prior[0]:null;
+  if(!op||op.kind!=='deleteLecture'||!prior) return;
+  requireEditUnlock(prior,'delete this lecture forever',function(){
+    if(recoveryLocked('changed')) return;
+    var when=fmtDate(prior.date)+
+      (prior.time?' · '+lectureTimeLabel(prior):'');
+    confirmModal({title:'Delete forever?',danger:true,
+      ok:'Delete forever',
+      body:'<strong>'+esc(lectureNameText(prior))+'</strong> · '+
+        esc(when)+'<br>This cannot be undone in the app.',
+      onOk:function(){
+        if(recoveryLocked('changed')) return;
+        var stateSnap=snapshotStateJson();
+        var fields=auditLectureFields(prior);
+        fields.kind='delete-forever'; fields.via='delete';
+        fields.detail='Deleted lecture deleted forever'+
+          (prior.status==='cancelled'?'':' ('+countsDetail(prior)+')');
+        auditEntry(fields);
+        state.undoOps=undoOpsList().filter(function(x){return x.id!==opId;});
+        var ok=commitOrRollback(stateSnap);
+        if(typeof renderAll==='function') renderAll();
+        if(typeof renderRecentlyDeleted==='function')
+          renderRecentlyDeleted();
+        if(ok===true) toast('Deleted forever');
+        else if(ok===false) toast('Not saved — deleted copy kept','error');
+      }});
+  });
+}
+/* Copy diagnostics: version/build, WebView, counts, storage,
+   backup state, integrity flags and the recent-error ring buffer.
+   Counts only — never student names, rolls, marks, the PIN, the
+   recovery question/answer or any
+   backup contents. */
+/* Explicit Choose-folder taps go straight to the system
+   picker. The explanation lives in Backup Help / the i
+   guidance and in the automatic-daily sheet below — never
+   a native dialog in front of a deliberate tap. */
+function chooseBackupFolderDirect(){
+  try{
+    if(bridgeFn('chooseBackupFolderDirect'))
+      callBridge('chooseBackupFolderDirect');
+    else callBridge('chooseBackupFolder');
+  }catch(e){}
+}
+var backupFolderState=undefined;
+function backupFolderChosen(){
+  if(backupFolderState!==undefined) return backupFolderState;
+  return refreshBackupFolderState(false);
+}
+function refreshBackupFolderState(render){
+  if(!bridgeFn('chooseBackupFolder')) backupFolderState=null;
+  else{
+    try{
+      var chosen=callBridge('hasBackupFolder');
+      backupFolderState=!!chosen&&chosen!=='false';
+    }catch(e){ backupFolderState=false; }
+  }
+  if(render!==false){
+    if(typeof renderFirstRun==='function') renderFirstRun();
+    if(typeof renderBackupFolder==='function') renderBackupFolder();
+    if(typeof renderAutoBackupStatus==='function') renderAutoBackupStatus();
+    if(typeof renderDataStatus==='function') renderDataStatus();
+    if(typeof renderToday==='function') renderToday();
+  }
+  return backupFolderState;
+}
+window.__backupFolderChanged=function(chosen){
+  backupFolderState=!!chosen;
+  refreshBackupFolderState(true);
+};
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden) refreshBackupFolderState(true);
+});
+window.addEventListener('focus',function(){
+  refreshBackupFolderState(true);
+});
+/* Defect 37 logs: fixed codes only. Reasons are mapped from an
+   allowlist, so names/rolls/records/PIN/backup contents cannot
+   enter the log through this path. Native stores last 200. */
+var APP_LOG_REASONS={
+  '':'','daily':'Daily backup','chosen':'Folder chosen',
+  'cleared':'Folder cleared','picker-cancelled':'Folder picker cancelled',
+  'folder-permission':'Folder permission missing',
+  'opened':'Backup folder opened',
+    'open-failed':'Phone could not open the backup folder',
+    'folder-unavailable':'Backup folder unavailable',
+  'create-failed':'Could not create backup file',
+  'write-failed':'Could not write backup file',
+  'verify-failed':'Backup readback verification failed',
+  'invalid-backup':'Backup data was not valid',
+  'cancelled':'Cancelled','saved':'Saved','restored':'Restored',
+  'rejected':'File rejected','excel-ready':'Excel ready',
+  'excel-failed':'Excel failed','check-failed':'Update check failed',
+  'download-failed':'Update download failed',
+  'verification-failed':'Update verification failed',
+  'ready':'Update ready','installing':'Installer opened',
+  'installer-failed':'Installer could not open',
+  'offline':'No internet','bad-release':'Update information not trusted',
+  'storage-failed':'Not enough safe storage',
+  'backup-required':'Verified backup required',
+  'unknown':'Reason was not saved by the older version'};
+function appLogReasonText(code){
+  return APP_LOG_REASONS[code]||APP_LOG_REASONS.unknown;
+}
+function logAppEvent(action,result,reason){
+  var actions={backup:1,restore:1,updater:1,install:1,export:1,folder:1};
+  if(!actions[action]) return;
+  result=['ok','failed','info'].indexOf(result)>=0?result:'info';
+  reason=APP_LOG_REASONS.hasOwnProperty(reason)?reason:'';
+  try{
+    if(bridgeFn('logAppEvent')){
+      callBridge('logAppEvent',action,result,reason); return;
+    }
+  }catch(e){}
+  try{
+    var key='class-attendance-app-log-v1';
+    var arr=JSON.parse(localStorage.getItem(key)||'[]');
+    if(!Array.isArray(arr)) arr=[];
+    arr.push({t:Date.now(),action:action,result:result,reason:reason});
+    localStorage.setItem(key,JSON.stringify(arr.slice(-200)));
+  }catch(e){}
+}
+function readAppLogs(){
+  try{
+    if(bridgeFn('getAppLogs')){
+      var raw=callBridge('getAppLogs');
+      var arr=typeof raw==='string'?JSON.parse(raw):raw;
+      return Array.isArray(arr)?arr.slice(-200):[];
+    }
+  }catch(e){}
+  try{
+    var local=JSON.parse(localStorage.getItem(
+      'class-attendance-app-log-v1')||'[]');
+    return Array.isArray(local)?local.slice(-200):[];
+  }catch(e){ return []; }
+}
+/* Defect 89: Logs read as plain sentences, never tech codes.
+   Consecutive duplicates collapse into one row with a count;
+   no success is claimed the app did not verify. */
+function appLogSentence(e){
+  var r=e.reason||'';
+  var map={
+    'backup|ok|daily':'Daily backup saved',
+    'backup|ok|saved':'Backup saved',
+    'folder|ok|chosen':'Backup folder chosen',
+    'folder|ok|opened':'Backup folder opened',
+    'folder|info|cleared':'Backup folder cleared',
+    'folder|info|picker-cancelled':'Folder choice cancelled',
+    'restore|ok|restored':'Backup restored',
+    'export|ok|excel-ready':'Excel file ready'};
+  var key=e.action+'|'+e.result+'|'+r;
+  if(map[key]) return map[key];
+  var subject={backup:'Backup',restore:'Restore',updater:'Update check',
+    install:'Update install',export:'Excel export',
+    folder:'Backup folder'}[e.action]||'App';
+  if(e.result==='failed')
+    return subject+' failed — '+appLogReasonText(r||'unknown');
+  if(r) return subject+': '+appLogReasonText(r);
+  return subject+(e.result==='ok'?' done':'');
+}
+function dedupedAppLogs(){
+  var out=[];
+  readAppLogs().forEach(function(e){
+    var last=out[out.length-1];
+    if(last&&last.action===e.action&&last.result===e.result&&
+       (last.reason||'')===(e.reason||'')&&
+       Math.abs((+e.t||0)-(+last.t||0))<120000){
+      last.count=(last.count||1)+1; last.t=e.t;
+    }else out.push({t:e.t,action:e.action,result:e.result,
+      reason:e.reason,count:1});
+  });
+  return out;
+}
+function appLogsText(){
+  var lines=['Class Attendance logs',
+    'Version '+(window.APP_VERSION||'')+' · on this phone only',''];
+  var logs=dedupedAppLogs();
+  if(!logs.length) lines.push('No log entries yet.');
+  logs.forEach(function(e){
+    lines.push(new Date(+e.t||0).toLocaleString()+' — '+
+      appLogSentence(e)+(e.count>1?' (×'+e.count+')':''));
+  });
+  return lines.join('\n');
+}
+function openAppLogs(){
+  var logs=dedupedAppLogs().slice().reverse();
+  var rows=logs.length?logs.map(function(e){
+    return '<div class="app-log-row"><div class="app-log-time">'+
+      esc(new Date(+e.t||0).toLocaleString())+'</div>'+
+      '<div class="app-log-main">'+esc(appLogSentence(e))+
+      (e.count>1?' <span class="muted">×'+e.count+'</span>':'')+
+      '</div></div>';
+  }).join(''):'<p class="muted">No log entries yet.</p>';
+  openModal(sheetHeadX('Logs','appLogsClose')+
+    '<div class="app-log-list">'+rows+'</div>'+
+    '<div class="app-log-actions"><button class="btn" type="button" '+
+    'id="appLogsClear">Clear</button>'+
+    '<button class="btn" type="button" id="appLogsShare">Share</button>'+
+    '<button class="btn" type="button" id="appLogsCopy">Copy</button></div>');
+  $('appLogsClose').onclick=closeModal;
+  $('appLogsCopy').onclick=function(){
+    var text=appLogsText();
+    if(navigator.clipboard&&navigator.clipboard.writeText)
+      navigator.clipboard.writeText(text).then(function(){
+        toast('Logs copied'); },function(){ toast('Copy failed','error'); });
+    else toast('Copy unavailable','error');
+  };
+  $('appLogsShare').onclick=function(){
+    var text=appLogsText();
+    if(navigator.share) navigator.share(
+      {title:'Class Attendance logs',text:text}).catch(function(){});
+    else toast('Share unavailable — use Copy','error');
+  };
+  $('appLogsClear').onclick=function(){
+    try{
+      if(bridgeFn('clearAppLogs')) callBridge('clearAppLogs');
+      else localStorage.removeItem('class-attendance-app-log-v1');
+    }catch(e){}
+    openAppLogs(); toast('Log cleared');
+  };
+}
+/* Defect 88: tapping Failed explains plainly first — reason,
+   time, what to do — with Logs one tap away, not a bare log dump. */
+function openAutoBackupFailure(){
+  var st=autoBackupStatus();
+  if(!st||st.status!=='failed'){ openAppLogs(); return; }
+  var when=st.statusAt?new Date(st.statusAt).toLocaleString(
+    undefined,{day:'numeric',month:'short',hour:'numeric',
+    minute:'2-digit'}):'';
+  var reason=appLogReasonText(st.reason||'unknown');
+  openModal(sheetHeadX('Automatic daily backup','autoFailClose')+
+    '<p class="trust-sub">Failed'+(when?' '+esc(when):'')+' — '+
+    esc(reason)+'.</p>'+
+    '<p class="trust-sub">Your records are still in the app. '+
+    'Save a backup now, or choose the backup folder again.</p>'+
+    '<div class="actions"><button class="btn" type="button" '+
+    'id="autoFailLogs">Open Logs</button>'+
+    '<button class="btn" type="button" id="autoFailFolder">'+
+    'Choose folder</button>'+
+    '<button class="btn primary" type="button" id="autoFailSave">'+
+    'Save backup</button></div>');
+  $('autoFailClose').onclick=closeModal;
+  $('autoFailLogs').onclick=openAppLogs;
+  $('autoFailFolder').onclick=function(){ closeModal();
+    chooseBackupFolderDirect(); };
+  $('autoFailSave').onclick=function(){ closeModal();
+    if($('downloadBackupBtn')) $('downloadBackupBtn').click(); };
+}
+window.__autoBackupResult=function(ok,reason){
+  refreshBackupFolderState(true);
+  if(ok) toast('Daily backup saved');
+  else toast('Daily backup failed — '+appLogReasonText(reason)+
+    '. Tap Automatic daily for the reason.','error');
+};
+/* Privacy-minimised platform line: Android version and
+   WebView/Chrome version only — never the raw user agent, which
+   carries the device model and build fingerprint. */
+function diagnosticsPlatform(){
+  var ua=navigator.userAgent||'';
+  var android=/Android\s+([0-9]+(?:\.[0-9]+)?)/.exec(ua);
+  var chrome=/Chrome\/([0-9]+(?:\.[0-9]+)*)/.exec(ua);
+  var safari=/Version\/([0-9]+(?:\.[0-9]+)*)[^)]*Safari\//.exec(ua);
+  var parts=[];
+  parts.push(android?'Android '+android[1]:'Web browser');
+  if(chrome) parts.push((/;\s*wv\)/.test(ua)?'WebView/Chrome ':'Chrome ')+chrome[1]);
+  else if(safari) parts.push('Safari '+safari[1]);
+  return parts.join(' · ');
+}
+/* Optional native haptic status (AndroidBridge.hapticStatus) for
+   Copy diagnostics: one sanitized, truncated line when the APK
+   provides it; absent/throwing on web or older builds adds no
+   line and never breaks diagnostics. */
+function hapticsDiagnosticsLine(){
+  if(!bridgeFn('hapticStatus')) return null;
+  try{
+    var raw=callBridge('hapticStatus');
+    var text=(raw&&typeof raw==='object')
+      ? JSON.stringify(raw) : String(raw==null?'':raw);
+    text=text.replace(/[\u0000-\u001F\u007F]+/g,' ')
+      .replace(/\s+/g,' ').trim().slice(0,200);
+    return 'Haptics: '+(text||'no status reported');
+  }catch(e){ return 'Haptics: status unavailable'; }
+}
+/* Scrub student names, rolls and subject names out of any text
+   diagnostics carries (recent errors, native status lines),
+   longest first so a full name goes before its parts. Hash-like
+   strings are redacted too. Method labels stay; hashes never. */
+function scrubDiagnosticsText(text){
+  var out=String(text==null?'':text);
+  var terms=[];
+  function addTerm(v){
+    if(typeof v!=='string') return;
+    var t=v.trim();
+    if(t.length>=2&&terms.indexOf(t)<0) terms.push(t);
+    /* Name parts (first name alone) scrub too. */
+    t.split(/[\s\-'’.,()]+/).forEach(function(part){
+      if(part.length>=3&&terms.indexOf(part)<0) terms.push(part);
+    });
+  }
+  (state.students||[]).forEach(function(st){
+    addTerm(st.name); addTerm(st.roll); addTerm(st.rollDisplay);
+    var digits=String(st.roll||'').match(/(\d{3,})$/);
+    if(digits&&terms.indexOf(digits[1])<0) terms.push(digits[1]);
+  });
+  (state.subjects||[]).forEach(function(sub){
+    addTerm(sub.name); addTerm(sub.instructor);
+  });
+  (state.semesters||[]).forEach(function(sem){ addTerm(sem.name); });
+  terms.sort(function(a,b){ return b.length-a.length; });
+  terms.forEach(function(term){
+    var escaped=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    if(term.length>=4&&!/^\d+$/.test(term)){
+      out=out.replace(new RegExp(escaped,'gi'),'[redacted]');
+    }else{
+      /* Short values and bare roll numbers: whole words only,
+         so ordinary prose/counts are not shredded. */
+      out=out.replace(new RegExp(
+        '(^|[^A-Za-z0-9])'+escaped+'(?=$|[^A-Za-z0-9])','gi'),
+        '$1[redacted]');
+    }
+  });
+  out=out.split('\n').map(function(line){
+    return /(pin|password|security answer|answer)\s+(is|:|=)/i
+      .test(line)||/(pin|password)\s*[:=]/i.test(line)
+      ? '[redacted line]' : line;
+  }).join('\n');
+  out=out.replace(/sha256x10000:[0-9a-f]+/gi,'[redacted]')
+    .replace(/\b[0-9a-f]{32,}\b/gi,'[redacted]');
+  return out;
+}
+function diagnosticsText(estimate){
+  var c=stateCounts(state),bytes=storageBytes();
+  var activeStudents=(state.students||[]).filter(function(s){
+    return s.status==='active'; }).length;
+  var activeSubjects=(state.subjects||[]).filter(function(s){
+    return !s.archived; }).length;
+  var folder=backupFolderChosen();
+  var flags=[];
+  if(integrityProblem) flags.push('integrity:'+integrityProblem);
+  if(loadProblem) flags.push('load:'+loadProblem);
+  if(storageBroken) flags.push('storage-broken');
+  if(window.__crStorageEphemeral) flags.push('storage-ephemeral-preview');
+  if(snapshotWriteError) flags.push('snapshot-write-error');
+  /* The browser storage estimate is bogus on some WebViews
+     (0 bytes used); only show it when it says something real. */
+  var estimateMeaningful=estimate&&estimate.usage>=1024&&estimate.quota>0;
+  var lines=[
+    'Class Attendance diagnostics',
+    'Version: '+(window.APP_VERSION||'unknown')+
+      ' ('+(window.AndroidBridge?'Android app':'Web build')+')',
+    'Platform: '+diagnosticsPlatform(),
+    'Counts (all semesters): '+plural(c.semesters,'semester')+', '+
+      plural(c.students,'student')+' total ('+activeStudents+' active), '+
+      plural(c.subjects,'subject')+' total ('+activeSubjects+' active), '+
+      plural(c.lectures,'lecture')+' total',
+    'Storage: '+(bytes/1024).toFixed(1)+' KB of records'+
+      (estimateMeaningful
+        ? ' (browser estimate '+fmtBytes(estimate.usage)+
+          ' of '+(estimate.quota>=1073741824
+            ? (estimate.quota/1073741824).toFixed(1)+' GB'
+            : fmtBytes(estimate.quota))+' quota)'
+        : ''),
+    'Safety snapshots: '+(function(){try{var sn=readSnapshots();var sb=sn.reduce(function(a,x){return a+(x.bytes||(x.json?x.json.length:0));},0);return sn.length+' ('+fmtBytes(sb)+')';}catch(e){return 'unknown';}})(),
+    'Last backup: '+(state.settings.lastBackupAt
+      ? fmtDateTime(state.settings.lastBackupAt):'none'),
+    'Backup folder: '+(folder===null?'not available in web build'
+      :folder?'chosen':'none'),
+    'Automatic backup: '+(folder===null
+      ?'not available in web build'
+      :folder?'daily, chosen folder only, latest 7 auto kept, manual never pruned'
+        +(function(){var s=autoBackupStatus();
+          return s&&s.status==='failed'?' (last attempt failed)':'';})()
+      :'off (no folder chosen)'),
+    'Edit PIN: '+(state.settings.pinHash
+      ?'set (hash method: '+
+        (typeof pinHashMethod==='function'
+          ?pinHashMethod(state.settings.pinHash):'unknown')+')'
+      :'not set'),
+    'Integrity: '+(flags.length?flags.join(', '):'ok'),
+    'Recent errors:'
+  ];
+  var hapticsLine=hapticsDiagnosticsLine();
+  if(hapticsLine) lines.splice(lines.length-1,0,
+    scrubDiagnosticsText(hapticsLine));
+  var errors=(window.__recentErrors?window.__recentErrors():[]);
+  if(!errors.length) lines.push('  none');
+  errors.forEach(function(e){
+    lines.push('  '+e.t+' '+scrubDiagnosticsText(e.m));
+    if(e.s) lines.push('    '+scrubDiagnosticsText(e.s));
+  });
+  return lines.join('\n');
+}
+function copyDiagnostics(onCopied){
+  function deliver(text){
+    function fallback(){
+      openModal(sheetHeadX('Diagnostics','diagnosticsClose')+
+        '<p class="muted small" style="margin-bottom:12px">Version, '+
+        'Android/WebView, counts, storage/snapshot sizes, '+
+        'last-backup time, backup-folder and automatic-backup '+
+        'status, integrity flags, PIN hash method (never the '+
+        'hash) and recent errors with known student names, '+
+        'rolls and subject names scrubbed where recognised — '+
+        'check before sharing, scrubbing cannot catch '+
+        'everything. No marks, PIN, security answer or backup '+
+        'contents. Select all and copy, or share.</p>'+
+        '<div class="field"><textarea id="diagnosticsText" readonly '+
+        'rows="12" aria-label="Diagnostics text">'+esc(text)+
+        '</textarea></div>'+
+        '<div class="actions">'+
+        (navigator.share
+          ? '<button class="btn" type="button" id="diagnosticsShare">Share</button>'
+          : '')+
+        '<button class="btn primary" type="button" id="diagnosticsCopy">Copy</button></div>');
+      var area=$('diagnosticsText');
+      setTimeout(function(){ area.focus(); area.select(); },60);
+      $('diagnosticsClose').onclick=closeModal;
+      $('diagnosticsCopy').onclick=function(){
+        area.focus(); area.select();
+        var ok=false;
+        try{ ok=document.execCommand('copy'); }catch(e){}
+        toast(ok?'Diagnostics copied':'Copy the text manually');
+        if(ok) closeModal();
+      };
+      var shareBtn=$('diagnosticsShare');
+      if(shareBtn) shareBtn.onclick=function(){
+        navigator.share({title:'Class Attendance diagnostics',text:text})
+          .catch(function(){});
+      };
+    }
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){
+        if(onCopied) onCopied(); else toast('Diagnostics copied');
+      },fallback);
+    }else fallback();
+  }
+  if(navigator.storage&&navigator.storage.estimate){
+    var done=false;
+    var timer=setTimeout(function(){
+      if(!done){ done=true; deliver(diagnosticsText(null)); }
+    },400);
+    navigator.storage.estimate().then(function(estimate){
+      if(done) return;
+      done=true; clearTimeout(timer);
+      deliver(diagnosticsText(estimate));
+    },function(){
+      if(done) return;
+      done=true; clearTimeout(timer);
+      deliver(diagnosticsText(null));
+    });
+  }else deliver(diagnosticsText(null));
+}
+function fmtDateTime(ts){
+  if(!ts) return 'never';
+  return new Date(ts).toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+}
+
+/* ---------- About trust sheets: What's new / Privacy / Terms /
+   License / Responsibility / Support --
+   Bundled offline, concise, no first-launch interruption.
+   RELEASE_NOTES is the single structured source for the in-app
+   notes and the GitHub changelog draft at packaging: the first
+   entry is the current build (version label always dynamic from
+   APP_VERSION, never hardcoded here), previous entries short. */
+var RELEASE_NOTES=[
+  {version:null,notes:[
+    'Stable updates are built in: background checks, '+
+      'notifications, Today banner and More → Updates. '+
+      'Wi-Fi downloads automatically; mobile data asks first.',
+    'Before installing, the app saves and verifies a backup '+
+      'in your chosen folder, or Downloads if none is chosen. '+
+      'Android still asks you to confirm the install.',
+    'Crucial safety updates cannot be skipped and remind '+
+      'daily until installed — but marking, viewing, backup '+
+      'and export are never blocked.',
+    'Marking, viewing, warnings, backup and Excel still work '+
+      'without internet. No student records are sent for '+
+      'update checks.']},
+  {version:'2.9.9-beta',notes:[
+    'Sheet totals and % are always the full subject, even '+
+      'when only the latest 20 lecture columns show — the '+
+      'same counts as Excel and Warnings.',
+    'Attendance toolbar, search and Filter stick together '+
+      'under the header; dropdowns close when you scroll, '+
+      'so nothing ghosts over the list.',
+    'A truncated backup now says damaged or incomplete; '+
+      'Sheet fits narrow 320px screens without cutting '+
+      'Export.']},
+  {version:'2.9.8-beta',notes:[
+    'Automatic backup is daily now: one verified .cabackup '+
+      'a day in your chosen folder, latest 7 automatic '+
+      'backups kept, manual backups never deleted.',
+    'Sheet pickers sit at the bottom; search sticks under '+
+      'the header; the bottom nav rolls away while '+
+      'scrolling and returns on a slight reverse scroll.',
+    'One header everywhere: parent left, title centred, '+
+      'actions in fixed right slots.']},
+  {version:'2.9.7-beta',notes:[
+    'Sheet cells are back in their real columns: names, '+
+      'every date and the totals line up and scroll '+
+      'together. The subject picker is a compact sheet '+
+      'again — no full-screen takeover, no keyboard '+
+      'popping up on its own.',
+    'Student page: Recent lectures is one clean grouped '+
+      'list with left-aligned subjects, and Last absent '+
+      'wraps fully instead of clipping.']},
+  {version:'2.9.6-beta',notes:[
+    'Sheet painting fixed: student names, every date column '+
+      'and the totals now paint in their real places. The '+
+      'table uses plain fixed layout — no clever rendering '+
+      'tricks that left blank columns on some phones.',
+    'Subject picker shows a readable short subject name, '+
+      'student search has one magnifier with a clear close, '+
+      'and pickers open cleanly with no ghost overlap.',
+    'Sheet still opens on the latest 20 lectures for one '+
+      'subject (Show all expands, From–To overrides), with '+
+      'totals and % at the end only.']},
+  {version:'2.9.5-beta',notes:[
+    'Attendance opens instantly on its real List — no '+
+      'placeholder rows. Sheet starts with the latest 20 '+
+      'lectures, every Sheet button responds, and Calendar '+
+      'day lectures scroll clear of the bottom nav.']},
+  {version:'2.9.4-beta',notes:[
+    'Sheet became a full page for one subject at a time '+
+      'with From–To dates and a native scrolling table — '+
+      'no All subjects Sheet, no recycled-cell ghost rows.',
+    'Date-only columns, one frozen Name column with roll '+
+      'underneath, totals and % at the end only.']},
+  {version:'2.9.3-beta',notes:[
+    'Attendance tab swipe is lighter: a simple shell paints '+
+      'first and the list renders after the switch settles.',
+    'Calendar is month-only. Filters ask only Subject and '+
+      'Dates — no semester or instructor questions.',
+    'Toolbar labels no longer clip and dropdowns show the '+
+      'selected view.']},
+  {version:'2.9.2-beta',notes:[
+    'Attendance filters became one compact Filter button '+
+      'with active filters as a subtitle. Sheet scrolled '+
+      'both ways at Excel density and Calendar became '+
+      'compact with dot day cells.']},
+  {version:'2.9.1-beta',notes:[
+    'Viewer polish from phone testing: bare Subjects +, '+
+      'Subjects and Lectures swipe, centred titles, compact '+
+      'searchable filter pickers, labelled viewer toolbar, '+
+      'Sheet in exact Excel column order, roster filter '+
+      'counts on one line.']},
+  {version:'2.9.0-beta',notes:[
+    'Attendance is now a tab: List, Calendar and Sheet '+
+      'show the same records without exporting Excel first.',
+    'Calendar shows recorded, cancelled and future '+
+      'scheduled lectures, with academic breaks and exams. '+
+      'Sheet freezes Name and Roll, scrolls across lectures, '+
+      'and matches the instructor Excel counts.',
+    'Subjects setup moves to More → Subjects · Lectures. '+
+      'Tabs are Today, Students, Attendance and More.']},
+  {version:'2.8.29-beta',notes:[
+    'Recording a missed past lecture now needs the edit '+
+      'PIN when one is set — held or cancelled, every '+
+      'backfill path. Today initial marking stays free; '+
+      'future held lectures stay blocked.',
+    'Cancelling the PIN leaves no record and keeps the '+
+      'backfill draft. A recorded missed past lecture is '+
+      'written to the change log.',
+    'Future cancelled lectures remain planning only: '+
+      'creating one is free; editing, converting or '+
+      'deleting it needs the edit PIN when one is set.']},
+  {version:'2.8.28-beta',notes:[
+    'Subjects always opens on Subjects; Lectures always '+
+      'starts on today. A weekday picked earlier no longer '+
+      'greets you on return.',
+    'Lectures is the weekly timetable only — scheduled slots, '+
+      'today Mark/Open, no list of previous Fridays. Past '+
+      'records stay in Attendance; missed dates use '+
+      'Other date / backfill.',
+    'Edit PIN buttons no longer clip; toasts are compact '+
+      'Apple-style banners; future dates disable Continue '+
+      'while Record as cancelled stays available.',
+    'List sheets close with a compact X instead of a giant '+
+      'Close footer, so the last row is never clipped.']},
+  {version:'2.8.27-beta',notes:[
+    'Student-status PIN gate completed: moving a student '+
+      'between Active and any non-active status always needs '+
+      'the edit PIN when one is set, even with a future '+
+      'effective date — membership changes at once. Undoing '+
+      'a bulk archive/delete and bulk-adding into a semester '+
+      'with past lectures gate the same way.',
+    'Restore hardening: crafted status values that shadow '+
+      'built-in object names (toString, __proto__) are now '+
+      'refused or dropped like any other unknown value.',
+    'Support and diagnostics scrubbing also catches first '+
+      'names, short roll numbers and “PIN is …” lines; '+
+      'wording now says plainly to check before sharing.']},
+  {version:'2.8.26-beta',notes:[
+    'Share app + backup fallback fixed: if the two files '+
+      'cannot attach together, the backup is saved only in '+
+      'your chosen folder — never silently in Downloads — '+
+      'or you are asked what to do with it.',
+    'Student-status PIN gate: changing a status that '+
+      'already took effect needs the edit PIN, whatever the '+
+      'new status or date.',
+    'Restore hardening: unknown student statuses in a '+
+      'backup are refused, and snapshot restore now runs '+
+      'the same full checks as a picked backup.',
+    'Support reports scrub known names, rolls, subjects '+
+      'and teachers, and say plainly that GitHub receives '+
+      'the prefilled text when the page opens.']},
+  {version:'2.8.25-beta',notes:[
+    'Strict pre-public QA blockers fixed: automatic backup '+
+      'only to your chosen folder (never Downloads), '+
+      'verified snapshots and mirror, safer restore, and '+
+      'the PIN throttle survives a restore.',
+    'Retroactive medical-leave and student-status changes '+
+      'need the edit PIN when one is set.',
+    "We don't believe in time travel. Future lectures "+
+      "can't be marked yet; future cancelled lectures "+
+      'still record.',
+    'Oversized or hostile backup files are refused before '+
+      'restore — nothing changes on a refusal.']},
+  {version:'2.8.24-beta',notes:[
+    'Lectures replaces Timetable: today marks or opens, '+
+      'past weekdays show the weekly slot only.',
+    'Plain Mark / Open actions on today\'s lecture rows.',
+    'Page titles stay centred on every screen.',
+    'About gains What’s new, Privacy, Terms of Use, License, '+
+      'Responsibility and Support.',
+    'Bug and feature reports start with selectors and open '+
+      'prefilled on GitHub.',
+    'Less guidance bloat; help stays short.']},
+  {version:'2.8.23-beta',notes:[
+    'Help sheets decluttered; Warnings rows tightened.']},
+  {version:'2.8.22-beta',notes:[
+    'By day / By subject dropdown and plain weekday strip.',
+    'Apple-style sheets instead of native dialogs.',
+    'Tagline: Mark. Export. Defend the record.']},
+  {version:'2.8.21-beta',notes:[
+    'Save backup writes directly; Share backup added.',
+    'Backups are .cabackup files only.']}
+];
+function trustSheet(title,closeId,bodyHTML,opener,opts){
+  openModal(sheetHeadX(title,closeId)+bodyHTML,opts);
+  var close=$(closeId);
+  if(close) close.onclick=closeModal;
+  if(opener) modalOnClose=function(){
+    if(opener.isConnected&&opener.focus) opener.focus();
+  };
+}
+function openWhatsNew(opener){
+  var version=window.APP_VERSION||'';
+  var current=RELEASE_NOTES[0];
+  var prev=RELEASE_NOTES.slice(1).map(function(entry){
+    return '<details class="trust-prev"><summary>Version '+
+      esc(entry.version)+'</summary><ul class="trust-list">'+
+      entry.notes.map(function(n){
+        return '<li>'+esc(n)+'</li>'; }).join('')+
+      '</ul></details>';
+  }).join('');
+  trustSheet('What’s new','whatsNewClose',
+    '<p class="trust-sub">Version '+esc(version)+'</p>'+
+    '<ul class="trust-list">'+current.notes.map(function(n){
+      return '<li>'+esc(n)+'</li>'; }).join('')+'</ul>'+prev,
+    opener||$('aboutWhatsNewBtn'));
+}
+function openPrivacyPolicy(opener){
+  var version=window.APP_VERSION||'';
+  function section(title,text){
+    return '<div class="trust-section"><h3>'+esc(title)+
+      '</h3><p>'+esc(text)+'</p></div>';
+  }
+  trustSheet('Privacy Policy','privacyClose',
+    '<p class="trust-sub">Version '+esc(version)+'</p>'+
+    section('On this device',
+      'No account, no ads, no analytics, no tracking. '+
+      'Records stay on this device. Marking, viewing, '+
+      'warnings, backup and Excel work without internet. '+
+      'Android Auto Backup is off.')+
+    section('Updates',
+      'The app checks GitHub for stable updates in the '+
+      'background, about once a day, and downloads an update '+
+      'file only from the official GitHub release. No '+
+      'student names, rolls, subjects, teachers or records '+
+      'are sent. Normal update alerts can be turned off in '+
+      'More → Updates; crucial safety updates still check '+
+      'in the background. Wi-Fi downloads automatically. '+
+      'Mobile data asks first unless you allow it. Before '+
+      'installing, a verified backup is saved to your '+
+      'chosen folder, or Downloads if none is chosen; a '+
+      'failed verified backup blocks install.')+
+    section('Backups and sharing',
+      'A .cabackup backup is plain text, not encryption. '+
+      'Automatic backup keeps today\'s verified copy '+
+      'refreshed as records change, only in the folder you chose — never Downloads, '+
+      'never a share target — keeping the latest 7 '+
+      'automatic backups; manual backups are never '+
+      'deleted. With no folder chosen it stays off, and '+
+      'clearing the folder turns it off. Manual Save '+
+      'backup can still '+
+      'go to Downloads when you tap it (Android 10+). '+
+      'Share app + backup '+
+      'contains your records — send it only to someone you '+
+      'trust. Excel files leave the app only when you '+
+      'export or share them.')+
+    section('Edit PIN',
+      'Your edit PIN and security answer stay on this '+
+      'device and are excluded from backups, exports and '+
+      'diagnostics (diagnostics may name the hash method, '+
+      'never the hash). When a PIN is set it gates finished '+
+      'lectures, recording a missed past lecture, and '+
+      'retroactive medical-leave or student-status '+
+      'changes. Today initial marking and creating a '+
+      'future cancelled lecture stay free; with no PIN '+
+      'set those actions are not PIN-gated. It deters '+
+      'casual edits; it is not encryption.')+
+    section('Diagnostics',
+      'Copy diagnostics includes version, Android/WebView '+
+      'version, record counts, storage and snapshot sizes, '+
+      'last-backup time, whether a backup folder is chosen, '+
+      'integrity flags, the PIN hash method (never the '+
+      'hash) and recent in-app error messages with known '+
+      'student names, rolls and subject names scrubbed '+
+      'where recognised (check before sharing — scrubbing '+
+      'cannot catch everything). No marks, PIN, security '+
+      'answer or backup contents.')+
+    section('Deleting',
+      'Deleting data in the app removes it here. Backup and '+
+      'Excel files you saved elsewhere are yours to delete.')+
+    section('Questions',
+      'Use GitHub issues or a security advisory. Never send '+
+      'student data.'),
+    opener||$('aboutPrivacyBtn'));
+}

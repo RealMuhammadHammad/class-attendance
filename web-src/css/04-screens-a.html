@@ -1,0 +1,1485 @@
+/* No per-row Stats button: the row itself opens stats, one hint
+   above the list says so, and a subtle chevron is the affordance.
+   The percentage that used to sit here was overall, which can hide
+   a subject below eligibility — the stats page carries the truth. */
+.students-hint{margin:2px 4px 12px;font-size:13px;color:var(--muted)}
+.students-hint[hidden]{display:none}
+.large-header .semester-subtitle{align-items:center;cursor:default;
+  pointer-events:none;font-weight:500;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#readonlyBanner .notice{margin-bottom:14px}
+.semester-field{margin-bottom:12px}
+.archived-note{margin-bottom:14px}
+.archived-note .btn{margin-top:10px}
+.student-row-chev{flex:none;color:#c7c7cc;font-size:20px;font-weight:600;line-height:1}
+@media (prefers-color-scheme:dark){.student-row-chev{color:#48484a}}
+.student-directory-row .title{font-size:17px;font-weight:600;
+  line-height:1.3;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.student-directory-row .muted{font-size:15px;line-height:1.35;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.student-directory-row .student-row-chev{font-size:18px;width:12px;
+  text-align:center}
+#popup-student-stats .popup-head,#popup-student-lectures .popup-head,
+#popup-subject-stats .popup-head{
+  margin-bottom:0}
+#popup-student-stats .popup-head::before,
+#popup-student-lectures .popup-head::before,
+#popup-subject-stats .popup-head::before{
+  height:100%;background:var(--bg)}
+#popup-student-stats .popup-head-inner,
+#popup-student-lectures .popup-head-inner,
+#popup-subject-stats .popup-head-inner{
+  min-height:52px;padding-top:4px;padding-bottom:4px;gap:4px}
+#popup-student-stats .popup-body,#popup-student-lectures .popup-body,
+#popup-subject-stats .popup-body{
+  padding-top:8px}
+.stats-back{display:inline-flex;align-items:center;gap:1px;flex:none;
+  min-height:44px;padding:6px 8px 6px 0;background:transparent;border:0;
+  color:var(--ink);font-size:16px;font-weight:400;cursor:pointer;
+  max-width:46%}
+.stats-back span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stats-back svg{flex:none}
+.stats-back:active{opacity:.55}
+.stats-compact-title{flex:1;min-width:0;text-align:center;font-size:17px;
+  font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;opacity:0;visibility:hidden;
+  transform:translateY(3px);transition:opacity .18s,transform .18s,visibility 0s .18s}
+.popup-page.stats-collapsed .stats-compact-title{opacity:1;visibility:visible;
+  transform:none;transition:opacity .18s,transform .18s}
+.popup-page.stats-collapsed .popup-head{border-bottom:1px solid var(--line)}
+.stats-more{flex:none;width:44px;height:44px;min-width:44px;min-height:44px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:transparent;border:0;color:var(--ink);cursor:pointer;padding:0}
+.stats-more:active{opacity:.55}
+.stats-head-spacer{flex:none;width:44px;height:44px}
+/* Student / subject stats: Apple Health language — one hero card,
+   clean bars, one trend, three insights. Grouped background, white
+   (dark: #1c1c1e) cards radius 20, generous padding, no borders,
+   shadows, gradients, glow, donut, grids or legends. Semantic
+   red/amber only below/at the configured thresholds; safe is ink. */
+.student-stats-hero{padding:6px 4px 18px}
+.student-stats-name{margin:0;font-size:34px;line-height:1.12;font-weight:700;
+  letter-spacing:-.02em;color:var(--ink);overflow-wrap:break-word}
+.student-stats-subtitle{margin:5px 0 0;font-size:15px;color:var(--muted)}
+.ss-card{background:var(--surface);border-radius:20px;padding:22px 20px;
+  margin-bottom:8px}
+.ss-eyebrow{font-size:13px;font-weight:600;color:var(--muted);
+  letter-spacing:.01em}
+.ss-hero-main{display:flex;align-items:baseline;justify-content:space-between;
+  gap:16px;margin-top:6px}
+.ss-hero-name{font-size:28px;line-height:1.15;font-weight:700;
+  letter-spacing:-.02em;color:var(--ink);min-width:0;
+  overflow-wrap:anywhere}
+.ss-hero-pct{flex:none;font-size:44px;line-height:1.05;font-weight:700;
+  letter-spacing:-.03em;color:var(--ink);font-variant-numeric:tabular-nums}
+.ss-hero-pct.is-amber{color:var(--amber-ink)}
+.ss-hero-pct.is-red{color:var(--absent)}
+.ss-hero-pct.is-none{color:var(--muted)}
+.ss-hero-none{font-size:28px;line-height:1.15;font-weight:600;
+  letter-spacing:-.02em;color:var(--muted)}
+.ss-action{margin:10px 0 0;font-size:16px;font-weight:600;color:var(--ink)}
+.ss-action.is-red{color:var(--absent)}
+.ss-action.is-amber{color:var(--amber-ink)}
+.ss-counts{margin:6px 0 0;font-size:14px;color:var(--muted);
+  font-variant-numeric:tabular-nums}
+.student-stats-section,.stats-graph-title{margin:28px 4px 10px;
+  font-size:20px;font-weight:700;letter-spacing:-.02em;color:var(--ink)}
+.student-stats-group{margin-bottom:8px;border-radius:20px}
+.ss-empty{font-size:15px;color:var(--muted);margin:0}
+/* Subjects: name | thin rounded bar | %. One eligibility line runs
+   across the whole bar column (positioned from the fixed columns),
+   with a single tiny label under it — no per-row ticks or legend. */
+.ss-subjects{position:relative;padding-bottom:38px}
+.ss-subj-grid{display:grid;grid-template-columns:92px 1fr 58px;
+  column-gap:12px;row-gap:18px;align-items:center}
+.ss-subj-name{font-size:15px;font-weight:600;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ss-subj-pct{font-size:16px;font-weight:600;color:var(--ink);
+  text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ss-subj-pct.is-amber{color:var(--amber-ink)}
+.ss-subj-pct.is-red{color:var(--absent)}
+.ss-subj-pct.is-none{color:var(--muted);font-weight:500}
+.ss-bar{height:8px;border-radius:999px;background:var(--fill);
+  overflow:hidden}
+.ss-bar i{display:block;height:100%;border-radius:999px;background:var(--ink)}
+.ss-bar i.is-amber{background:var(--amber)}
+.ss-bar i.is-red{background:var(--absent)}
+.ss-elig-line{position:absolute;top:16px;bottom:34px;width:0;
+  border-left:1.5px dashed var(--absent);opacity:.55;pointer-events:none;
+  left:calc(20px + 92px + 12px + (100% - 40px - 92px - 24px - 58px) * var(--elig,75) / 100)}
+.ss-elig-label{position:absolute;bottom:12px;transform:translateX(-50%);
+  font-size:11px;font-weight:600;color:var(--absent);
+  font-variant-numeric:tabular-nums;pointer-events:none;
+  left:calc(20px + 92px + 12px + (100% - 40px - 92px - 24px - 58px) * var(--elig,75) / 100)}
+/* Trend card: subject chips scroll sideways, one smooth line. */
+.stats-graph-card{background:var(--surface);border-radius:20px;
+  padding:20px;margin-bottom:8px}
+.modal .stats-graph-card{margin-bottom:8px}
+.stats-trend{display:block;width:100%;height:auto}
+.stats-graph-note{margin:10px 0 0;font-size:13px;color:var(--muted);
+  font-variant-numeric:tabular-nums}
+.stats-graph-empty{font-size:15px;color:var(--muted);margin:0;padding:2px 0}
+.trend-chips{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;
+  margin:0 -20px 14px;padding:2px 20px;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch}
+.trend-chips::-webkit-scrollbar{display:none}
+.chip.trend-chip{display:inline-flex;align-items:center;flex:none;
+  max-width:70%;min-height:36px;padding:6px 14px;border:0;
+  background:var(--fill);color:var(--ink);font-size:14px;font-weight:600;
+  white-space:nowrap}
+.chip.trend-chip[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chip.trend-chip span{overflow:hidden;text-overflow:ellipsis}
+/* SVG chart paint — tokens only, so dark mode follows. */
+.chart-area{fill:var(--ink);opacity:.05}
+.chart-threshold{stroke:var(--absent);stroke-width:1.2;
+  stroke-dasharray:4 4;opacity:.6}
+.chart-line{fill:none;stroke:var(--ink);stroke-width:2.5;
+  stroke-linecap:round;stroke-linejoin:round}
+.chart-dot{fill:var(--ink);stroke:var(--surface);stroke-width:1.6}
+.chart-dot.is-absent{fill:var(--absent)}
+.chart-dot.is-medical{fill:var(--muted)}
+.chart-threshold-label{fill:var(--absent);font-size:10.5px;font-weight:600;
+  font-variant-numeric:tabular-nums;paint-order:stroke;
+  stroke:var(--surface);stroke-width:3px}
+.chart-end-label{fill:var(--ink);font-size:13px;font-weight:700;
+  font-variant-numeric:tabular-nums;paint-order:stroke;
+  stroke:var(--surface);stroke-width:3px}
+/* Insights: at most three plain rows, value right. */
+.insight-row{min-height:52px;padding-top:10px;padding-bottom:10px}
+.insight-row .title{font-size:16px;font-weight:400;overflow-wrap:anywhere}
+.insight-value{flex:none;max-width:52%;text-align:right;font-size:16px;
+  font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere}
+.insight-value.is-amber{color:var(--amber-ink)}
+.insight-value.is-red{color:var(--absent)}
+.insight-value.is-none{color:var(--muted);font-weight:500}
+/* Recent lectures: compact date | subject | status. */
+.student-lecture-row{min-height:48px;padding-top:8px;padding-bottom:8px}
+.student-lecture-date{flex:none;width:66px;font-size:15px;color:var(--muted);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.student-lecture-row .title{font-size:16px;font-weight:400;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.student-lecture-status{flex:none;font-size:15px;font-weight:500;
+  color:var(--muted);white-space:nowrap}
+.student-lecture-status.is-absent{color:var(--absent);font-weight:600}
+.student-lecture-status.is-medical{color:var(--muted)}
+button.student-view-all{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:52px;padding:10px 16px;background:transparent;border:0;
+  color:var(--ink);font-size:16px;font-weight:400;text-align:left;cursor:pointer}
+button.student-view-all .grow{flex:1;min-width:0}
+button.student-view-all:active{background:var(--press)}
+.student-stats-export{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:56px;padding:12px 20px;background:var(--surface);border:0;
+  border-radius:20px;color:var(--ink);font-size:16px;font-weight:400;
+  text-align:left;cursor:pointer;margin-top:20px}
+.student-stats-export .grow{flex:1;min-width:0}
+.student-stats-export:active{background:var(--press)}
+.student-lectures-month{margin:22px 4px 8px;font-size:15px;font-weight:600;
+  color:var(--muted)}
+.student-lectures-month:first-of-type{margin-top:0}
+/* Subject sheet: distribution bands + worst five, same language. */
+.ss-dist-grid{display:grid;grid-template-columns:76px 1fr 40px;
+  column-gap:12px;row-gap:16px;align-items:center}
+.ss-dist-label{font-size:14px;font-weight:600;color:var(--muted);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.ss-dist-count{font-size:16px;font-weight:600;color:var(--ink);
+  text-align:right;font-variant-numeric:tabular-nums}
+.ss-bar i.is-grey{background:var(--muted)}
+.worst-name{display:block;font-size:16px;font-weight:600;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.worst-roll{display:block;font-size:14px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.worst-pct{flex:none;font-size:16px;font-weight:600;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.worst-pct.is-amber{color:var(--amber-ink)}
+.worst-pct.is-red{color:var(--absent)}
+.worst-pct.is-none{color:var(--muted);font-weight:500;font-size:14px;
+  white-space:nowrap}
+.subject-stats-name{margin:0;font-size:28px;line-height:1.15;font-weight:700;
+  letter-spacing:-.02em;color:var(--ink);overflow-wrap:break-word}
+.attn-card{padding-top:6px;padding-bottom:6px}
+.attn-row{display:flex;align-items:center;gap:12px;width:100%;
+  text-align:left;background:transparent;border:0;color:var(--ink);
+  padding:12px 0;position:relative;min-height:60px}
+button.attn-row{cursor:pointer}
+button.attn-row:active{opacity:.55}
+.attn-row::after{content:"";position:absolute;left:0;right:0;bottom:0;
+  height:1px;background:var(--line)}
+.attn-row:last-child::after{display:none}
+.attn-row .grow{flex:1;min-width:0}
+.ss-actions-card{background:var(--surface);border-radius:20px;
+  overflow:hidden}
+.ss-first-title{margin-top:4px}
+.ss-action-title{display:block;font-size:16px;font-weight:400;color:var(--ink)}
+.ss-action-sub{display:block;font-size:14px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ss-action-row{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:56px;padding:12px 20px;background:transparent;border:0;
+  color:var(--ink);font-size:16px;text-align:left;cursor:pointer;
+  position:relative}
+.ss-action-row .grow{flex:1;min-width:0}
+.ss-action-row::after{content:"";position:absolute;left:20px;right:0;
+  bottom:0;height:1px;background:var(--line)}
+.ss-action-row:last-child::after{display:none}
+.ss-action-row:active{background:var(--press)}
+.ss-action-count{color:var(--muted);font-variant-numeric:tabular-nums}
+button.ss-student-row{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:66px;padding:12px 16px;background:transparent;border:0;
+  color:var(--ink);text-align:left;cursor:pointer}
+button.ss-student-row:active{background:var(--press)}
+.ss-student-row .grow{flex:1;min-width:0}
+li.ss-student-row{min-height:66px}
+@media(max-width:380px){
+  .student-lecture-date{width:60px}
+  .student-stats-name{font-size:30px}
+  .ss-hero-pct{font-size:38px}
+  .ss-hero-name{font-size:24px}
+  .ss-subj-grid{grid-template-columns:80px 1fr 54px}
+  .ss-elig-line,.ss-elig-label{
+    left:calc(20px + 80px + 12px + (100% - 40px - 80px - 24px - 54px) * var(--elig,75) / 100)}
+}
+@media print{
+  .stats-more{display:none}
+}
+
+/* --- Today block hold menu + cancel reasons --- */
+[data-context-tt],[data-subject-row]{
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
+  -webkit-tap-highlight-color:transparent}
+.today-row.pressing{background:var(--press)}
+.big-mark.hero.pressing{opacity:.82}
+.today-row.press-fade,.big-mark.hero.press-fade{transition:opacity .25s ease,background .25s ease}
+.context-menu-sub{margin:-6px 0 12px;font-size:14px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cancel-reason-chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.cancel-reason-chips .chip{min-height:40px}
+/* --- Subjects: search + spaced inset rows, one name in full --- */
+#popup-subjects .field{margin-bottom:16px}
+.subjects-hint{margin:2px 4px 12px;font-size:13px;color:var(--muted)}
+.subjects-hint[hidden]{display:none}
+#subjectList .subject-item,#archivedSubjects .subject-item{padding:0}
+.subject-open{width:100%;min-height:76px;padding:14px 16px;gap:12px}
+.subject-open.pressing{background:var(--press)}
+.subject-text{flex:1;min-width:0}
+.subject-name{font-size:17px;font-weight:600;line-height:1.3}
+.subject-meta{display:block;font-size:15px;line-height:1.35;
+  color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subject-chev{flex:none;width:12px;text-align:center;font-size:18px;
+  font-weight:600;line-height:1;color:#c7c7cc}
+@media(prefers-color-scheme:dark){.subject-chev{color:#8e8e93}}
+.subjects-section{margin:20px 4px 8px;font-size:13px;font-weight:600;
+  text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.subjects-no-results{padding:16px;color:var(--muted);font-size:15px}
+/* Slot editing inside Edit subject: grouped rows, not chips */
+.slot-rows{background:var(--surface);border-radius:12px;overflow:hidden}
+.modal .slot-rows{background:var(--surface)}
+.slot-row{display:flex;align-items:center;gap:8px;position:relative;
+  padding:0 8px 0 16px;min-height:52px}
+.slot-row::after{content:"";position:absolute;left:16px;right:0;bottom:0;
+  height:1px;background:var(--line)}
+.slot-row:last-child::after{display:none}
+.slot-row-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;
+  background:none;border:0;color:var(--ink);text-align:left;
+  padding:12px 0;font-size:16px;cursor:pointer}
+.slot-row-main:active{opacity:.55}
+.slot-day{flex:none;font-weight:600}
+.slot-range{flex:1;min-width:0;color:var(--muted);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.slot-clash{flex:none;color:var(--absent);font-size:13px;font-weight:600}
+.slot-add-row{display:flex;align-items:center;gap:10px;width:100%;
+  min-height:52px;padding:12px 16px;background:none;border:0;
+  color:var(--ink);font-size:16px;text-align:left;cursor:pointer}
+.slot-add-row:active{background:var(--press)}
+.tr-name,.tr-sub,.hero-title,.hero-sub{white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.today-row .grow{min-width:0}
+
+/* ================================================================
+   Cancelled lecture + status text + settings/subject search.
+   Status is plain secondary/semantic text everywhere in Today,
+   Past lectures and the roster — no pill, chip or badge carries
+   Marked/Cancelled/Finished/Medical. P/A/M roster badges stay:
+   they are the marking controls themselves.
+   ================================================================ */
+.status-line{margin-top:3px;font-size:13.5px;font-weight:500;
+  color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 6px;
+  line-height:1.4}
+.status-line .st-p{color:var(--present)}
+.status-line .st-a{color:var(--absent)}
+.status-line .st-m,.status-line .st-cancelled,
+.status-line .st-finished,.status-line .st-deleted{color:var(--muted)}
+.status-line .st-sep{color:var(--muted)}
+.status-line .st-num{font-weight:700;font-variant-numeric:tabular-nums}
+.check-roll{color:var(--absent);font-weight:600;font-size:12.5px}
+.snapshot-final{color:var(--muted);font-weight:500;font-size:13px}
+/* One lecture header: back | subject | ellipsis in the compact
+   bar. The in-page roster title row is gone, so the subject is
+   never printed twice; the subtitle carries instructor/date/time
+   and wraps as plain secondary text. */
+.header-back{display:none;position:absolute;left:8px;
+  top:calc(4px + env(safe-area-inset-top,0px));width:44px;height:44px;
+  align-items:center;justify-content:center;background:transparent;
+  border:0;color:var(--ink);cursor:pointer;padding:0;
+  pointer-events:auto;z-index:2}
+.header-back:active{opacity:.55}
+body.roster-open #view-mark.active .header-back{display:inline-flex}
+body.roster-open #view-mark.active .compact-title{left:56px;right:64px}
+.roster-top{display:none!important}
+.lecture-sub-btn{white-space:normal;overflow-wrap:anywhere;
+  line-height:1.4;font-size:15px;color:var(--muted);
+  padding:2px 0 4px;min-height:0}
+/* Row-classified cancelled lecture: Details, then Actions.
+   Inset grouped surfaces, hairlines, bare icons, no giant
+   stacked buttons and no empty void under them. */
+.lecture-groups{margin-top:14px}
+.lecture-group-label{font-size:13px;font-weight:600;
+  text-transform:uppercase;letter-spacing:.04em;color:var(--muted);
+  margin:20px 4px 7px}
+.lecture-group-label:first-child{margin-top:0}
+.lecture-group{background:var(--surface);border-radius:12px;
+  overflow:hidden}
+.lecture-detail-row{display:flex;align-items:center;
+  justify-content:space-between;gap:16px;min-height:50px;
+  padding:11px 16px;position:relative;font-size:16px}
+.lecture-detail-row::after,.lecture-action-row::after{
+  content:"";position:absolute;left:16px;right:0;bottom:0;
+  height:1px;background:var(--line)}
+.lecture-detail-row:last-child::after,
+.lecture-action-row:last-child::after{display:none}
+.lecture-detail-label{flex:none;color:var(--ink)}
+.lecture-detail-value{min-width:0;color:var(--muted);
+  text-align:right;overflow-wrap:anywhere}
+/* Edit-form ownership row: the directing record (subject for a
+   lecture/slot) is read-only identity, never a picker — its one
+   name in full, no chevron, no tap target. */
+.edit-owner-group{background:var(--surface);border-radius:12px;
+  overflow:hidden;margin-bottom:14px}
+.edit-owner-row{display:flex;align-items:center;gap:16px;
+  min-height:52px;padding:11px 16px;font-size:16px}
+.edit-owner-label{flex:none;color:var(--ink)}
+.edit-owner-main{flex:1;min-width:0;text-align:right}
+.edit-owner-name{display:block;font-weight:600;color:var(--ink);
+  overflow-wrap:anywhere}
+.edit-owner-sub{display:block;font-size:14px;color:var(--muted);
+  margin-top:1px;overflow-wrap:anywhere}
+.edit-owner-note{font-size:13px;color:var(--muted);
+  margin:-6px 4px 14px;line-height:1.4}
+.instructor-reset-row{display:flex;align-items:center;gap:12px;
+  min-height:44px;margin-top:2px}
+.instructor-reset-row .hint{flex:1;min-width:0;font-size:13px;
+  color:var(--muted)}
+.instructor-reset-row .link-btn{flex:none;padding-right:0;
+  text-align:right}
+/* Locked subject in the backfill sheet (Edit lecture on an
+   unmarked scheduled block): same row, no picker chevron and
+   no tap — the timetable already directed this occurrence. */
+#backfillPanel.subject-locked .bf-subject-btn{cursor:default}
+#backfillPanel.subject-locked .spb-chev{display:none}
+#backfillPanel.subject-locked .bf-subject-btn:active{opacity:1}
+.lecture-action-row{display:flex;align-items:center;gap:12px;
+  width:100%;min-height:52px;padding:11px 16px;position:relative;
+  background:transparent;border:0;color:var(--ink);font-size:16px;
+  text-align:left;cursor:pointer}
+.lecture-action-row:active{background:var(--press)}
+.lecture-action-row .ic-svg{flex:none;color:var(--muted)}
+.lecture-action-row.is-primary{font-weight:600}
+.lecture-action-row.is-primary .ic-svg{color:var(--ink)}
+.lecture-action-row.is-danger{color:var(--cancel)}
+.lecture-action-row.is-danger .ic-svg{color:var(--cancel)}
+.lecture-action-chev{flex:none;margin-left:auto;width:12px;
+  text-align:center;font-size:18px;font-weight:600;line-height:1;
+  color:#c7c7cc}
+@media(prefers-color-scheme:dark){
+  .lecture-action-chev{color:#48484a}}
+#cancelledInfo #convertHeldBtn{height:auto;min-height:52px;margin:0;
+  border-radius:0;background:transparent;color:var(--ink);
+  justify-content:flex-start;box-shadow:none}
+#cancelledInfo .cancelled-undo-btn{height:auto;min-height:52px;
+  margin:0;border-radius:0;background:transparent;
+  justify-content:flex-start;font-weight:400;font-size:16px}
+/* Scroll anchoring off everywhere the app manages scroll itself:
+   re-rendering a list must never let the WebView "keep" a node by
+   shifting the offset — that landed Subjects with its subtitle,
+   search and hint scrolled away and the subject page with its
+   title above the fold. Restoration is explicit (scroll helper). */
+main,.popup-body,.modal{overflow-anchor:none}
+/* Apple search bars (Students, Subjects, More): one visual
+   system, magnifier in the field, clear button inside right. */
+.search-wrap{position:relative}
+.search-wrap input[type=search]{width:100%;padding-right:46px}
+.search-wrap input[type=search]::-webkit-search-cancel-button,
+.search-wrap input[type=search]::-webkit-search-decoration{
+  -webkit-appearance:none;appearance:none}
+.search-clear{position:absolute;right:5px;top:50%;
+  transform:translateY(-50%);width:38px;height:38px;padding:0;
+  display:flex;align-items:center;justify-content:center;
+  background:transparent;border:0;color:var(--muted);cursor:pointer}
+.search-clear[hidden]{display:none}
+.search-clear:active{opacity:.55}
+.more-search-field{margin-bottom:16px}
+/* Status words are plain text, never pills/tags/badges: Skipped,
+   Clash, Current/Archived/Viewing, Below %, Done. Semantic colour
+   on the word only. (Functional P/A/M, chips, segmented, switch
+   and the iOS-style tab count badge are controls, not status.) */
+.plain-tag{font-size:13px;font-weight:600;color:var(--muted)}
+.plain-tag.is-red{color:var(--absent)}
+.plain-tag.is-green{color:var(--present)}
+.menu-count{align-self:center;flex:none;font-size:15px;font-weight:600;
+  color:var(--absent);font-variant-numeric:tabular-nums}
+.more-results-group{background:var(--surface);border-radius:12px;
+  overflow:hidden}
+.more-result-row{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:60px;padding:10px 16px;position:relative;
+  background:transparent;border:0;color:var(--ink);text-align:left;
+  cursor:pointer}
+.more-result-row::after{content:"";position:absolute;left:52px;
+  right:0;bottom:0;height:1px;background:var(--line)}
+.more-result-row:last-child::after{display:none}
+.more-result-row:active{background:var(--press)}
+.more-result-row .ic-svg{flex:none;color:var(--muted)}
+.more-result-main{flex:1;min-width:0}
+.more-result-label{display:block;font-size:16px;line-height:1.3;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more-result-path{display:block;font-size:13.5px;color:var(--muted);
+  line-height:1.35;margin-top:1px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.more-no-results{padding:16px;color:var(--muted);font-size:15px}
+@keyframes searchFlash{0%{background:var(--press)}
+  100%{background:transparent}}
+.search-flash{animation:searchFlash 1.4s ease-out both;
+  border-radius:12px}
+@media(prefers-reduced-motion:reduce){
+  .search-flash{animation:none;outline:2px solid var(--muted);
+    outline-offset:-2px}}
+/* Destructive confirm reads destructive. In action sheets the
+   destructive rows (Cancel lecture, Delete marking) sit in their
+   own group below the normal actions — a gap, not just a hairline,
+   so a red row is never one tap-slip from Open/Edit, and Cancel
+   (keeps a Cancelled record) reads apart from Delete marking
+   (removes the record). Same split on the cancelled-lecture page. */
+.modal .actions .btn.danger{background:var(--cancel);color:#ffffff;
+  border-color:transparent;font-weight:700}
+.sheet-actions>.btn.danger-row{color:var(--cancel)}
+.sheet-actions>.btn.danger-row .ic-svg{color:var(--cancel)}
+.sheet-actions.destructive{margin-top:10px}
+.lecture-group.destructive{margin-top:10px}
+/* Semester subtitle is plain text — never a switcher. */
+.semester-subtitle{background-image:none!important;cursor:default}
+/* Students selection: Done top-right, count in the subtitle,
+   one compact toolbar, equal Archive | Delete bottom bar. */
+.header-done{display:none;position:absolute;right:12px;
+  top:calc(4px + env(safe-area-inset-top,0px));min-width:44px;
+  height:44px;padding:0 4px;align-items:center;
+  justify-content:center;background:transparent;border:0;
+  color:var(--ink);font-size:17px;font-weight:600;cursor:pointer;
+  pointer-events:auto;z-index:2}
+.header-done:active{opacity:.55}
+body.student-selecting #view-students.active .header-done{
+  display:inline-flex}
+.student-select-tools{margin:0 0 12px}
+.student-select-tools .sst-row{flex-wrap:nowrap;gap:8px}
+.student-select-tools #studentSelectFiltered{margin-right:auto;
+  padding-left:2px;font-weight:600;color:var(--ink)}
+.student-select-tools #studentSelectClear{color:var(--muted);
+  padding-right:2px}
+#view-students.selecting{padding-bottom:104px}
+.student-select-bar{grid-template-columns:1fr 1fr;
+  bottom:calc(var(--chrome-bottom,72px) + 10px +
+    var(--bottom-pad,0px))}
+.student-select-bar button{display:flex;align-items:center;
+  justify-content:center;gap:8px;min-height:54px;padding:8px 6px;
+  white-space:nowrap;font-size:16px}
+.student-select-bar button .ic-svg{flex:none}
+.student-select-bar .ssb-delete{color:var(--cancel)}
+/* An expired Undo toast must never intercept touches: only a
+   visible action toast takes pointer events. */
+.toast{pointer-events:none}
+.toast.show.has-action{pointer-events:auto}
+
+/* ================================================================
+   OPAQUE SINGLE-PAGE NAVIGATION (device-video ghosting fix).
+   Root cause: the incoming popup page animated opacity .4 -> 1
+   (popupUp) while the page underneath it was already hidden, so
+   for ~350ms the tab page behind showed THROUGH the incoming
+   page — Subjects list layered under subject/student cards,
+   duplicate headers, doubled text. Cards then replayed a
+   riseIn opacity stagger on top of that. The same opacity-on-
+   content pattern existed in tab enter, Export/Add panes, modal
+   backdrop+sheet, picker sheet, sort menu and toast.
+
+   Law now, app-wide (tabs, popups, stats, subject, roster, Past,
+   Export, More, search, selection, modal, picker):
+   - Exactly one page paints at any frame, fully opaque, on the
+     solid grouped background. Popup pages swap instantly: the
+     outgoing page is display:none and the incoming page is
+     solid in the same frame, scroll already restored before
+     that frame paints. No crossfade, ever.
+   - The only page motion left is the tab enter: transform-only
+     16px slide, opacity pinned at 1, outgoing page already gone
+     (it slides over solid background, never over another page).
+     Rapid taps/swipes/back cancel it (cancelPageEnter).
+   - No entrance animation on page content: cards, rows and
+     lists are simply there, at full opacity, first frame.
+   - Sheets (modal/picker) are opaque and transform-only over
+     an instantly-dimmed backdrop; the backdrop itself never
+     animates opacity with the sheet inside it.
+   - Headers are one solid layer: no gradient fade material for
+     content to ghost through, compact titles step in only once
+     the large title is fully under the bar (binary, no fade),
+     so large + compact titles are never readable together.
+   - Reduced motion: every remaining slide is already off via
+     the existing reduced-motion blocks; swaps are instant.
+   ================================================================ */
+main{background:var(--bg)}
+.view.active{background:var(--bg);opacity:1}
+.view:not(.active){display:none!important}
+.popup-page[hidden]{display:none!important}
+.popup-page,.popup-page.open{
+  animation:none!important;opacity:1!important;transform:none!important;
+  background:var(--bg)}
+.view.active .card,.view.active .list-item,
+.view.active .menu-row,.view.active .student-row,
+.view.active .steps li,.view.active .suggestion,
+.popup-page.open .card,.popup-page .card,
+.roster.stagger .student-row,
+#historyList .history-group-head,#historyList .list-item,
+.view .warn-prompt,.view .all-recorded,.view .dayoff-notice,
+.change-log li,.snapshot-row{
+  animation:none!important}
+@keyframes popupUp{from{transform:none;opacity:1}to{transform:none;opacity:1}}
+@keyframes viewIn{from{transform:none;opacity:1}to{transform:none;opacity:1}}
+@keyframes riseIn{from{transform:none;opacity:1}to{transform:none;opacity:1}}
+@keyframes pageEnterNext{
+  from{transform:translate3d(16px,0,0);opacity:1}
+  to{transform:translate3d(0,0,0);opacity:1}}
+@keyframes pageEnterPrev{
+  from{transform:translate3d(-16px,0,0);opacity:1}
+  to{transform:translate3d(0,0,0);opacity:1}}
+main .view.active.page-enter-next{
+  animation:pageEnterNext 150ms cubic-bezier(.32,.72,0,1)}
+main .view.active.page-enter-prev{
+  animation:pageEnterPrev 150ms cubic-bezier(.32,.72,0,1)}
+@keyframes exportPaneNext{from{transform:translateX(24px);opacity:1}
+  to{transform:none;opacity:1}}
+@keyframes exportPanePrev{from{transform:translateX(-24px);opacity:1}
+  to{transform:none;opacity:1}}
+@keyframes addPaneNext{from{transform:translateX(20px);opacity:1}
+  to{transform:none;opacity:1}}
+@keyframes addPanePrev{from{transform:translateX(-20px);opacity:1}
+  to{transform:none;opacity:1}}
+@keyframes modalPop{from{transform:translateY(32px);opacity:1}
+  to{transform:none;opacity:1}}
+@keyframes sortMenuIn{from{transform:translateY(-4px) scale(.98);opacity:1}
+  to{transform:none;opacity:1}}
+@keyframes toastPop{from{transform:translate(-50%,16px);opacity:1}
+  to{transform:translate(-50%,0);opacity:1}}
+.modal-backdrop.open{animation:none!important}
+.toast{transition:transform .3s cubic-bezier(.32,.72,0,1)}
+#iconTip{transition:none}
+.picker-backdrop{transition:none}
+.picker-sheet{opacity:1;transition:transform .22s cubic-bezier(.32,.72,0,1)}
+.picker-backdrop.open .picker-sheet{transform:none;opacity:1}
+/* Solid single-layer headers: content is clipped by the bar,
+   never dissolved through a gradient or doubled with it. */
+.view>.topbar{background:var(--bg)}
+.view>.topbar::before{height:calc(52px + env(safe-area-inset-top,0px));
+  background:var(--bg);opacity:1}
+.compact-title{transform:none;transition:none}
+.popup-head{background:var(--bg);margin-bottom:0}
+.popup-head::before{display:none!important;content:none!important}
+.popup-body{padding-top:20px}
+#popup-past-lectures .popup-body{padding-top:8px}
+#popup-student-stats .popup-body,#popup-student-lectures .popup-body,
+#popup-subject-stats .popup-body{padding-top:8px}
+.stats-compact-title{transform:none;transition:none}
+.popup-page.stats-collapsed .stats-compact-title{
+  opacity:1;visibility:visible;transform:none;transition:none}
+/* Stats identity is never invisible or doubled: the large name
+   paints at full opacity from the first frame; the compact
+   centre title replaces it only after it has scrolled away. */
+.student-stats-name,.subject-stats-name{
+  opacity:1;visibility:visible;color:var(--ink)}
+.subject-stats-name{font-size:34px;line-height:1.12}
+/* Bars: Apple-thin 6px. 0% is track only (fill width 0, no
+   black stub to misread), 100% is a thin ink line, and the
+   no-lecture dash is light secondary text, never a thick rule. */
+.ss-bar{height:6px}
+.ss-bar i{min-width:0}
+.ss-subj-pct.is-none,.worst-pct.is-none{
+  color:var(--muted);font-weight:400}
+@media(prefers-reduced-motion:reduce){
+  main .view.active.page-enter-next,main .view.active.page-enter-prev,
+  .picker-sheet{animation:none!important;transition:none!important}
+}
+/* Semester subtitle is Today-only context (date / Semester 1).
+   Students, Subjects and More carry no semester line — the
+   header collapses to title + actions and search/hint/list move
+   up with no empty gap. The one exception is Students selection,
+   where the subtitle slot shows the contextual N selected.
+   Semester identity stays canonical in More → Semester, the
+   Export/Past selectors and the archived banner. */
+.large-header .semester-subtitle[hidden]{display:none!important;
+  height:0;min-height:0;margin:0}
+/* The reserved 118px title zone fits title + subtitle on Today;
+   without a subtitle it collapses to the title alone. */
+.large-header.subtitle-hidden{height:auto}
+/* Confirm sheets: title + exact object/count + one consequence
+   line + buttons. No training paragraphs — explanations live in
+   scoped Help, distinctions in menu labels. Buttons centered,
+   equal 52px height / 12px radius: destructive red filled,
+   primary ink filled, cancel/alternative neutral surface.
+   Action sheets (.sheet-actions icon rows) and form sheets keep
+   their grouped-row style; this class is confirm-only. */
+.modal.confirm-sheet{padding-top:22px}
+.modal.confirm-sheet h2{font-size:20px;font-weight:700;
+  margin-bottom:6px}
+.modal.confirm-sheet>p.muted{font-size:15px;line-height:1.45;
+  margin:0}
+.modal.confirm-sheet .actions{display:grid;gap:10px;
+  background:transparent;border-radius:0;overflow:visible;
+  margin-top:16px}
+.modal.confirm-sheet .actions>.btn{justify-content:center;
+  text-align:center;min-height:52px;padding:12px 16px;
+  border-radius:12px;background:var(--surface);color:var(--ink);
+  font-weight:600}
+.modal.confirm-sheet .actions>.btn::after{display:none}
+.modal.confirm-sheet .actions>.btn.primary{background:var(--primary);
+  color:var(--primary-ink);font-weight:700}
+.modal.confirm-sheet .actions>.btn.danger{background:var(--cancel);
+  color:#ffffff;font-weight:700}
+.modal.confirm-sheet .actions>.btn:disabled{opacity:.45}
+.modal.confirm-sheet .sheet-cancel{margin-top:10px;
+  border-radius:12px}
+.modal.confirm-sheet .sheet-cancel>.btn{min-height:52px;
+  border-radius:12px;justify-content:center;text-align:center;
+  font-weight:600}
+.modal.confirm-sheet .bulk-counts{margin-top:14px}
+/* Clash override is a confirm too: centered equal buttons,
+   fix-time primary, keep-both red text on neutral (not a delete). */
+.clash-warning .actions{display:grid;gap:10px;margin-top:12px;
+  background:transparent}
+.clash-warning .actions>.btn{justify-content:center;
+  text-align:center;min-height:52px;padding:12px 16px;
+  border-radius:12px;background:var(--surface);color:var(--ink);
+  font-weight:600}
+.clash-warning .actions>.btn::after{display:none}
+.clash-warning .actions>.btn.primary{background:var(--primary);
+  color:var(--primary-ink);font-weight:700}
+.clash-warning .actions>.btn.danger{background:var(--surface);
+  color:var(--cancel);font-weight:700}
+/* Toasts: compact, centered above the nav, opaque, radius 16,
+   one line. Routine autosave never toasts (Saved lives in the
+   roster counter bar); destructive = short object + Undo;
+   success = short action; error = one line + action. A new
+   toast replaces the old one — never a stack. Swipe dismisses. */
+.toast{width:fit-content;max-width:calc(100vw - 32px);
+  min-height:44px;padding:10px 16px;border-radius:16px;
+  background:#1c1c1e;color:#ffffff;opacity:0;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:0 8px 28px rgba(0,0,0,.25);font-size:15px;
+  font-weight:600;line-height:1.25;text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  touch-action:none}
+@media(prefers-color-scheme:dark){.toast{background:rgba(44,44,46,.96)}}
+.toast.show{opacity:1;pointer-events:auto}
+.toast.has-action{display:flex;align-items:center;gap:12px;
+  padding:6px 6px 6px 16px;text-align:left}
+.toast .toast-msg{min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.toast-undo{min-height:36px;padding:6px 14px;border-radius:10px;
+  background:rgba(255,255,255,.18);color:#ffffff;font-weight:700}
+.toast.is-error{color:#ffffff;box-shadow:0 8px 28px rgba(0,0,0,.25)}
+@media(prefers-reduced-motion:reduce){
+  .toast,.toast.show{transition:none;animation:none}}
+
+/* ================================================================
+   One subject name, displayed in full. A subject name is never
+   shortened or ellipsised anywhere: rows, heroes, headers,
+   pickers, bars, menus and toasts wrap and grow instead.
+   ================================================================ */
+.subject-name{display:block;white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.subject-meta{white-space:normal;overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere}
+.subject-open{align-items:flex-start}
+.subject-chev{margin-top:2px}
+.tr-name,.tr-sub,.hero-title,.hero-sub,.hero-done-title,
+.hero-done-sub{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.today-row{align-items:flex-start}
+.tr-time{flex:0 1 auto;width:auto;white-space:nowrap;
+  line-height:1.35;padding-top:2px}
+.spb-name,.spb-sub,.pick-name,.pick-sub{white-space:normal;
+  overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.pick-state.spb-state{max-width:100%;white-space:normal}
+.context-menu-sub{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.modal h2#modalTitle{overflow-wrap:anywhere}
+.modal .btn{height:auto;white-space:normal;overflow-wrap:anywhere}
+.warn-name,.warn-worst{display:block;white-space:normal;
+  overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.warn-row{align-items:flex-start}
+.ws-name{overflow-wrap:anywhere}
+.hg-label{white-space:normal;overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere}
+.history-group-head{align-items:flex-start}
+.list-item .muted.small{overflow-wrap:anywhere}
+.more-result-label,.more-result-path{white-space:normal;
+  overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.pf-value{white-space:normal;overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere;line-height:1.35}
+.picker-field{height:auto;align-items:flex-start}
+.pf-chev{margin-top:3px}
+.pick-row{align-items:flex-start}
+.pick-radio{margin-top:2px}
+.edit-owner-row{flex-wrap:wrap}
+.edit-owner-main{flex:1 1 150px}
+.ss-hero-main{flex-wrap:wrap}
+.ss-hero-name{flex:1 1 190px}
+.ss-hero-pct{margin-left:auto}
+/* Student subject bars: name in full above its bar, % beside the
+   name; the eligibility marker sits on each bar at the same %. */
+.ss-subj-grid{display:block}
+.ss-subj-row{padding:9px 0}
+.ss-subj-row:first-child{padding-top:2px}
+.ss-subj-head{display:flex;align-items:baseline;gap:12px}
+.ss-subj-name{flex:1;min-width:0;white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere;line-height:1.35}
+.ss-subj-pct{flex:none}
+.ss-bar-wrap{position:relative;margin-top:8px}
+.ss-bar-wrap::after{content:"";position:absolute;top:-3px;bottom:-3px;
+  left:calc(var(--elig,75) * 1%);width:0;
+  border-left:1.5px dashed var(--absent);opacity:.55;
+  pointer-events:none}
+.ss-elig-label{left:calc(20px + (100% - 40px) * var(--elig,75) / 100)}
+@media(max-width:380px){
+  .ss-elig-label{left:calc(20px + (100% - 40px) * var(--elig,75) / 100)}
+}
+.trend-chips{flex-wrap:wrap;overflow-x:visible;margin:0 0 14px;
+  padding:2px 0}
+.chip.trend-chip{flex:0 1 auto;max-width:100%;height:auto;
+  min-height:36px;padding-top:7px;padding-bottom:7px;
+  white-space:normal;text-align:left;border-radius:18px}
+.chip.trend-chip span{overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere;line-height:1.3}
+.student-lecture-row{align-items:flex-start}
+.student-lecture-row .title{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.ss-action-sub{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.student-stats-name,.subject-stats-name,.student-stats-subtitle{
+  overflow-wrap:anywhere}
+.batch-chip{height:auto;max-width:100%}
+.batch-chip span{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+/* Compact headers grow instead of ellipsising: the roster bar
+   and the stats popup bar wrap the one name over as many lines
+   as it needs, back label included. */
+body.roster-open .view>.topbar{height:auto;
+  min-height:calc(52px + env(safe-area-inset-top,0px))}
+body.roster-open .view>.topbar::before{height:100%}
+body.roster-open .topbar-inner{min-height:calc(52px +
+  env(safe-area-inset-top,0px))}
+body.roster-open #view-mark.active .compact-title{position:static;
+  display:block;margin:calc(env(safe-area-inset-top,0px) + 14px)
+  64px 12px 56px;white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere;line-height:1.3}
+.stats-back{max-width:42%;align-items:flex-start;text-align:left}
+.stats-back span{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere;line-height:1.3;
+  padding-top:2px}
+.stats-compact-title{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere;line-height:1.3}
+#popup-student-stats .popup-head-inner,
+#popup-student-lectures .popup-head-inner,
+#popup-subject-stats .popup-head-inner{align-items:flex-start}
+.export-counts{overflow-wrap:anywhere}
+.menu-title,.menu-sub{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.toast{white-space:normal;overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere;height:auto}
+.toast .toast-msg{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere}
+.toast-undo{flex:none}
+
+/* Parent-label headers: chevron + exact parent (may clamp to
+   two lines only when extreme, full name in aria-label), current
+   title in full and wrapping. No breadcrumbs. */
+.popup-back{width:auto;max-width:42%;height:auto;min-height:44px;
+  display:inline-flex;align-items:flex-start;gap:1px;
+  padding:8px 8px 8px 0;background:transparent;border:0;
+  color:var(--ink);font-size:16px;font-weight:400;cursor:pointer;
+  text-align:left;flex:none}
+.popup-back svg{flex:none;margin-top:1px}
+.popup-back-label{display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;
+  overflow-wrap:anywhere;line-height:1.3;padding-top:1px}
+.popup-head-inner{align-items:flex-start}
+.popup-head h2{flex:1;min-width:0;text-align:center;
+  overflow-wrap:anywhere;line-height:1.3;padding-top:9px}
+.popup-head .head-count{padding-top:11px}
+.popup-head .sort-wrap,.popup-head .head-info{flex:none}
+.stats-back{max-width:42%}
+.stats-back span{display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis}
+body.roster-open .topbar-inner{display:flex;align-items:flex-start}
+body.roster-open #view-mark.active .header-back{position:static;
+  flex:none;max-width:42%;width:auto;height:auto;min-height:44px;
+  margin:calc(env(safe-area-inset-top,0px) + 4px) 0 8px 8px;
+  padding:8px 8px 8px 0;align-items:flex-start;gap:1px;
+  font-size:16px;color:var(--ink);text-align:left}
+body.roster-open #view-mark.active .header-back svg{flex:none;
+  margin-top:1px}
+body.roster-open #view-mark.active .compact-title{flex:1;
+  min-width:0;margin:calc(env(safe-area-inset-top,0px) + 14px)
+  64px 12px 4px}
+
+/* Header actions are never dead symbols: the topbar itself is
+   pointer-events:none so content scrolls under it, therefore
+   EVERY button inside it must re-enable hit-testing (the bare
+   + was missing and silently ate taps on Students/Subjects).
+   Icons never take the tap themselves; the 44px button does. */
+.view>.topbar button{pointer-events:auto;z-index:2}
+.view>.topbar button svg,.popup-head button svg,
+.search-clear svg{pointer-events:none}
+.view>.topbar .header-add,.view>.topbar .header-done,
+.view>.topbar .help-btn,.view>.topbar .more-btn,
+.view>.topbar .header-back{min-width:44px;min-height:44px}
+.view>.topbar button:active{opacity:.55}
+.search-clear{min-width:44px;min-height:44px}
+
+/* ================================================================
+   Warnings inbox, compact slot clash, Past lectures rows.
+   Counts live in row subtitles / Today At risk only — never as a
+   floating nav or menu bubble. Section labels are ordinary
+   in-flow text on the grouped background; the only fixed/sticky
+   layers left are the main header, tab nav, toast and sheets.
+   ================================================================ */
+.nav-badge,.menu-count{display:none!important}
+.history-group-head,.student-lectures-month,.subjects-section,
+.quick-label,.pref-label,.picker-group,.lecture-group-label,
+.student-stats-section,.stats-graph-title,.subjects-hint,
+.students-hint{position:static!important;top:auto!important;
+  z-index:auto!important}
+
+/* Warnings: one compact summary line, search, then one collapsed
+   grouped row per student. Filter/sort live behind the header
+   bare icon (Apple sheet), never a full-width switcher; the
+   active filter/sort is the compact subtitle under the title.
+   The text column is minmax(0,1fr) and the % column is fixed
+   inside the row padding, so a long subject wraps instead of
+   pushing the percentage off the right edge. */
+#popup-warnings .popup-body{padding-top:12px}
+#popup-warnings .popup-head-inner{padding-left:12px;
+  padding-right:12px;gap:4px}
+#popup-warnings .popup-title-block h2{overflow-wrap:anywhere}
+.warnings-sort-btn{flex:none;width:44px;height:44px;min-width:44px;
+  min-height:44px;padding:0;border:0;background:none;box-shadow:none;
+  color:var(--ink);display:flex;align-items:center;
+  justify-content:center;cursor:pointer}
+.warnings-sort-btn[hidden]{display:none}
+.warnings-sort-btn:active{opacity:.55}
+.warnings-controls{margin-bottom:16px}
+.warnings-controls[hidden],.warnings-search-field[hidden]{display:none}
+.warnings-summary{padding:2px 4px 0}
+.warnings-summary-line{margin:0;font-size:15px;line-height:1.4;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.warnings-summary-line .is-red{color:var(--absent);font-weight:600}
+.warnings-summary-line .is-amber{color:var(--amber-ink);
+  font-weight:600}
+.warnings-summary-note{margin:2px 0 0;font-size:13.5px;
+  line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.warnings-search-field{margin:12px 0 0}
+.warn-sheet-label{margin:20px 4px 8px;font-size:15px;font-weight:600;
+  line-height:1.35;color:var(--ink)}
+.warn-sheet-label:first-of-type{margin-top:16px}
+.warn-sheet-list{max-height:none;overflow:visible}
+.roll-nowrap{white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.warn-list{display:grid;grid-template-columns:minmax(0,1fr);
+  background:var(--surface);border-radius:12px;overflow:hidden}
+.warn-item{position:relative;min-width:0;border:0;
+  content-visibility:visible}
+.warn-item::after{content:"";position:absolute;left:16px;right:0;
+  bottom:0;height:1px;background:var(--line)}
+.warn-item:last-child::after{display:none}
+.warn-row{display:grid;grid-template-columns:minmax(0,1fr) auto 12px;
+  align-items:center;column-gap:10px;width:100%;min-height:72px;
+  padding:12px 16px;background:transparent;border:0;color:var(--ink);
+  text-align:left;cursor:pointer}
+.warn-row:active{background:var(--press)}
+.warn-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.warn-main{display:block;min-width:0}
+.warn-name{display:block;font-size:16px;font-weight:600;line-height:1.3;
+  overflow-wrap:anywhere}
+.warn-roll{display:block;margin-top:1px;font-size:14px;line-height:1.35;
+  color:var(--muted);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.warn-worst{display:block;margin-top:2px;font-size:14.5px;line-height:1.35;
+  color:var(--muted);overflow-wrap:anywhere}
+.warn-more{white-space:normal}
+.warn-pct-big{min-width:64px;text-align:right;font-size:17px;
+  font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+.warn-pct-big.is-red{color:var(--absent)}
+.warn-pct-big.is-amber{color:var(--amber-ink)}
+.warn-chev{width:12px;text-align:center;font-size:18px;font-weight:600;
+  line-height:1;color:#c7c7cc;transform:none!important}
+@media(prefers-color-scheme:dark){.warn-chev{color:#48484a}}
+.warnings-empty{background:var(--surface);border-radius:12px;
+  padding:16px;color:var(--muted);font-size:15px;line-height:1.4;
+  overflow-wrap:anywhere}
+.warnings-empty strong{display:block;color:var(--ink);font-size:16px;
+  margin-bottom:3px}
+
+/* Slot clash: one compact grouped row per kept overlap. The row
+   names both subjects in full and opens Edit subject slots; the
+   override inside Edit slot is a concise confirm, not a lesson. */
+.clash-list{display:grid;grid-template-columns:minmax(0,1fr);
+  background:var(--surface);border-radius:12px;overflow:hidden;
+  margin-bottom:16px}
+.clash-item{position:relative;min-width:0;content-visibility:visible}
+.clash-item::after{content:"";position:absolute;left:16px;right:0;
+  bottom:0;height:1px;background:var(--line)}
+.clash-item:last-child::after{display:none}
+.clash-row{display:grid;grid-template-columns:minmax(0,1fr) 12px;
+  align-items:center;column-gap:10px;width:100%;min-height:64px;
+  padding:12px 16px;background:transparent;border:0;color:var(--ink);
+  text-align:left;cursor:pointer}
+.clash-row:active{background:var(--press)}
+.clash-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.clash-row-static{cursor:default}
+.clash-main{display:block;min-width:0}
+.clash-title{display:block;font-size:16px;font-weight:600;line-height:1.3;
+  overflow-wrap:anywhere}
+.clash-title .clash-word{color:var(--absent)}
+.clash-sub{display:block;margin-top:2px;font-size:14.5px;line-height:1.35;
+  color:var(--muted);overflow-wrap:anywhere}
+.clash-chev{width:12px;text-align:center;font-size:18px;font-weight:600;
+  line-height:1;color:#c7c7cc}
+@media(prefers-color-scheme:dark){.clash-chev{color:#48484a}}
+.clash-warning{padding:14px 16px;margin-bottom:14px}
+.clash-warning strong{font-size:16px;margin-bottom:4px}
+.clash-warning p{margin:0;font-size:15px;line-height:1.4;
+  overflow-wrap:anywhere}
+.clash-warning p+p{margin-top:4px}
+
+/* Past lectures: compact search + picker rows, then full-width
+   grouped lecture rows. No repeating open/undo/trash icons steal
+   the text column; tap opens, hold carries the actions. Date /
+   subject / instructor section labels scroll away in flow. */
+#popup-past-lectures .popup-body{padding-top:8px}
+.popup-title-block{flex:1;min-width:0;text-align:center}
+.popup-title-block h2{flex:none;padding-top:2px}
+.popup-title-block .head-count{display:block;margin-top:1px;
+  font-size:13px;font-weight:500;line-height:1.25;color:var(--muted);
+  font-variant-numeric:tabular-nums;white-space:normal}
+.popup-title-block .head-count:empty{display:none}
+#popup-past-lectures .popup-head-inner{padding-left:12px;
+  padding-right:12px;gap:4px}
+#popup-past-lectures .popup-back{max-width:30%}
+#popup-past-lectures .popup-title-block h2,
+#popup-past-lectures .popup-title-block .head-count{
+  overflow-wrap:normal;word-break:normal}
+.past-controls{margin-bottom:4px}
+.past-search-field{margin:0 0 12px}
+.past-picker-group{background:var(--surface);border-radius:12px;
+  overflow:hidden}
+.past-picker-group .picker-field{position:relative;min-height:52px;
+  padding:11px 16px;background:transparent;border-radius:0;
+  align-items:center}
+.past-picker-group .picker-field::after{content:"";position:absolute;
+  left:16px;right:0;bottom:0;height:1px;background:var(--line)}
+.past-picker-group .picker-field:last-child::after{display:none}
+.past-picker-group .picker-field:active{background:var(--press);opacity:1}
+.past-picker-group .pf-label{flex:none;font-size:16px;color:var(--ink)}
+.past-picker-group .pf-value{flex:1;min-width:0;text-align:right;
+  color:var(--muted);font-size:16px;line-height:1.35;
+  overflow-wrap:anywhere}
+.past-picker-group .pf-chev{margin-top:0}
+#historySemesterNote .archived-note{margin:14px 0 0}
+#historyList{min-width:0}
+.history-group-head{display:flex;align-items:flex-start;gap:12px;
+  margin:22px 4px 8px;padding:0;background:transparent;border:0;
+  font-size:13px;font-weight:600;line-height:1.35;
+  text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.history-group-head:first-child{margin-top:18px}
+.hg-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.hg-count{flex:none;font-size:13px;font-weight:600;color:var(--muted);
+  white-space:nowrap;font-variant-numeric:tabular-nums}
+.history-group-list{display:grid;grid-template-columns:minmax(0,1fr);
+  margin:0;background:var(--surface);border-radius:12px;overflow:hidden}
+#historyList .history-item{padding:0;min-width:0;
+  content-visibility:visible;contain-intrinsic-size:none}
+.history-open{display:block;width:100%;min-height:72px;padding:12px 16px;
+  background:transparent;border:0;color:var(--ink);text-align:left;
+  cursor:pointer}
+.history-open:active{background:var(--press)}
+.history-open:focus-visible{outline:2px solid var(--focus);
+  outline-offset:-2px}
+.history-main{display:block;min-width:0}
+.history-title{display:block;font-size:16px;font-weight:600;
+  line-height:1.3;overflow-wrap:anywhere}
+.history-meta{display:block;margin-top:2px;font-size:14.5px;
+  line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.history-open .status-line{margin-top:3px;font-size:14px}
+#historyEmpty{margin-top:18px}
+#historyEmpty .history-empty-actions{display:flex;flex-wrap:wrap;
+  gap:10px;justify-content:center;margin-top:14px}
+#historyEmpty .history-empty-actions .btn{flex:1 1 150px}
+@media(max-width:380px){
+  .warn-row{column-gap:8px;padding-left:14px;padding-right:14px}
+  .warn-pct-big{min-width:58px;font-size:16px}
+  .history-open{padding-left:14px;padding-right:14px}
+  .clash-row{padding-left:14px;padding-right:14px}
+}
+
+/* --- Graph reading aids + trend picker + Export batch redesign ---
+   Direct legend labels (no training paragraph), straight segments
+   between real lecture points, explicit 0-100 scale, full names
+   wrapping everywhere, one checklist (no selected chips), sticky
+   primary download. */
+.chart-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0 0;
+  font-size:13px;line-height:1.35;color:var(--muted)}
+.chart-legend .lg{display:inline-flex;align-items:center;gap:6px;
+  min-width:0;overflow-wrap:anywhere}
+.lg-line{flex:none;width:18px;height:0;border-top:2.5px solid var(--ink);
+  border-radius:2px}
+.lg-dash{flex:none;width:18px;height:0;
+  border-top:1.5px dashed var(--absent);opacity:.7}
+.lg-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.lg-dot.is-absent{background:var(--absent)}
+.lg-dot.is-medical{background:var(--muted)}
+.chart-axis-label{fill:var(--muted);font-size:10.5px;font-weight:600;
+  font-variant-numeric:tabular-nums}
+.chart-grid{stroke:var(--line);stroke-width:1}
+.ss-bars-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0 0 8px;
+  font-size:13px;color:var(--muted)}
+.ss-subj-none{font-size:13.5px!important;font-weight:500!important;
+  color:var(--muted)!important;text-align:right;max-width:46%;
+  line-height:1.35;overflow-wrap:anywhere}
+.trend-picker-row{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:56px;padding:10px 14px;margin:0 0 14px;border:0;
+  border-radius:12px;background:var(--fill);color:var(--ink);
+  text-align:left;cursor:pointer}
+.trend-picker-row:active{background:var(--press)}
+.trend-picker-main{flex:1;min-width:0}
+.trend-picker-label{display:block;font-size:13px;color:var(--muted);
+  line-height:1.3}
+.trend-picker-name{display:block;font-size:16px;font-weight:600;
+  line-height:1.35;overflow-wrap:anywhere}
+.trend-picker-chev{flex:none;color:var(--muted);font-size:20px;
+  font-weight:600;line-height:1}
+.trend-pick-list{background:var(--surface);border-radius:12px;
+  padding:2px 16px;max-height:56vh;overflow-y:auto}
+.trend-pick-row{position:relative;display:flex;align-items:center;
+  gap:12px;width:100%;min-height:56px;padding:10px 0;border:0;
+  background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.trend-pick-row::after{content:"";position:absolute;left:0;right:0;
+  bottom:0;height:1px;background:var(--line)}
+.trend-pick-row:last-child::after{display:none}
+.trend-pick-row:active{opacity:.55}
+.trend-pick-name{flex:1;min-width:0;font-size:16px;line-height:1.35;
+  overflow-wrap:anywhere}
+.trend-pick-pct{flex:none;font-size:15px;font-weight:600;
+  font-variant-numeric:tabular-nums;color:var(--muted)}
+.trend-pick-pct.is-red{color:var(--absent)}
+.trend-pick-pct.is-amber{color:var(--amber-ink)}
+.trend-pick-check{flex:none;width:24px;display:flex;
+  align-items:center;justify-content:center;color:var(--ink);
+  visibility:hidden}
+.trend-pick-row[aria-checked=true] .trend-pick-check{visibility:visible}
+.trend-pick-row[aria-checked=true] .trend-pick-name{font-weight:600}
+.insight-btn{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:52px;padding:10px 16px;border:0;background:transparent;
+  color:var(--ink);text-align:left;cursor:pointer;font-size:16px}
+.insight-btn:active{background:var(--press)}
+.insight-btn .title{flex:1;min-width:0;line-height:1.35;
+  overflow-wrap:anywhere}
+.insight-btn .insight-value{max-width:58%}
+.worst-name,.worst-roll,.carry-name,.carry-roll,
+.student-directory-row .title,.student-directory-row .muted{
+  white-space:normal;overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere}
+.cancel-reason-chips{display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cancel-reason-chips .chip{width:100%;min-height:44px;
+  white-space:normal;overflow-wrap:anywhere}
+/* Export batch: ONE grouped checklist on the card surface. No
+   selected chips, no nested grey box, no inner scroll, names wrap
+   in full with roll as subtitle, bare check trailing. */
+#popup-export .batch-tools{margin:10px 0 2px;flex-wrap:wrap}
+#popup-export .batch-tools .link-btn{min-height:40px;padding:4px 6px;
+  font-size:15px}
+#popup-export .batch-list{background:transparent;border-radius:0;
+  margin:0 0 14px;max-height:none;overflow:visible}
+#popup-export .batch-row{align-items:center;gap:12px;padding:11px 2px;
+  min-height:56px}
+#popup-export .batch-row+.batch-row{
+  box-shadow:inset 0 1px 0 var(--line)}
+#popup-export .batch-main{flex:1;min-width:0}
+#popup-export .batch-name{display:block;white-space:normal;
+  overflow:visible;text-overflow:clip;overflow-wrap:anywhere;
+  line-height:1.35;font-size:16px}
+#popup-export .batch-roll{display:block;margin-top:1px;font-size:14px;
+  color:var(--muted);overflow-wrap:anywhere}
+#popup-export .batch-check{order:2}
+.batch-files-row{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:56px;padding:10px 2px;border:0;background:transparent;
+  color:var(--ink);text-align:left;cursor:pointer;
+  box-shadow:inset 0 1px 0 var(--line)}
+.batch-files-row:active{opacity:.55}
+.batch-files-main{flex:1;min-width:0}
+.batch-files-title{display:block;font-size:16px;font-weight:600;
+  line-height:1.35;overflow-wrap:anywhere}
+.batch-files-sub{display:block;margin-top:1px;font-size:14px;
+  color:var(--muted);line-height:1.35;overflow-wrap:anywhere}
+.batch-files-chev{flex:none;color:var(--muted);font-size:20px;
+  font-weight:600;line-height:1}
+.bp-name{overflow-wrap:anywhere}
+.bp-file{display:block;font-size:12.5px;color:var(--muted);
+  overflow-wrap:anywhere;word-break:break-all;margin-top:1px}
+#popup-export .card .btn.primary.block{position:sticky;
+  bottom:max(12px,env(safe-area-inset-bottom,0px));z-index:5;
+  box-shadow:0 6px 20px rgba(0,0,0,.18)}
+#popup-export .popup-body{padding-bottom:28px}
+
+/* ================================================================
+   DESIGN-SYSTEM GEOMETRY PASS (v2.8.15-beta screenshot defects).
+   One token system, audited app-wide; this block is last and wins.
+     page inset 16 · sheet padding 16 · section gap 20
+     field height 52 radius 12 · grouped card radius 16
+     button height 50 radius 12 · sheet top radius 20
+   Radius outliers removed: stats cards 20->16, unsupported icon
+   26->20, scheduled-block/batch/trend pills ->10. Remaining
+   non-12/16/20 radii are deliberate exceptions only: floating
+   nav 20 (selected tab 14), switch pill + thumb, attendance
+   ring, P/A/M controls 12, segmented 12/10, chips 10, bare
+   icon glyphs, splash/loading bar, chart dots/bars.
+   Paired actions are ALWAYS side by side, equal width/height,
+   centred labels, Cancel/Back neutral left, primary/destructive
+   right; a third action is a full-width secondary above the
+   pair; a single action is full width. Action-sheet menus keep
+   grouped icon rows with a separate Cancel row (not a pair).
+   Label/value rows are minmax(0,1fr) + minmax(0,auto): the
+   value wraps right-aligned, the label wraps, nothing overlaps
+   or clips at 320px / 140% font.
+   ================================================================ */
+:root{
+  --inset:16px; --sheet-pad:16px; --section-gap:20px;
+  --field-h:52px; --btn-h:50px;
+  --r-field:12px; --r-btn:12px; --r-card:16px; --r-sheet:20px;
+  --radius:16px;
+}
+main{padding-left:var(--inset);padding-right:var(--inset)}
+.popup-body{padding-left:var(--inset);padding-right:var(--inset)}
+.popup-head-inner{padding-left:var(--inset);padding-right:var(--inset)}
+.large-header{padding-left:4px;padding-right:4px}
+.quick-label,.pref-label,.menu-section-label,.lecture-group-label,
+.subjects-section{margin-top:var(--section-gap)}
+.card{padding:16px;margin-bottom:14px}
+
+/* grouped surfaces: one radius */
+.card,.notice,.help-current,.clash-warning,.warn-prompt,.all-recorded,
+.dayoff-notice,.cancelled-notice,.more-options,.preview,.list,
+.menu-list,.roster,.today-stats,.today-picker,#quickLinks,.hero-done,
+.hero-dayoff,.big-mark.hero,.warn-list,.clash-list,.history-group-list,
+.warnings-summary,.warnings-empty,.past-picker-group,
+.student-form-group,.bf-group,.slot-rows,.edit-owner-group,
+.lecture-group,.sem-list,.carry-list,.trend-pick-list,.pick-list,
+.sheet-actions,.sheet-cancel,.modal .data-rows,.subject-stats-rows,
+.help-rows,.ss-card,.stats-graph-card,.student-stats-group,
+.ss-actions-card,.student-stats-export,.bulk-counts,
+.danger-zone .dz-group,.more-results-group,.student-select-bar,
+.sort-menu,.toast,.counter-bar,.suggestion,.snapshot-row,
+.change-log li,.bulk-undo-row,.sem-row,.trend-picker-row,
+.teacher-suggestion,.batch-list{border-radius:var(--r-card)}
+.ss-card,.stats-graph-card{padding:20px 16px}
+.student-stats-export{padding-left:16px;padding-right:16px}
+.ss-action-row{padding-left:16px;padding-right:16px}
+.ss-action-row::after{left:16px}
+.unsupported-icon{border-radius:20px}
+.chip,.today-chip,.pill,.bf-scheduled-block,.batch-chip,
+.chip.trend-chip{border-radius:10px}
+.segmented,#popup-export .preset-row{border-radius:12px}
+.segmented button,.segmented .seg-thumb,
+#popup-export .preset-row>.chip{border-radius:10px}
+.status-btn{border-radius:12px}
+
+/* fields: one height, one radius, one focus ring, same left edge */
+.field{margin-bottom:16px;min-width:0}
+.field label,.modal .field label,.popup-page .field label,
+.card .field label{margin-bottom:6px}
+input[type=text],input[type=email],input[type=date],input[type=time],
+input[type=password],input[type=tel],input[type=number],select,
+.picker-field,.subject-select,.teacher-suggestion{
+  min-height:var(--field-h);border-radius:var(--r-field);
+  padding:12px 14px;min-width:0;max-width:100%}
+textarea{border-radius:var(--r-field);padding:14px;min-width:0;
+  max-width:100%}
+.modal input[type=text],.modal input[type=email],.modal input[type=date],
+.modal input[type=time],.modal input[type=password],.modal input[type=tel],
+.modal input[type=number],.modal select,.modal .picker-field,
+.card input[type=text],.card input[type=email],.card input[type=date],
+.card input[type=time],.card input[type=password],.card input[type=tel],
+.card input[type=number],.card select,.card .picker-field,
+.popup-page input[type=text],.popup-page select,
+.popup-page .picker-field{
+  min-height:var(--field-h);border-radius:var(--r-field);
+  padding-top:12px;padding-bottom:12px}
+input[type=search]{min-height:44px;border-radius:var(--r-field)}
+input:focus,textarea:focus,select:focus,.picker-field:focus-visible,
+.subject-select:focus-visible{
+  outline:2px solid var(--focus);outline-offset:-2px}
+.student-form-group .field input[type=text],
+.student-form-group .picker-field,.bf-row .picker-field{
+  min-height:var(--field-h)}
+.student-form-group .field label{flex:0 1 104px;min-width:0;
+  overflow-wrap:anywhere}
+.grid2,.modal .grid2,.modal .grid2.med-range{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px}
+.grid2 .field{min-width:0}
+
+/* sheets: 16 padding, grabber centred, title on the same edge */
+.modal-backdrop,.picker-backdrop{padding:0}
+.modal,.picker-sheet{background:var(--bg);
+  border-radius:var(--r-sheet) var(--r-sheet) 0 0;
+  padding:26px var(--sheet-pad) calc(16px + var(--bottom-pad));
+  max-height:100%}
+.modal::before,.picker-grabber{top:8px;left:50%;
+  transform:translateX(-50%);width:36px;height:5px}
+.modal h2,.modal h2#modalTitle,.picker-title,.help-head h2{
+  font-size:20px;font-weight:700;line-height:1.25;
+  margin:0 0 16px;text-align:left;overflow-wrap:anywhere}
+.modal.confirm-sheet{padding-top:26px}
+.modal.confirm-sheet h2{margin-bottom:6px}
+@media(min-width:640px){
+  .modal-backdrop,.picker-backdrop{align-items:center;padding:20px}
+  .modal,.picker-sheet{border-radius:var(--r-sheet);
+    padding-bottom:20px}
+}
+@media(max-width:919px){
+  html.embedded .modal-backdrop,html.embedded .picker-backdrop{
+    padding:10px 10px calc(10px + var(--bottom-pad) + 96px)}
+  html.embedded .modal,html.embedded .picker-sheet{
+    border-radius:var(--r-sheet);padding-bottom:16px}
+}
+
+/* paired actions: side by side, equal, centred, sticky bar */
+.modal .actions,.clash-warning .actions,.warn-prompt .wp-actions,
+.card .btn-grid,.undo-row,.picker-actions,#backfillPanel .bf-actions{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;background:transparent;border-radius:0;overflow:visible}
+.modal .actions{margin-top:20px}
+.modal .actions:last-child,.modal .actions.sticky-actions,
+.picker-actions:last-child,#backfillPanel .bf-actions{
+  position:sticky;bottom:calc(16px + var(--bottom-pad));z-index:4;
+  margin-left:calc(-1 * var(--sheet-pad));
+  margin-right:calc(-1 * var(--sheet-pad));
+  padding:12px var(--sheet-pad) 0;background:var(--bg);
+  box-shadow:0 calc(16px + var(--bottom-pad)) 0 var(--bg)}
+#backfillPanel .bf-actions{margin-top:20px}
+.clash-warning .actions{margin-top:12px}
+.card .btn-grid{margin-top:12px}
+.undo-row{margin-top:12px}
+.modal .actions>.btn,.clash-warning .actions>.btn,
+.warn-prompt .wp-actions>.btn,.card .btn-grid>.btn,
+.undo-row>.btn,.picker-actions>.picker-btn,
+#backfillPanel .bf-actions>.btn{
+  display:flex;width:100%;min-width:0;height:auto;
+  min-height:var(--btn-h);max-height:none;margin:0;
+  padding:10px 12px;border:0;border-bottom:0;
+  border-radius:var(--r-btn);background:var(--surface);
+  color:var(--ink);font-size:16px;font-weight:600;
+  align-items:center;justify-content:center;text-align:center;
+  gap:8px;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.modal .actions>.btn::after,.clash-warning .actions>.btn::after,
+.card .btn-grid>.btn::after{display:none}
+.modal .actions>.btn:active,.clash-warning .actions>.btn:active,
+.card .btn-grid>.btn:active,.undo-row>.btn:active,
+.picker-actions>.picker-btn:active{background:var(--press)}
+/* inside a card the card is the surface: neutral = fill */
+.card .btn-grid>.btn,.clash-warning .actions>.btn,
+.undo-row>.btn{background:var(--fill)}
+.modal .actions>.btn.primary,.card .btn-grid>.btn.primary,
+.picker-actions>.picker-btn.is-primary,
+#backfillPanel .bf-actions>.btn.primary{
+  background:var(--primary);color:var(--primary-ink);font-weight:700}
+.modal .actions>.btn.danger,.card .btn-grid>.btn.danger{
+  background:var(--cancel);color:#ffffff;font-weight:700}
+.clash-warning .actions>.btn.danger{background:var(--fill);
+  color:var(--cancel);font-weight:700}
+.modal .actions>.btn.cancel,.card .btn-grid>.btn.cancel{
+  background:var(--surface);color:var(--ink)}
+.card .btn-grid>.btn.cancel{background:var(--fill)}
+.modal .actions>.btn:disabled,.card .btn-grid>.btn:disabled{
+  opacity:.45}
+/* single action full width; third action full width above pair;
+   a hidden partner leaves the visible one full width */
+.modal .actions>.btn:only-child,.card .btn-grid>.btn:only-child,
+.undo-row>.btn:only-child,.picker-actions>.picker-btn:only-child,
+.modal .actions.is-single>.btn{grid-column:1/-1}
+.modal .actions.is-triple>.btn:first-child,
+#backfillPanel .bf-actions.is-triple>.btn:first-child,
+.picker-actions>.picker-btn:first-child:nth-last-child(3),
+.card .btn-grid>.btn:last-child:nth-child(odd):not(:only-child){
+  grid-column:1/-1}
+#backfillPanel .bf-actions>.btn.bf-cancelled{background:var(--surface);
+  color:var(--cancel);font-weight:600}
+.modal .actions>.btn[hidden]:first-child:nth-last-child(2)+.btn{
+  grid-column:1/-1}
+/* Flex, not grid, for sheet pairs: equal flex-basis columns,
+   stretch heights, a full-width secondary wraps above the pair.
+   (Grid placement with a hidden third button stacked the
+   Add-students pair full width on device geometry.) */
+.modal .actions,.modal.confirm-sheet .actions,
+#backfillPanel .bf-actions,.picker-actions{
+  display:flex;flex-wrap:wrap;align-items:stretch}
+.modal .actions>.btn,#backfillPanel .bf-actions>.btn,
+.picker-actions>.picker-btn{flex:1 1 0;width:auto}
+.modal .actions.is-triple>.btn:first-child,
+#backfillPanel .bf-actions.is-triple>.btn:first-child,
+.picker-actions>.picker-btn:first-child:nth-last-child(3){
+  flex:1 1 100%}
+.modal.add-students-sheet .actions,
+.modal.semester-sheet .actions{background:transparent;
+  overflow:visible;margin-top:20px}
+.modal.add-students-sheet .actions>.btn,
+.modal.semester-sheet .actions>.btn{
+  height:auto;min-height:var(--btn-h);max-height:none;
+  padding:10px 12px;margin-bottom:0;border-radius:var(--r-btn);
+  justify-content:center;text-align:center}
+.modal.add-students-sheet .actions>.btn.soft{background:var(--surface);
+  color:var(--ink);margin-bottom:0}
+.modal.add-students-sheet .btn.block{height:auto;
+  min-height:var(--btn-h);max-height:none;border-radius:var(--r-btn);
+  justify-content:center;text-align:center}
+.modal.confirm-sheet .actions{display:flex;flex-wrap:wrap;
+  align-items:stretch;gap:12px;margin-top:20px}
+.modal.confirm-sheet .actions>.btn{min-height:var(--btn-h);
+  padding:10px 12px;border-radius:var(--r-btn)}
+/* action-sheet menus: grouped rows, separate Cancel, same height */
+.sheet-actions>.btn{min-height:52px;padding:12px 16px;
+  border-radius:0;justify-content:flex-start;text-align:left}
+.sheet-cancel{margin-top:12px;overflow:hidden}
+.sheet-cancel>.btn,.modal.confirm-sheet .sheet-cancel>.btn,
+.modal.add-students-sheet .sheet-cancel>.btn,
+.modal.semester-sheet .sheet-cancel>.btn{
+  display:flex;width:100%;height:auto;min-height:52px;max-height:none;
+  padding:12px 16px;border-radius:0;background:transparent;
+  color:var(--ink);font-weight:600;justify-content:center;
+  align-items:center;text-align:center}
+.pick-cancel-btn{width:100%;height:auto;min-height:var(--btn-h);
+  max-height:none;margin-top:12px;padding:12px 16px;
+  background:var(--surface);border-radius:var(--r-btn);
+  font-weight:600;text-align:center}
+/* single primary CTAs stay full width, same geometry */
+.btn.block,.card .btn.block,.modal .btn.block{
+  min-height:var(--btn-h);border-radius:var(--r-btn);
+  padding:12px 16px;justify-content:center;text-align:center}
+#popup-export .card .btn.primary.block{
+  bottom:calc(16px + var(--bottom-pad))}
+.student-select-bar button{min-height:var(--btn-h)}
+.pref-actions{gap:12px}
+.pref-actions .btn.block{min-height:var(--btn-h);
+  border-radius:var(--r-btn);padding-left:16px}
+
+/* label/value rows: never overlap, value wraps right */
+.stat-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);
+  align-items:center;column-gap:12px;min-height:48px;
+  padding:10px 0;font-size:15px}
+.stat-row .sr-label{min-width:0;white-space:normal;
+  overflow-wrap:anywhere;color:var(--muted);line-height:1.35}
+.stat-row strong,.stat-row .sr-value{min-width:0;max-width:100%;
+  text-align:right;white-space:normal;overflow-wrap:anywhere;
+  line-height:1.35;font-weight:600;
+  font-variant-numeric:tabular-nums}
+.stat-row .sr-chev{grid-column:2;justify-self:end}
+button.stat-row{grid-template-columns:minmax(0,1fr) minmax(0,auto) 12px}
+button.stat-row .sr-chev{grid-column:3}
+/* Below and warning stack as two right-aligned lines, each with
+   its noun ("Below: 45 students"), wrapping inside the value
+   column at 320px / 140% font so the label keeps its column
+   and nothing can overlap. */
+button.stat-row.sr-warnings{
+  grid-template-columns:minmax(0,auto) minmax(0,1fr) 12px}
+.sr-below{display:block;color:var(--absent);white-space:normal;
+  overflow-wrap:anywhere}
+.sr-warn{display:block;color:var(--amber-ink);white-space:normal;
+  overflow-wrap:anywhere}
+.sr-sep{display:none}
+.data-row,button.data-row{display:flex;align-items:center;gap:12px;
+  min-height:52px;padding:10px 2px}
+.data-row .dr-label{flex:1 1 auto;min-width:0;
+  overflow-wrap:anywhere;line-height:1.35}
+.data-row .dr-value{flex:0 1 auto;min-width:0;max-width:55%;
+  text-align:right;white-space:normal;overflow-wrap:anywhere;
+  line-height:1.35}
+.lecture-detail-row,.edit-owner-row{display:flex;flex-wrap:wrap;
+  align-items:center;gap:4px 16px;min-height:52px;
+  padding:11px 16px}
+.lecture-detail-label,.edit-owner-label{flex:0 1 auto;min-width:0;
+  overflow-wrap:anywhere}
+.lecture-detail-value,.edit-owner-main{flex:1 1 140px;min-width:0;
+  text-align:right;overflow-wrap:anywhere}
+.insight-row,.insight-btn{display:flex;align-items:center;gap:12px}
+.insight-row .title,.insight-btn .title{flex:1;min-width:0;
+  overflow-wrap:anywhere}
+.insight-value{flex:0 1 auto;min-width:0;max-width:55%;
+  text-align:right;overflow-wrap:anywhere}
+/* Risk insights: the count lives in the row label only
+   ("Below 75% · 7 subjects") — never before the subject name,
+   where it read as part of the subject ("7 · Programming…").
+   A small Worst caption sits above the subject, which wraps
+   left-aligned in full; only the count and % carry the
+   semantic colour. */
+.insight-btn.insight-risk-btn{display:grid;
+  grid-template-columns:minmax(0,1fr) 12px;align-items:center;
+  column-gap:12px;padding-top:12px;padding-bottom:12px}
+.insight-risk-main{display:block;min-width:0}
+.insight-risk-label{display:block;font-size:16px;line-height:1.35;
+  overflow-wrap:anywhere}
+.insight-risk-count{font-weight:600;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.insight-risk-count.is-red,.insight-risk-pct.is-red{
+  color:var(--absent)}
+.insight-risk-count.is-amber,.insight-risk-pct.is-amber{
+  color:var(--amber-ink)}
+.insight-risk-caption{display:block;margin-top:7px;font-size:13px;
+  line-height:1.3;color:var(--muted)}
+.insight-risk-subject{display:block;margin-top:1px;font-size:15px;
+  line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.insight-risk-pct{font-weight:600;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.insight-none{color:var(--muted);font-weight:500}
+
+.pref-row{display:flex;align-items:center;gap:12px;min-height:52px}
+.pref-text{flex:1;min-width:0}
+.pref-title,.pref-sub{overflow-wrap:anywhere;line-height:1.35}
+.pref-row .stepper,.pref-row input{flex:none;max-width:46%}
+.bulk-counts .bc-row,.batch-preview-row{display:flex;
+  justify-content:space-between;gap:16px}
+.bulk-counts .bc-row>*:first-child,.bp-name{flex:1;min-width:0;
+  overflow-wrap:anywhere}
+.bp-stats{flex:0 1 auto;min-width:0;text-align:right;
+  overflow-wrap:anywhere}
+.ss-hero-main{display:flex;flex-wrap:wrap;align-items:baseline;
+  gap:4px 16px}
+.ss-hero-name{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+.ss-hero-pct{flex:none;margin-left:auto}
+.past-picker-group .picker-field{display:flex;align-items:center;
+  gap:12px;min-height:52px;padding:11px 16px}
+.past-picker-group .pf-label{flex:none}
+.past-picker-group .pf-value{flex:1;min-width:0;text-align:right;
+  overflow-wrap:anywhere}
+.bf-row{display:flex;align-items:center;gap:12px;min-height:52px}
+.bf-label{flex:0 0 78px;min-width:0;overflow-wrap:normal}
+.bf-row .picker-field,.bf-row .bf-subject-btn{flex:1;min-width:0}
+.menu-row{display:flex;align-items:center;gap:12px;min-height:56px;
+  padding:10px 16px}
+.menu-row .grow{flex:1;min-width:0}
+.menu-title,.menu-sub{white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere;line-height:1.35}
+

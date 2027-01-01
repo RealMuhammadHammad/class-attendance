@@ -4,13 +4,14 @@
 
 <h1 align="center">Class Attendance</h1>
 
-<p align="center"><strong>Mark. See. Export. Defend the record.</strong></p>
+<p align="center"><strong>Mark. Export. Defend the record.</strong></p>
 
 Class Attendance is an Android app for a class representative who marks lecture attendance, needs to view the record later, and must produce instructor-ready Excel sheets.
 
 Everyone starts **Present**. Tap only the absentees.
 
-> **Status: v2.9.9-beta, first public beta.**  
+> **Status: v3.0.1 — first stable release.**  
+> Stable-only from here: no beta channel. v2.9.9-beta was the public beta.
 > Android 8 or newer recommended. Android 5–7 is best-effort.
 
 Class Attendance is an independent maker project. It is not an official university app and carries no university name, logo or endorsement.
@@ -33,13 +34,15 @@ Class Attendance is built around that whole workflow, not just the tap.
 - **Backup and restore** — `.cabackup` files, share app + backup to another phone, and daily automatic backup to a folder you choose, keeping the latest 7 automatic backups. Manual backups are never deleted.
 - **Multiple semesters** — archived semesters stay read-only and exportable; students carry forward with a checklist.
 - **Atelligance** — *Knows what your attendance means next.* The app's deterministic smart logic for lecture blocks, duplicate protection, warnings, eligibility and calendar forecast. Explainable maths, never AI.
+- **Stable updates** — daily background GitHub checks (including while the app is closed), notification + Today banner + More dot, Wi-Fi auto-download, mobile-data ask, verified backup before install, and Android's own install confirmation. Normal alerts can be turned off; crucial safety updates still check in the background.
 
 ## Privacy
 
 - No account, ads, analytics or tracking
 - Records stay on the phone
 - Marking, viewing and Excel export work without internet
-- v2.9.9-beta asks for **zero Android permissions**
+- Internet is used only by the native updater to check GitHub for stable releases and download the verified update file. The WebView itself cannot network, and no student names, rolls, subjects, teachers or records are sent for update checks
+- Exactly five Android permissions, all for the updater: INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and REQUEST_INSTALL_PACKAGES. No storage, contacts, location or other permissions
 - Android cloud backup and device-to-device transfer do not copy records off the phone
 - Data leaves only when you export Excel or save/share a backup
 - A `.cabackup` file contains names, rolls and marks in plain form. It is **not encryption**. Keep it private, and keep an off-phone copy.
@@ -49,11 +52,11 @@ See [Privacy](docs/PRIVACY.md) and [Terms](docs/TERMS.md). The same trust pages 
 
 ## Install
 
-Download `Class-Attendance-v2.9.9-beta.apk` from the [latest release](https://github.com/RealMuhammadHammad/class-attendance/releases), verify the SHA-256 published with the release, allow installs from your browser or Files app when Android asks, and install.
+Download `Class-Attendance-v3.0.1.apk` from the [latest release](https://github.com/RealMuhammadHammad/class-attendance/releases), verify the SHA-256 published with the release, allow installs from your browser or Files app when Android asks, and install.
 
 Updating: save a `.cabackup` first, then install the new APK **over** the old one. Never uninstall first, or records are deleted.
 
-There is no in-app updater in this beta. One later manual update will unlock in-app updates.
+v2.9.9-beta has no updater, so install v3.0.1 manually once over it. After that, stable updates arrive in More → Updates. Normal updates offer Later only (reminder in 3 days, no skip) and normal alerts can be turned off; crucial safety updates still check in the background, cannot be skipped, remind daily and keep their banner until installed — but marking, viewing, backup and export are never blocked. Before any update installs, a fresh backup is saved to your chosen folder (or Downloads if none is chosen) and read back verified — a failed verified backup blocks install.
 
 See [Install guide](docs/INSTALL.md).
 
@@ -62,6 +65,8 @@ See [Install guide](docs/INSTALL.md).
 Honest framing: I did not write this app line by line. I directed AI-assisted development — specifying the workflow from real class use, hunting defects on a real phone, rejecting bloat, and making the product calls — with automated checks and external reviews testing the result.
 
 The directing, testing and decisions are mine. Pretending otherwise would be false, and so would pretending the tooling did the judgment.
+
+The journey in numbers: built 20–27 December 2026, 8 calendar days and 70+ hours of directing and phone testing, across 97 builds and 30+ major features. More than 270 defects were documented and hunted along the way, one full automatic check run now covers about 1,300 checks, and strict external QA rounds returned NO-GO verdicts whose findings were fixed and retested before stable. The public beta reached 50 downloads on its first day, 27 December 2026 — downloads, not active users. Six more features are planned after stable, only if the core earns them.
 
 Atelligance is not AI and is never marketed as AI. It is deterministic logic: the kind software engineers wrote before AI, by mind.
 
@@ -72,7 +77,7 @@ No Gradle, no AndroidX: plain Java + WebView, built with `aapt2`, `javac`, `d8`,
 Requirements: JDK 17, Android SDK platform 34, build-tools 34.0.0, Node.js 24 for QA.
 
 ```sh
-cd qa && npm install && npm test && npm run final && cd ..
+cd qa && npm install && npm test && npm run final && npm run viewer && npm run updater && cd ..
 bash build.sh
 ```
 
@@ -80,16 +85,14 @@ This builds an unsigned APK in `dist/`. Signing is optional and local through en
 
 ## Roadmap
 
-Not in v2.9.9-beta:
+Not in v3.0.1:
 
-- Opt-in in-app updater
-- First-start agreement and choices screen
 - Theme switcher
-- Manual anonymous usage snapshot, only when the user chooses to send it
-- Notifications controlled by type
+- Anonymous usage counts (not built in this release)
+- Notifications controlled by type, apart from update alerts
 - Student and teacher companion experiences, slowly and only if the core earns it
 
-Core marking, viewing and export will keep working without internet. Internet will be used only for user-chosen updates or user-chosen anonymous usage reporting.
+Core marking, viewing and export keep working without internet. Internet is used only for stable update checks/downloads from GitHub.
 
 ## License
 

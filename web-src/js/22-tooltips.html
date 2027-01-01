@@ -1,0 +1,71 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* Icon tooltips: tap a status icon, or long-press / hover any icon,
+   for label + one-line info. Tap elsewhere / Escape dismisses.
+   A long-press suppresses the button's click so info never triggers
+   the action by accident. */
+(function(){
+  var tip=document.getElementById('iconTip');
+  /* Defect 146: no black tooltip slabs on phone. Meaning lives
+     in row label/subtitle/footer; hover tips stay desktop-only. */
+  if(window.matchMedia&&window.matchMedia('(hover:none)').matches) return;
+  var timer=null,suppressClick=false,shownFor=null;
+  function show(el){
+    var parts=(el.getAttribute('data-tip')||'').split('|');
+    if(!parts[0]) return;
+    tip.innerHTML='<span class="tip-label"></span>'+(parts[1]?'<span class="tip-info"></span>':'');
+    tip.querySelector('.tip-label').textContent=parts[0];
+    if(parts[1]) tip.querySelector('.tip-info').textContent=parts[1];
+    tip.hidden=false;
+    var r=el.getBoundingClientRect();
+    tip.style.left='0px'; tip.style.top='0px';
+    var tw=tip.offsetWidth,th=tip.offsetHeight;
+    var x=Math.max(8,Math.min(window.innerWidth-tw-8,r.left+r.width/2-tw/2));
+    var y=r.top-th-10;
+    if(y<8) y=r.bottom+10;
+    tip.style.left=x+'px'; tip.style.top=y+'px';
+    requestAnimationFrame(function(){ tip.classList.add('show'); });
+    shownFor=el;
+  }
+  function hide(){ tip.classList.remove('show'); tip.hidden=true; shownFor=null; }
+  var downX=0,downY=0;
+  document.addEventListener('pointerdown',function(e){
+    var el=e.target.closest?e.target.closest('[data-tip]'):null;
+    if(!el){ hide(); return; }
+    clearTimeout(timer);
+    downX=e.clientX; downY=e.clientY;
+    timer=setTimeout(function(){ suppressClick=true; show(el); },450);
+  },true);
+  /* Movement = scroll/swipe intent: a slow tab swipe starting on an
+     icon button must not pop its tooltip mid-swipe (or arm the click
+     suppression) — only a stationary hold counts as long-press. */
+  document.addEventListener('pointermove',function(e){
+    if(timer&&(Math.abs(e.clientX-downX)>10||Math.abs(e.clientY-downY)>10)){
+      clearTimeout(timer); timer=null;
+    }
+  },true);
+  ['pointerup','pointercancel'].forEach(function(ev){
+    document.addEventListener(ev,function(){ clearTimeout(timer); },true);
+  });
+  document.addEventListener('click',function(e){
+    var el=e.target.closest?e.target.closest('[data-tip]'):null;
+    if(suppressClick){ suppressClick=false; e.preventDefault(); e.stopPropagation(); return; }
+    if(!el){ hide(); return; }
+    /* Status icons (not buttons/links) show info on tap. */
+    if(!el.closest('button,a,summary,select,input')){ show(el); }
+    else if(shownFor&&shownFor!==el) hide();
+  },true);
+  document.addEventListener('mouseover',function(e){
+    if(e.pointerType&&e.pointerType!=='mouse') return;
+    var el=e.target.closest?e.target.closest('[data-tip]'):null;
+    if(el&&window.matchMedia('(hover:hover)').matches) show(el);
+  });
+  document.addEventListener('mouseout',function(e){
+    var el=e.target.closest?e.target.closest('[data-tip]'):null;
+    if(el&&shownFor===el&&!(e.relatedTarget&&el.contains(e.relatedTarget))) hide();
+  });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') hide(); });
+  window.addEventListener('scroll',hide,true);
+})();
+</script>

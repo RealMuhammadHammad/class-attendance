@@ -1,0 +1,1081 @@
+function resetPinAfterRecovery(onDone,legacyMatched,onCancel){
+  openModal('<h2 id="modalTitle">Set a new edit PIN</h2>'+
+    '<p class="muted" style="margin-bottom:14px">Answer accepted. Old PIN stops working.</p>'+
+    '<div class="field"><label for="resetPinNew">New edit PIN</label>'+
+    '<input type="password" id="resetPinNew" inputmode="numeric" maxlength="6" autocomplete="off"></div>'+
+    '<div class="field"><label for="resetPinConfirm">Repeat new edit PIN</label>'+
+    '<input type="password" id="resetPinConfirm" inputmode="numeric" maxlength="6" autocomplete="off"></div>'+
+    '<p class="small" id="resetPinError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="resetPinCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="resetPinSave">Set PIN</button></div>');
+  markConfirmSheet(); $('modalBox').classList.add('pin-sheet');
+  (function(){var save=$('resetPinSave');function sync(){save.disabled=!(/^\d{4,6}$/.test($('resetPinNew').value)&&$('resetPinNew').value===$('resetPinConfirm').value);}$('modalBox').querySelectorAll('input').forEach(function(i){i.addEventListener('input',sync);});sync();})();
+  $('resetPinCancel').onclick=function(){
+    closeModal(); if(onCancel) onCancel();
+  };
+  $('resetPinSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var err=function(m){ haptic('error'); $('resetPinError').textContent=m; };
+    var pin=$('resetPinNew').value;
+    if(!/^\d{4,6}$/.test(pin)){ err('PIN must be 4–6 digits.'); return; }
+    if(pin!==$('resetPinConfirm').value){
+      err('The two PINs do not match.'); return;
+    }
+    var stateSnap=snapshotStateJson();
+    var salt=uid();
+    hashPin(pin,salt).then(function(h){
+      var set=state.settings;
+      set.pinHash=h; set.pinSalt=salt;
+      set.editPinNoticeSeen=true; set.editPinNoticePending=false;
+      set.lockFails=0; set.lockUntil=0;
+      set.pinRecoveryFails=0; set.pinRecoveryUntil=0;
+      auditEntry({kind:'pin-reset',via:'recovery',
+        detail:'Edit PIN reset via recovery question'});
+      if(commitOrRollback(stateSnap)===false){
+        err('Saving could not be completed — the PIN is unchanged. See the warning at the top, then try again.');
+        return;
+      }
+      grantEditUnlock();
+      renderPinControls();
+      toast('Edit PIN reset');
+      reviewRecoveryQuestion(onDone,legacyMatched);
+    });
+  };
+  setTimeout(function(){ var i=$('resetPinNew'); if(i) i.focus(); },60);
+}
+/* Straight after a reset, offer to review the questions while they
+   are front of mind — keep them, or swap in fresh ones. */
+function reviewRecoveryQuestion(onDone,legacyMatched){
+  var done=false;
+  var finish=function(){
+    if(done) return; done=true;
+    if(onDone) onDone();
+  };
+  if(legacyMatched&&isLegacyPinRecovery()){
+    var set=state.settings;
+    openModal('<h2 id="modalTitle">Choose your recovery question</h2>'+
+      '<p class="muted" style="margin-bottom:14px">Keep one question. '+
+      'The other answer is deleted.</p>'+
+      '<div class="sheet-actions">'+
+      [1,2].map(function(n){
+        var q=n===1?set.pinRecoveryQ1:set.pinRecoveryQ2;
+        return '<button class="btn" type="button" data-keep-question="'+n+
+          '">'+icon(n===legacyMatched?'check':'help')+' Keep: '+esc(q)+
+          '</button>';
+      }).join('')+'</div>');
+    document.querySelectorAll('[data-keep-question]').forEach(function(b){
+      b.addEventListener('click',function(){
+        var stateSnap=snapshotStateJson();
+        keepLegacyRecoveryQuestion(+b.dataset.keepQuestion);
+        auditEntry({kind:'pin-reset',via:'recovery',
+          detail:'Recovery question kept — one question only'});
+        if(commitOrRollback(stateSnap)===false){
+          toast('Not saved — choose again','error');
+          closeModal(); finish(); return;
+        }
+        renderPinControls();
+        closeModal();
+        toast('Recovery question saved');
+        finish();
+      });
+    });
+    return;
+  }
+  openModal('<h2 id="modalTitle">Review recovery question</h2>'+
+    '<p class="muted" style="margin-bottom:14px">Your question:<br><strong>'+
+    esc(state.settings.pinRecoveryQuestion)+'</strong></p>'+
+    '<div class="actions"><button class="btn" type="button" id="reviewKeep">Keep question</button>'+
+    '<button class="btn primary" type="button" id="reviewChange">Change question</button></div>');
+  markConfirmSheet();
+  $('reviewKeep').onclick=function(){ closeModal(); finish(); };
+  $('reviewChange').onclick=function(){
+    recoveryQuestionModal({skipCurrent:true,
+      cancelLabel:'Keep current question',onDone:finish});
+  };
+}
+function pinModal(mode,onSuccess,draft,onCancel){
+  draft=draft||{};
+  if(recoveryLocked('changed')) return;
+  var titles={set:'Set an edit PIN',change:'Change edit PIN',remove:'Remove edit PIN'};
+  var needsCurrent=mode!=='set';
+  var needsNewPin=mode==='set'||mode==='change';
+  openModal('<h2 id="modalTitle">'+titles[mode]+'</h2>'+
+    '<p class="muted" style="margin-bottom:14px">'+
+    (mode==='set'
+      ? '4–6 digits + one recovery question.'
+      : mode==='remove'
+      ? 'Current PIN. Recovery question removed too.'
+      : 'Current PIN, then new PIN + recovery question.')+'</p>'+
+    (needsCurrent?'<div class="field"><label for="pinCurrent">Current edit PIN</label><input type="password" id="pinCurrent" inputmode="numeric" maxlength="6" autocomplete="off" value="'+esc(draft.current||'')+'"></div>':'')+
+    (needsNewPin?'<div class="field"><label for="pinNew">New edit PIN</label><input type="password" id="pinNew" inputmode="numeric" maxlength="6" autocomplete="off" value="'+esc(draft.newPin||'')+'"></div>'+
+    '<div class="field"><label for="pinConfirm">Repeat new edit PIN</label><input type="password" id="pinConfirm" inputmode="numeric" maxlength="6" autocomplete="off" value="'+esc(draft.confirmPin||'')+'"></div>'+
+    recoveryFieldsHTML(state.settings.pinRecoveryQuestion,draft):'')+
+    '<p class="small" id="pinError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    (needsCurrent?'<div style="margin:-4px 0 6px"><button class="link-btn" type="button" id="pinForgot">Forgot PIN?</button></div>':'')+
+    '<div class="actions"><button class="btn" type="button" id="pinCancel">Cancel</button>'+
+    '<button class="btn '+(mode==='remove'?'danger':'primary')+'" type="button" id="pinSave">'+titles[mode]+'</button></div>');
+  markConfirmSheet(); $('modalBox').classList.add('pin-sheet');
+  $('pinCancel').onclick=function(){
+    closeModal(); if(onCancel) onCancel();
+  };
+  if(needsNewPin) bindRecoveryQuestionPicker(function(){
+    var d=captureRecoveryDraft();
+    d.current=$('pinCurrent')?$('pinCurrent').value:'';
+    d.newPin=$('pinNew')?$('pinNew').value:'';
+    d.confirmPin=$('pinConfirm')?$('pinConfirm').value:'';
+    return d;
+  },function(d){ pinModal(mode,onSuccess,d,onCancel); });
+  var forgot=$('pinForgot');
+  if(forgot) forgot.onclick=function(){
+    forgotPinModal(function(){
+      if(onSuccess) onSuccess();
+    },onCancel);
+  };
+  /* Same throttle as the edit prompt: guessing the current PIN here
+     (to change/remove it) must not be a faster way around the wall. */
+  if(needsCurrent&&lockWaitSeconds()>0)
+    startThrottleCountdown('pinError',['pinSave']);
+  (function(){
+    var save=$('pinSave');
+    function valid(){
+      if(mode==='remove') return /^\d{4,6}$/.test($('pinCurrent').value);
+      if(needsCurrent&&!/^\d{4,6}$/.test($('pinCurrent').value)) return false;
+      var pin=$('pinNew').value;
+      if(!/^\d{4,6}$/.test(pin)||pin!==$('pinConfirm').value) return false;
+      var q=$('recQuestionValue').value;
+      if(!q) return false;
+      if(q==='__custom__'&&!$('recQuestionCustom').value.trim()) return false;
+      var a=normalizeRecoveryAnswer($('recAnswer').value);
+      return a.length>=3&&a===normalizeRecoveryAnswer($('recAnswer2').value);
+    }
+    function sync(){ if(lockWaitSeconds()<=0) save.disabled=!valid(); }
+    $('modalBox').querySelectorAll('input').forEach(function(i){
+      i.addEventListener('input',sync); });
+    sync();
+  })();
+  $('pinSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    if(needsCurrent&&lockWaitSeconds()>0){
+      startThrottleCountdown('pinError',['pinSave']); return;
+    }
+    var err=function(m){ haptic('error'); $('pinError').textContent=m; };
+    var pin=needsNewPin?$('pinNew').value:'';
+    var rec=null;
+    if(needsNewPin){
+      if(!/^\d{4,6}$/.test(pin)){ err('PIN must be 4–6 digits.'); return; }
+      if(pin!==$('pinConfirm').value){ err('The two PINs do not match.'); return; }
+      rec=readRecoveryFields(err);
+      if(!rec) return;
+    }
+    var verifyCurrent=!needsCurrent
+      ? Promise.resolve(true)
+      : verifyPinValue($('pinCurrent').value);
+    verifyCurrent.then(function(ok){
+      if(!ok){
+        recordLockFailure();
+        var cur=$('pinCurrent'); if(cur) cur.value='';
+        if(lockWaitSeconds()>0) startThrottleCountdown('pinError',['pinSave']);
+        else err('Current edit PIN is incorrect.');
+        return;
+      }
+      if(needsCurrent) clearLockFailures();
+      var stateSnap=snapshotStateJson();
+      if(mode==='remove'){
+        state.settings.pinHash=null; state.settings.pinSalt=null;
+        clearPinRecovery();
+        state.settings.editPinNoticeSeen=true; state.settings.editPinNoticePending=false;
+        state.settings.lockFails=0; state.settings.lockUntil=0;
+        if(commitOrRollback(stateSnap)===false){
+          renderPinControls();
+          err('Removing the edit PIN could not be saved — the PIN is unchanged. See the warning at the top.');
+          return;
+        }
+        editUnlockUntil=0;
+        closeModal(); renderPinControls();
+        toast('Edit PIN removed');
+        return;
+      }
+      var salt=uid(), recSalt=uid();
+      Promise.all([hashPin(pin,salt),
+                   hashRecoveryAnswer(rec.answer,recSalt)])
+      .then(function(hashes){
+        var set=state.settings;
+        set.pinHash=hashes[0]; set.pinSalt=salt;
+        applyRecoveryQuestion(rec,hashes[1],recSalt);
+        set.editPinNoticeSeen=true; set.editPinNoticePending=false;
+        set.lockFails=0; set.lockUntil=0;
+        if(commitOrRollback(stateSnap)===false){
+          renderPinControls();
+          err('Saving could not be completed — nothing was changed. See the warning at the top, then try again.');
+          return;
+        }
+        /* Setting/changing the PIN proves it: edits unlock for the
+           usual 5 minutes (the edit prompt relies on this). */
+        grantEditUnlock();
+        closeModal(); renderPinControls();
+        toast(mode==='set' ? 'Edit PIN set' : 'Edit PIN changed');
+        if(onSuccess) onSuccess();
+      });
+    });
+  };
+}
+
+/* Wrong edit-PIN guesses are throttled with a growing wait. */
+var lockThrottleTimer=null;
+function lockWaitSeconds(){
+  var until=state.settings.lockUntil||0;
+  return Math.max(0,Math.ceil((until-Date.now())/1000));
+}
+function recordLockFailure(){
+  state.settings.lockFails=(state.settings.lockFails||0)+1;
+  var fails=state.settings.lockFails;
+  if(fails>=3){
+    var wait=Math.min(300,30*Math.pow(2,fails-3));
+    state.settings.lockUntil=Date.now()+wait*1000;
+  }
+  save(false);
+}
+function clearLockFailures(){
+  if(state.settings.lockFails||state.settings.lockUntil){
+    state.settings.lockFails=0; state.settings.lockUntil=0; save(false);
+  }
+}
+function startThrottleCountdown(errorId,buttonIds,waitFn){
+  clearInterval(lockThrottleTimer);
+  var waitSeconds=waitFn||lockWaitSeconds;
+  function tick(){
+    var wait=waitSeconds();
+    var errEl=$(errorId);
+    buttonIds.forEach(function(id){ var b=$(id); if(b) b.disabled=wait>0; });
+    if(wait>0){
+      if(errEl) errEl.textContent='Too many wrong tries. Wait '+wait+' second'+(wait===1?'':'s')+', then try again.';
+    }else{
+      clearInterval(lockThrottleTimer);
+      if(errEl&&/Too many wrong tries/.test(errEl.textContent)) errEl.textContent='';
+    }
+  }
+  tick();
+  if(waitSeconds()>0) lockThrottleTimer=setInterval(tick,500);
+}
+/* Backgrounding only flushes the mirror (and refreshes the backup
+   folder state on return) — no re-lock; the app opens straight in. */
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='hidden'){ flushMirror(); return; }
+  if(document.visibilityState==='visible') renderBackupFolder();
+});
+window.addEventListener('pagehide',function(){ flushMirror(); });
+document.addEventListener('pause',function(){ flushMirror(); },false);
+
+/* ---------- render all + init ---------- */
+/* Vibration preference (More > Preferences). Persisted in settings like
+   the roll prefix; turning it on buzzes once so the feel is obvious. */
+/* Preferences: roll format + attendance rules are a draft until
+   Save — steppers/prefix edit the draft, preview and validation
+   update live, nothing changes until Save (last control, below
+   Revert to defaults) commits it. Revert fills the draft with
+   defaults and makes Save pending. Back with unsaved changes
+   asks first. Vibration stays an immediate toggle. */
+var prefDraft=null;
+var PREF_RANGES={rollDigits:[2,6],eligibilityPct:[1,100],
+  warningPct:[1,100],minLectures:[1,50]};
+function savedPreferences(){
+  var rules=attendanceRules();
+  return {rollPrefix:rollPrefix(),rollDigits:rollDigits(),
+    eligibilityPct:rules.eligibility,warningPct:rules.warning,
+    minLectures:rules.minLectures};
+}
+function prefDraftDirty(){
+  if(!prefDraft) return false;
+  var saved=savedPreferences();
+  return Object.keys(PREF_DEFAULTS).some(function(k){
+    return prefDraft[k]!==saved[k];
+  });
+}
+function prefErrors(){
+  return {
+    roll:rollPrefixError(prefDraft.rollPrefix),
+    rules:prefDraft.warningPct>prefDraft.eligibilityPct?''
+      :'Warning level must be above eligibility ('+
+        prefDraft.eligibilityPct+'%). Raise the warning level or lower eligibility.'};
+}
+function paintPreferences(){
+  if(!prefDraft) prefDraft=savedPreferences();
+  var prefixEl=$('prefPrefix');
+  if(prefixEl&&document.activeElement!==prefixEl)
+    prefixEl.value=prefDraft.rollPrefix;
+  $('prefDigitsValue').textContent=prefDraft.rollDigits;
+  $('prefEligibilityValue').textContent=prefDraft.eligibilityPct+'%';
+  $('prefWarningValue').textContent=prefDraft.warningPct+'%';
+  $('prefMinValue').textContent=prefDraft.minLectures;
+  $('prefRollPreview').textContent=
+    prefDraft.rollPrefix.trim()+rollExampleNumber(prefDraft.rollDigits);
+  var errs=prefErrors();
+  $('prefRollError').textContent=errs.roll;
+  $('prefRulesError').textContent=errs.rules;
+  document.querySelectorAll('[data-pref-step]').forEach(function(btn){
+    var parts=btn.dataset.prefStep.split(':');
+    var range=PREF_RANGES[parts[0]];
+    var next=prefDraft[parts[0]]+parseInt(parts[1],10);
+    btn.disabled=next<range[0]||next>range[1];
+  });
+  var save=$('prefSaveBtn');
+  save.disabled=!!(errs.roll||errs.rules)||!prefDraftDirty();
+  save.textContent=prefDraftDirty()?'Save changes':'Saved';
+}
+function renderPreferences(){
+  /* A clean draft reloads from saved (e.g. prefix changed in the Add
+     panel, or a restore landed); an unsaved draft survives closing
+     and reopening Preferences. */
+  if(!prefDraft||!prefDraftDirty()) prefDraft=savedPreferences();
+  paintPreferences();
+  renderHapticsToggle();
+}
+function prefStep(key,delta){
+  var range=PREF_RANGES[key];
+  var next=Math.min(range[1],Math.max(range[0],prefDraft[key]+delta));
+  if(next===prefDraft[key]) return;
+  prefDraft[key]=next;
+  paintPreferences();
+  haptic('tick');
+}
+document.querySelectorAll('[data-pref-step]').forEach(function(btn){
+  var parts=btn.dataset.prefStep.split(':');
+  var key=parts[0], delta=parseInt(parts[1],10);
+  var holdTimer=null, repeatTimer=null, stepped=false;
+  function stop(){
+    if(holdTimer) clearTimeout(holdTimer);
+    if(repeatTimer) clearInterval(repeatTimer);
+    holdTimer=repeatTimer=null;
+  }
+  btn.addEventListener('pointerdown',function(e){
+    if(btn.disabled) return;
+    stepped=true;
+    prefStep(key,delta);
+    /* Hold to keep stepping (75% to 60% is not 15 taps). */
+    holdTimer=setTimeout(function(){
+      repeatTimer=setInterval(function(){ prefStep(key,delta); },70);
+    },420);
+    e.preventDefault();
+  });
+  ['pointerup','pointerleave','pointercancel'].forEach(function(ev){
+    btn.addEventListener(ev,stop);
+  });
+  window.addEventListener('pointerup',stop);
+  window.addEventListener('pointercancel',stop);
+  btn.addEventListener('click',function(){
+    /* Keyboard activation has no pointerdown; a pointer tap already
+       stepped above and must not step twice. */
+    if(stepped){ stepped=false; return; }
+    if(!btn.disabled) prefStep(key,delta);
+  });
+  btn.addEventListener('contextmenu',function(e){ e.preventDefault(); });
+});
+$('prefPrefix').addEventListener('input',function(){
+  if(!prefDraft) prefDraft=savedPreferences();
+  prefDraft.rollPrefix=this.value;
+  paintPreferences();
+});
+$('prefResetBtn').addEventListener('click',function(){
+  /* Spark, defect 108: reset sits above Save. Revert fills the
+     draft with defaults and makes Save pending; nothing persists
+     until Save below it is tapped. */
+  prefDraft={};
+  Object.keys(PREF_DEFAULTS).forEach(function(k){
+    prefDraft[k]=PREF_DEFAULTS[k];
+  });
+  paintPreferences();
+  haptic('tick');
+});
+$('prefSaveBtn').addEventListener('click',function(){
+  if(recoveryLocked('changed')) return;
+  var errs=prefErrors();
+  if(errs.roll||errs.rules||!prefDraftDirty()){ paintPreferences(); return; }
+  var prior={};
+  Object.keys(PREF_DEFAULTS).forEach(function(k){
+    prior[k]=state.settings[k];
+  });
+  state.settings.rollPrefix=prefDraft.rollPrefix.trim();
+  state.settings.rollDigits=prefDraft.rollDigits;
+  state.settings.eligibilityPct=prefDraft.eligibilityPct;
+  state.settings.warningPct=prefDraft.warningPct;
+  state.settings.minLectures=prefDraft.minLectures;
+  if(!saveCommitted(false)){
+    Object.keys(PREF_DEFAULTS).forEach(function(k){
+      state.settings[k]=prior[k];
+    });
+    paintPreferences();
+    toast('Preferences not saved','error');
+    return;
+  }
+  prefDraft=savedPreferences();
+  renderAll();
+  paintPreferences();
+  toast('Preferences saved');
+});
+function renderHapticsToggle(){
+  var on=state.settings.haptics!==false;
+  var el=$('hapticsToggle');
+  if(el) el.setAttribute('aria-checked',on?'true':'false');
+  var sub=$('preferencesSub');
+  if(sub) sub.textContent='Roll format · thresholds · haptics';
+}
+$('hapticsToggle').addEventListener('click',function(){
+  if(recoveryLocked('changed')) return;
+  var prior=state.settings.haptics;
+  state.settings.haptics=state.settings.haptics===false;
+  if(!saveCommitted(false)){
+    state.settings.haptics=prior;
+    renderHapticsToggle();
+    toast('Setting not saved','error');
+    return;
+  }
+  renderHapticsToggle();
+  if(state.settings.haptics) haptic('present');
+});
+
+/* ---------- UPDATER (native state; page cannot network) ---------- */
+var updateState={currentVersion:window.APP_VERSION||'3.0.10',
+  currentVersionCode:81,status:'idle',error:'',lastCheckedAt:0,
+  firstStartDone:true,normalAlerts:true,allowMobileDownload:false,
+  laterUntil:0,alertVisible:false,dotVisible:false,blocked:false,
+  crucialDeadline:0,crucialDaysLeft:0,backupVerified:false,
+  hasBackupFolder:false,installPermissionNeeded:false,
+  available:null,downloadedBytes:0,progress:0,
+  whatsNewVersion:'',whatsNewNotes:[]};
+var updatePageKey='',updateSheetTimer=null,updateInstallBusy=false;
+function updateAvailable(){
+  return updateState.available&&typeof updateState.available==='object'
+    ?updateState.available:null;
+}
+function updateIsCrucial(){
+  var a=updateAvailable(); return !!(a&&a.crucial);
+}
+/* Defect 100: crucial never blocks marking. */
+function updateIsBlocked(){ return false; }
+function updateFmtBytes(bytes){
+  bytes=+bytes||0;
+  if(bytes<1024) return bytes+' B';
+  if(bytes<1024*1024) return Math.round(bytes/1024)+' KB';
+  return (bytes/(1024*1024)).toFixed(bytes>=10*1024*1024?0:1)+' MB';
+}
+function updateErrorText(code){
+  var map={
+    'offline':'No internet connection. Attendance still works.',
+    'check-failed':'Could not check for updates. Try again later.',
+    'bad-release':'The update information was not trusted, so nothing was downloaded.',
+    'download-failed':'The download did not finish. You can resume it.',
+    'download-interrupted':'The download was interrupted. You can resume it.',
+    'verification-failed':'The downloaded file did not pass safety checks, so it was deleted.',
+    'storage-failed':'There was not enough safe storage for the update.',
+    'no-update':'No update is ready.',
+    'not-downloaded':'Download the update first.',
+    'no-folder':'Choose a backup folder before installing.',
+    'busy':'Another update step is already running.',
+    'roaming':'Download paused on roaming.',
+    'bad-backup':'The backup could not be verified, so install is paused.',
+    'write-failed':'The backup could not be saved, so install is paused.',
+    'backup-required':'A verified backup is required before installing.',
+    'installer-failed':'Android could not open the installer. Try again.',
+    'state-failed':'Update status could not be read.'};
+  return map[code]||(code?'Update problem: '+code:'');
+}
+function updateProgressPct(){
+  /* Item 33: native progress is clamped before it reaches
+     width, text or aria — never negative, NaN or over 100. */
+  var n=+updateState.progress;
+  if(!isFinite(n)) n=0;
+  return Math.min(100,Math.max(0,Math.round(n)));
+}
+function updateDownloadedBytes(){
+  var a=updateAvailable(),n=+updateState.downloadedBytes;
+  if(!isFinite(n)||n<0) n=0;
+  if(a&&+a.sizeBytes>0) n=Math.min(n,+a.sizeBytes);
+  return n;
+}
+function updateCountdownText(){
+  return updateIsCrucial()?updateDaysText():'';
+}
+function updateStatusText(){
+  /* Item 28: one short status label; no explanation paragraph
+     and no duplicate of the hero title. */
+  var a=updateAvailable(),st=updateState.status||'idle';
+  if(st==='checking') return 'Checking…';
+  if(st==='downloading') return 'Downloading…';
+  if(st==='awaiting-mobile') return 'On mobile data';
+  if(st==='paused') return updateState.error
+    ?updateErrorText(updateState.error):'Download paused';
+  if(st==='ready') return 'Ready to install';
+  if(st==='backup-required') return updateErrorText(updateState.error||'backup-required');
+  if(st==='install-permission') return 'Allow installs to continue';
+  if(st==='installing') return 'Confirm in the Android installer';
+  if(st==='error') return updateErrorText(updateState.error||'check-failed');
+  if(a) return updateIsCrucial()?'Crucial update':'Update available';
+  return '';
+}
+function updateDaysText(){
+  return 'Crucial — please update. Attendance keeps working.';
+}
+function updateSubtitle(){
+  var a=updateAvailable();
+  if(a&&updateState.alertVisible)
+    return (updateIsCrucial()?'Crucial ':'')+'Version '+a.versionName+' available';
+  if(updateState.status==='checking') return 'Checking…';
+  return 'Version '+(updateState.currentVersion||window.APP_VERSION||'');
+}
+function renderUpdateBanner(){
+  var box=$('updateBanner'); if(!box) return;
+  var a=updateAvailable();
+  if(!a||!updateState.alertVisible){
+    box.hidden=true; box.innerHTML=''; return;
+  }
+  var crucial=updateIsCrucial();
+  var ready=['ready','backup-required','install-permission','installing']
+    .indexOf(updateState.status)>=0;
+  var downloading=updateState.status==='downloading';
+  var title=(crucial?'Crucial update ':'Update ')+'version '+a.versionName;
+  /* Item 32: the crucial countdown stays visible while
+     downloading and when ready, not only before download. */
+  var sub=(ready?'Ready to install · '+updateFmtBytes(a.sizeBytes)
+    :downloading?'Downloading · '+updateProgressPct()+'%'
+    :updateFmtBytes(a.sizeBytes))+
+    (crucial?' · '+updateDaysText():'');
+  box.className='update-banner'+(crucial?' is-crucial':'');
+  box.setAttribute('role','region');
+  box.setAttribute('aria-label',title+'. '+sub);
+  box.innerHTML='<div class="update-banner-main">'+
+    '<span class="update-banner-icon" aria-hidden="true">'+icon(crucial?'alert':'download',24)+'</span>'+
+    '<span class="update-banner-copy"><span class="update-banner-title">'+esc(title)+'</span>'+
+    '<span class="update-banner-sub">'+esc(sub)+'</span></span></div>'+
+    '<div class="update-actions">'+
+    '<button class="btn primary" type="button" id="updateBannerView">'+
+      (ready?'Install':downloading?'View progress':'View update')+'</button>'+
+    (!crucial?'<button class="btn" type="button" id="updateBannerLater">Later</button>':'')+
+    '</div>';
+  box.hidden=false;
+  var view=$('updateBannerView');
+  if(view) view.onclick=function(){ openPopup('updates',view); };
+  var later=$('updateBannerLater');
+  if(later) later.onclick=function(){ updateLater(); };
+}
+function renderUpdateDots(){
+  var show=!!updateState.dotVisible;
+  var dot=$('updatesDot'); if(dot) dot.hidden=!show;
+  var navDot=$('moreUpdateDot'); if(navDot) navDot.hidden=!show;
+  var sub=$('updatesSub'); if(sub) sub.textContent=updateSubtitle();
+  var more=document.querySelector('.nav-btn[data-view="more"]');
+  if(more) more.setAttribute('aria-label',show?'More, update available':'More');
+  var row=document.querySelector('[data-popup="updates"]');
+  if(row) row.setAttribute('aria-label',show?'Updates, update available':'Updates');
+}
+function updateSwitchHTML(id,title,sub,on){
+  return '<button class="switch-row update-switch" type="button" id="'+id+
+    '" role="switch" aria-checked="'+(on?'true':'false')+'">'+
+    '<span class="switch-text"><span class="switch-title">'+esc(title)+'</span>'+
+    '<span class="switch-sub">'+esc(sub)+'</span></span>'+
+    '<span class="switch-track" aria-hidden="true"></span></button>';
+}
+function renderUpdatesPage(force){
+  var body=$('updatesBody'); if(!body) return;
+  var a=updateAvailable(),st=updateState.status||'idle';
+  var key=JSON.stringify([st,updateState.error,updateState.lastCheckedAt,
+    updateState.normalAlerts,updateState.allowMobileDownload,
+    updateState.alertVisible,updateIsCrucial(),
+    updateState.backupVerified,updateState.hasBackupFolder,
+    updateState.installPermissionNeeded,updateInstallBusy,
+    a?a.versionCode:0,a?a.versionName:'',a?a.sizeBytes:0,
+    a?!!a.crucial:false,a&&a.notes?a.notes.join('\n'):'',
+    updateDownloadedBytes()>0]);
+  if(!force&&key===updatePageKey){
+    var fill=$('updateProgressFill'),txt=$('updateProgressText'),
+        bar=$('updateProgressBar');
+    if(fill) fill.style.width=updateProgressPct()+'%';
+    if(bar) bar.setAttribute('aria-valuenow',String(updateProgressPct()));
+    if(txt&&a) txt.textContent=updateFmtBytes(updateDownloadedBytes())+
+      ' of '+updateFmtBytes(a.sizeBytes)+' · '+updateProgressPct()+'%';
+    return;
+  }
+  updatePageKey=key;
+  /* Item 34: rebuilding the page must not drop keyboard /
+     TalkBack focus to the body. Remember the focused control
+     and restore it (or Check now) after the rebuild. */
+  var focusId=document.activeElement&&body.contains(document.activeElement)
+    ?document.activeElement.id:'';
+  var ready=['ready','backup-required','install-permission','installing']
+    .indexOf(st)>=0;
+  var downloading=st==='downloading';
+  /* Defect 105: one calm status row, professional wording, no
+     giant hero and no duplicate version/last-checked rows. */
+  var curVer=updateState.currentVersion||window.APP_VERSION||'';
+  var checkedText=updateState.lastCheckedAt
+    ?'Checked '+fmtDateTime(updateState.lastCheckedAt)
+    :'Not checked yet';
+  var statusTitle,statusSub,statusIcon='check';
+  if(st==='checking'){
+    statusTitle='Checking for updates';statusIcon='clock';
+    statusSub='Version '+curVer;
+  }else if(downloading){
+    statusTitle='Downloading update';statusIcon='download';
+    statusSub='Version '+a.versionName+' · '+updateProgressPct()+'%';
+  }else if(st==='error'){
+    statusTitle='Update problem';statusIcon='alert';
+    statusSub=updateErrorText(updateState.error||'check-failed')+
+      (a?' · Version '+a.versionName:' · Version '+curVer);
+  }else if(ready){
+    statusTitle='Version '+a.versionName+' is ready to install';
+    statusIcon='download';
+    statusSub=updateFmtBytes(a.sizeBytes)+
+      (!updateState.hasBackupFolder
+        ?' · Choose a backup folder'
+        :st==='backup-required'
+        ?' · '+updateErrorText(updateState.error||'backup-required')
+        :updateIsCrucial()?' · '+updateDaysText():'');
+  }else if(a){
+    statusTitle=updateIsCrucial()
+      ?'Crucial update available':'Update available';
+    statusIcon=updateIsCrucial()?'alert':'download';
+    statusSub='Version '+a.versionName+' · '+
+      updateFmtBytes(a.sizeBytes)+
+      (st==='paused'&&updateState.error
+        ?' · '+updateErrorText(updateState.error)
+        :st==='paused'?' · Download paused'
+        :updateIsCrucial()?' · '+updateDaysText():'');
+  }else{
+    statusTitle='Class Attendance is up to date';
+    statusSub='Version '+curVer+' · '+checkedText;
+  }
+  var html='<div class="update-group update-group-pad">'+
+    '<div class="update-status-row" role="status">'+
+    '<span class="update-status-icon" aria-hidden="true">'+
+    icon(statusIcon,22)+'</span>'+
+    '<span class="update-status-main">'+
+    '<span class="update-status-title">'+esc(statusTitle)+'</span>'+
+    '<span class="update-status-sub'+
+      (st==='error'?' update-error':'')+'">'+esc(statusSub)+
+    '</span></span></div>';
+  if(a&&(downloading||st==='paused'||updateDownloadedBytes()>0)){
+    html+='<div class="update-progress" id="updateProgressBar" role="progressbar" aria-label="Update download progress" '+
+      'aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+updateProgressPct()+'">'+
+      '<div class="update-progress-fill" id="updateProgressFill" style="width:'+
+      updateProgressPct()+'%"></div></div>'+
+      '<div class="update-progress-text" id="updateProgressText" aria-hidden="true">'+
+      esc(updateFmtBytes(updateDownloadedBytes())+' of '+
+        updateFmtBytes(a.sizeBytes)+' · '+updateProgressPct()+'%')+'</div>';
+  }
+  html+='<div class="update-actions">';
+  if(downloading){
+    html+='<button class="btn" type="button" id="updateCancelBtn">Cancel download</button>';
+  }else if(ready){
+    if(updateState.installPermissionNeeded)
+      html+='<button class="btn" type="button" id="updateAllowInstallBtn">Allow installs</button>';
+    if(!updateState.hasBackupFolder)
+      html+='<button class="btn" type="button" id="updateChooseFolderBtn">Choose backup folder</button>';
+    /* Backup gate: native saves+verifies to chosen folder, or
+       Downloads fallback; install never opens before success. */
+    html+='<button class="btn primary" type="button" id="updateInstallBtn"'+
+      (updateInstallBusy?' disabled aria-disabled="true"':'')+
+      (!updateState.hasBackupFolder
+        ?' aria-describedby="updateBackupHint"':'')+'>Back up and install</button>';
+    if(!updateState.hasBackupFolder)
+      html+='<span id="updateBackupHint" hidden>Verified backup saves to Downloads if no folder is chosen</span>';
+  }else if(a){
+    html+='<button class="btn primary" type="button" id="updateDownloadBtn">'+
+      (st==='awaiting-mobile'?'Download on mobile data':
+       updateDownloadedBytes()>0?'Resume download':'Download update')+'</button>';
+  }
+  if(a&&!updateIsCrucial()&&updateState.alertVisible&&!downloading)
+    html+='<button class="btn" type="button" id="updateLaterBtn">Later</button>';
+  html+='</div></div>';
+
+  if(a){
+    html+='<div class="update-group">'+
+      '<div class="update-row"><span class="update-row-main">'+
+      '<span class="update-row-title">Backup before install</span></span>'+
+      '<span class="update-row-value">'+
+      (updateState.backupVerified?'Ready':'Required')+'</span></div>'+
+      '</div>';
+  }
+
+  if(a&&Array.isArray(a.notes)&&a.notes.length){
+    html+='<div class="update-group update-group-pad">'+
+      '<div class="update-kicker">What’s new</div><ul class="update-notes">'+
+      a.notes.map(function(n){return '<li>'+esc(n)+'</li>';}).join('')+
+      '</ul></div>';
+  }
+
+  html+='<div class="update-group">'+
+    updateSwitchHTML('updateNormalAlerts','Update alerts',
+      'Crucial updates are always checked',!!updateState.normalAlerts)+
+    updateSwitchHTML('updateMobileDownloads','Download on mobile data',
+      'Wi-Fi downloads automatically',!!updateState.allowMobileDownload)+
+    '</div>'+
+    '<div class="update-group">'+
+    '<button class="update-check-row" type="button" id="updateCheckBtn"'+
+      (st==='checking'||downloading?' disabled':'')+'>'+
+      (st==='checking'?'Checking…':'Check now')+'</button></div>';
+  body.innerHTML=html;
+
+  function bind(id,fn){ var el=$(id); if(el) el.onclick=fn; }
+  bind('updateCheckBtn',function(){ updateBridge('checkForUpdate'); });
+  bind('updateDownloadBtn',function(){ updateBridge('downloadUpdate'); });
+  bind('updateCancelBtn',function(){ updateBridge('cancelUpdateDownload'); });
+  bind('updateLaterBtn',function(){ updateLater(); });
+  bind('updateInstallBtn',function(){ updateInstall(); });
+  bind('updateChooseFolderBtn',function(){ chooseBackupFolderDirect(); });
+  bind('updateAllowInstallBtn',function(){
+    updateBridge('openUnknownAppsSettings');
+  });
+  /* Item 31: optimistic switch, rolled back if the bridge
+     call fails — the switch never lies about saved state. */
+  bind('updateNormalAlerts',function(){
+    var prior=!!updateState.normalAlerts,next=!prior;
+    updateState.normalAlerts=next; renderUpdateSurfaces();
+    if(!updateBridge('setNormalUpdateAlerts',next)){
+      updateState.normalAlerts=prior; renderUpdateSurfaces();
+    }
+    var sw=$('updateNormalAlerts');
+    if(sw&&openPopupName==='updates') focusWithoutScroll(sw);
+  });
+  bind('updateMobileDownloads',function(){
+    var prior=!!updateState.allowMobileDownload,next=!prior;
+    updateState.allowMobileDownload=next; renderUpdateSurfaces();
+    if(!updateBridge('setMobileUpdateDownloads',next)){
+      updateState.allowMobileDownload=prior; renderUpdateSurfaces();
+    }
+    var sw=$('updateMobileDownloads');
+    if(sw&&openPopupName==='updates') focusWithoutScroll(sw);
+  });
+  if(focusId){
+    var target=$(focusId);
+    if(!target||target.disabled) target=$('updateCheckBtn');
+    if(target&&openPopupName==='updates')
+      setTimeout(function(){
+        if(target.isConnected&&openPopupName==='updates')
+          focusWithoutScroll(target);
+      },0);
+  }
+}
+function renderUpdateSurfaces(){
+  renderUpdateBanner();
+  renderUpdateDots();
+  renderUpdatesPage(false);
+}
+function updateBridge(name){
+  /* Item 31: callers can roll optimistic UI back — true only
+     when the native call actually went through. */
+  if(!bridgeFn(name)){
+    toast('Updates work in the Android app','error');
+    return false;
+  }
+  try{
+    callBridge.apply(null,arguments);
+    return true;
+  }catch(e){
+    toast('Update action failed','error');
+    return false;
+  }
+}
+function updateLater(){
+  var priorAlert=updateState.alertVisible,
+      priorDot=updateState.dotVisible;
+  var hadFocus=document.activeElement&&
+    (document.activeElement.id==='updateLaterBtn'||
+     document.activeElement.id==='updateBannerLater');
+  updateState.alertVisible=false;
+  updateState.dotVisible=false;
+  renderUpdateSurfaces();
+  if(!updateBridge('laterUpdate')){
+    updateState.alertVisible=priorAlert;
+    updateState.dotVisible=priorDot;
+    renderUpdateSurfaces();
+    return;
+  }
+  toast('We will remind you in 3 days');
+  if(hadFocus){
+    var target=openPopupName==='updates'
+      ?($('updateDownloadBtn')||$('updateCheckBtn'))
+      :document.querySelector('.nav-btn[data-view="more"]');
+    if(target) setTimeout(function(){ focusWithoutScroll(target); },0);
+  }
+}
+function updateInstall(){
+  if(updateInstallBusy) return;
+  if(!bridgeFn('installUpdate')){
+    toast('Updates work in the Android app','error'); return;
+  }
+  var file;
+  try{
+    flushMirror();
+    file=prepareBackupFile();
+  }catch(e){
+    toast('Backup could not be prepared','error'); return;
+  }
+  updateInstallBusy=true; updatePageKey=''; renderUpdatesPage(true);
+  var result;
+  try{ result=callBridge('installUpdate',file.text,file.filename); }
+  catch(e){ result='error'; }
+  if(result==='backup-started'){
+    toast('Saving verified backup…');
+    setTimeout(function(){
+      updateInstallBusy=false; updatePageKey=''; renderUpdateSurfaces();
+    },4000);
+  }else{
+    updateInstallBusy=false;
+    toast(updateErrorText(result||'write-failed'),'error');
+    updatePageKey=''; renderUpdateSurfaces();
+  }
+}
+function updateSheetBlocked(){
+  return     (typeof loadProblem!=='undefined'&&loadProblem)||
+    (typeof integrityProblem!=='undefined'&&integrityProblem)||
+    $('modalBackdrop').classList.contains('open')||
+    (window.pickerSheetOpen&&pickerSheetOpen());
+}
+function queueUpdateSheets(){
+  if(updateSheetTimer) return;
+  updateSheetTimer=setTimeout(function(){
+    updateSheetTimer=null;
+    if(updateSheetBlocked()){ queueUpdateSheets(); return; }
+    if(!updateState.firstStartDone&&bridgeFn('completeFirstStart')){
+      openFirstStartSheet(); return;
+    }
+    if(updateState.whatsNewVersion&&
+       updateState.whatsNewVersion===(window.APP_VERSION||'')){
+      openUpdateWhatsNewSheet();
+    }
+  },900);
+}
+function openFirstStartSheet(){
+  var normal=updateState.normalAlerts!==false;
+  var mobile=!!updateState.allowMobileDownload;
+  /* Item 27: logo, one line, three tiny rows, Allow / Not now.
+     Full details and switches live in More → Updates. */
+  var html='<div class="first-start-logo" aria-hidden="true">'+
+    '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" '+
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '+
+    'stroke-linejoin="round" focusable="false">'+
+    '<rect x="5" y="4" width="14" height="17" rx="2.5"/>'+
+    '<path d="M9 4.5V3h6v1.5"/><path d="m8.8 13.2 2.3 2.3 4.2-4.6"/></svg></div>'+
+    '<h2 id="modalTitle">Class Attendance</h2>'+
+    '<p class="first-start-line">Mark. Export. Defend the record.</p>'+
+    '<div class="first-start-rows">'+
+    '<div class="first-start-row">'+icon('shield',19)+
+      '<span>Records stay on this phone · keep a backup</span></div>'+
+    '<div class="first-start-row">'+icon('download',19)+
+      '<span>Normal alerts only if you allow · crucial checks always</span></div>'+
+    '<div class="first-start-row">'+icon('alert',19)+
+      '<span>Wi-Fi auto · mobile asks · crucial never blocks marking</span></div>'+
+    '</div>'+
+    '<p class="first-start-details">Details: More → Updates</p>'+
+    '<div class="actions"><button class="btn" type="button" '+
+    'id="firstStartNotNow">Not now</button>'+
+    '<button class="btn primary" type="button" '+
+    'id="firstStartAllow">Allow notifications</button></div>';
+  if(openModal(html)===false) return;
+  $('modalBackdrop').classList.add('first-start-open');
+  $('modalBox').classList.add('first-start-card');
+  var done=false;
+  function finish(allow){
+    if(done) return; done=true;
+    /* Not now / backdrop / Back is a real no: normal background
+       checks stay off (crucial checks always run). Allow is the
+       only path that turns normal alerts on. */
+    var notify=allow; normal=allow;
+    var prior={firstStartDone:updateState.firstStartDone,
+      normalAlerts:updateState.normalAlerts,
+      allowMobileDownload:updateState.allowMobileDownload};
+    updateState.firstStartDone=true;
+    updateState.normalAlerts=normal;
+    updateState.allowMobileDownload=mobile;
+    modalOnClose=null;
+    closeModal();
+    /* Item 31: a failed bridge call rolls first-start back
+       and the card returns — the choice is never half-saved. */
+    if(!updateBridge('completeFirstStart',normal,mobile,notify)){
+      updateState.firstStartDone=prior.firstStartDone;
+      updateState.normalAlerts=prior.normalAlerts;
+      updateState.allowMobileDownload=prior.allowMobileDownload;
+      renderUpdateSurfaces();
+      openFirstStartSheet();
+      return;
+    }
+    renderUpdateSurfaces();
+    queueUpdateSheets();
+  }
+  $('firstStartAllow').onclick=function(){ finish(true); };
+  $('firstStartNotNow').onclick=function(){ finish(false); };
+  /* Backdrop / Escape / Back is Not now — never a trap and
+     never a requeue loop. Saying no blocks nothing. */
+  modalOnClose=function(){ finish(false); };
+}
+function openUpdateWhatsNewSheet(){
+  var notes=Array.isArray(updateState.whatsNewNotes)&&
+    updateState.whatsNewNotes.length?updateState.whatsNewNotes:
+    (RELEASE_NOTES[0]?RELEASE_NOTES[0].notes:[]);
+  var html=sheetHeadX('What’s new','updateWhatsNewClose')+
+    '<p class="trust-sub">Version '+esc(updateState.whatsNewVersion)+'</p>'+
+    '<ul class="trust-list">'+notes.map(function(n){
+      return '<li>'+esc(n)+'</li>'; }).join('')+'</ul>'+
+    '<div class="actions is-single"><button class="btn primary" type="button" id="updateWhatsNewDone">Done</button></div>';
+  openModal(html);
+  function done(){
+    updateState.whatsNewVersion=''; updateState.whatsNewNotes=[];
+    modalOnClose=null; closeModal();
+    updateBridge('markWhatsNewSeen');
+  }
+  $('updateWhatsNewClose').onclick=done;
+  $('updateWhatsNewDone').onclick=done;
+  modalOnClose=function(){
+    updateState.whatsNewVersion=''; updateState.whatsNewNotes=[];
+    updateBridge('markWhatsNewSeen');
+  };
+}
+window.__updateState=function(raw){
+  try{
+    var next=typeof raw==='string'?JSON.parse(raw):raw;
+    if(next&&typeof next==='object'){
+      var priorStatus=updateState.status,priorError=updateState.error;
+      Object.keys(next).forEach(function(k){ updateState[k]=next[k]; });
+      if(updateState.status!==priorStatus||updateState.error!==priorError){
+        if(updateState.status==='error')
+          logAppEvent('updater','failed',
+            APP_LOG_REASONS.hasOwnProperty(updateState.error)
+              ?updateState.error:'check-failed');
+        else if(updateState.status==='ready')
+          logAppEvent('updater','ok','ready');
+        else if(updateState.status==='installing')
+          logAppEvent('install','info','installing');
+        else if(updateState.status==='backup-required')
+          logAppEvent('install','failed','backup-required');
+      }
+      if(updateState.status!=='installing') updateInstallBusy=false;
+      renderUpdateSurfaces();
+      queueUpdateSheets();
+    }
+  }catch(e){}
+};
+window.__openUpdates=function(){
+  if(openPopupName==='updates'){ renderUpdatesPage(true); return; }
+  openPopup('updates',document.querySelector('[data-popup="updates"]'));
+};
+function initUpdater(){
+  var raw=null;
+  if(window.__pendingUpdateState) raw=window.__pendingUpdateState;
+  else if(bridgeFn('getUpdateState')){
+    try{ raw=callBridge('getUpdateState'); }catch(e){}
+  }
+  window.__pendingUpdateState=null;
+  if(raw) window.__updateState(raw);
+  else renderUpdateSurfaces();
+  if(window.__pendingOpenUpdates){
+    window.__pendingOpenUpdates=false;
+    setTimeout(function(){ window.__openUpdates(); },350);
+  }
+  queueUpdateSheets();
+}
+function renderAll(opts){
+  if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+  renderSemesterBar();
+  renderFirstRun();
+  renderMarkSetup();
+  renderToday();
+  $('backupReminder').hidden=!!currentLectureId;
+  $('firstRun').hidden=!!currentLectureId;
+  if(currentLectureId) renderMarking();
+  if(typeof renderWarnings==='function') renderWarnings();
+  renderSnapshotOffer();
+  if(typeof warmedAtVersion!=='undefined') warmedAtVersion.mark=dataVersion;
+  var rest=[
+    ['attendance',function(){ if(currentView==='attendance') renderHistory(); }],
+    ['students',function(){ renderStudents(); }],
+    [null,function(){ if(typeof renderStudentStats==='function') renderStudentStats();
+      if(typeof renderStudentLectures==='function') renderStudentLectures();
+      if(typeof renderSubjectStats==='function') renderSubjectStats(); }],
+    [null,function(){ renderSubjects(); renderTimetable(); }],
+    [null,function(){ renderSemesters(); }],
+    ['more',function(){ renderExport(); }],
+    [null,function(){ if(typeof renderStudentAttendance==='function') renderStudentAttendance(); }],
+    [null,function(){ renderPinControls(); renderHapticsToggle(); if(typeof paintPreferences==='function'&&prefDraft&&!prefDraftDirty()){ prefDraft=savedPreferences(); paintPreferences(); } }],
+    ['more',function(){ renderBackupFolder(); renderDataStatus(); }],
+    [null,function(){ renderStorageInfo(); renderReliabilityChecklist(); }]
+  ];
+  function runRest(){
+    rest.forEach(function(item){ item[1](); });
+    if(typeof warmedAtVersion!=='undefined'&&typeof NAV_ORDER!=='undefined')
+      NAV_ORDER.forEach(function(n){ warmedAtVersion[n]=dataVersion; });
+  }
+  /* Boot on a true cold start: the splash is up and only Today
+     must be ready. Rendering every other tab/popup in the same
+     task is the long frame that froze the splash bar and made
+     the icon stutter. Chunk the rest into one render per frame
+     after the splash has painted; each tab also renders on
+     entry (showView) and each popup on open (refreshPopup), so
+     nothing can show stale. A restore boot keeps the full
+     synchronous render — the restored screen must be exact
+     before reveal. */
+  if(opts&&opts.boot&&!window.__bootRestoring){
+    var i=0,bootVersion=(typeof dataVersion!=='undefined'?dataVersion:0);
+    var step=function(){
+      if(document.body.classList.contains('swipe-active')){
+        setTimeout(step,120); return;
+      }
+      if(i>=rest.length){
+        /* Marked at the version the chunks started from: a save
+           that landed mid-boot leaves tabs stale-warm, and the
+           idle warm-up re-renders them before any swipe trusts
+           them. */
+        if(typeof warmedAtVersion!=='undefined'&&typeof NAV_ORDER!=='undefined')
+          NAV_ORDER.forEach(function(n){
+            if(warmedAtVersion[n]==null||warmedAtVersion[n]<bootVersion)
+              warmedAtVersion[n]=bootVersion;
+          });
+        if(typeof scheduleWarmAdjacent==='function') scheduleWarmAdjacent(200);
+        return;
+      }
+      var item=rest[i++];
+      /* Already rendered fresh by an early tab entry: skip. */
+      if(!(item[0]&&typeof tabIsWarm==='function'&&tabIsWarm(item[0])&&
+           item[0]!=='more'))
+        item[1]();
+      setTimeout(step,0);
+    };
+    if(window.requestAnimationFrame)
+      requestAnimationFrame(function(){ requestAnimationFrame(step); });
+    else setTimeout(step,0);
+    return;
+  }
+  runRest();
+}
+initPopupPages();
+/* prune old skip records so storage stays tidy — but never auto-save
+   over a copy that failed its load/integrity check. */
+(function(){
+  if(loadProblem||integrityProblem) return;
+  var cutoff=new Date(); cutoff.setDate(cutoff.getDate()-60);
+  var before=state.skipped.length;
+  state.skipped=state.skipped.filter(function(s){return s.date>=isoOf(cutoff);});
+  if(state.skipped.length!==before) save(false);
+})();
+if(!loadProblem&&!integrityProblem){
+  pruneBrowserSnapshots();
+  if(migratedFromLegacy) save(false);
+}
+renderAll({boot:true});
+if(typeof initUpdater==='function') initUpdater();
+if(loadProblem||integrityProblem) maybeOfferSnapshotRestore();
+/* One-time notice for upgraders whose old app-open lock PIN silently
+   became the edit PIN (flagged in coerceStateTypes when recovery*
+   fields were found beside a PIN). Shown only on a clean load, and
+   only once the seen flag is actually stored — if the save fails,
+   the flags revert and the notice retries next launch instead of
+   being swallowed or overwriting the save-error warning. */
+if(!loadProblem&&!integrityProblem&&state.settings.editPinNoticePending&&state.settings.pinHash){
+  state.settings.editPinNoticeSeen=true;
+  state.settings.editPinNoticePending=false;
+  if(saveCommitted(false))
+    toast('Old lock PIN is now edit PIN');
+  else{
+    state.settings.editPinNoticeSeen=false;
+    state.settings.editPinNoticePending=true;
+  }
+}
+</script>

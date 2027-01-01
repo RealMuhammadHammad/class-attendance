@@ -1,0 +1,1403 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* Class Attendance — everything runs and stays on this device.
+   No network calls are made with student data; Excel and backup files
+   are generated locally in the browser. */
+/* Old-Android insurance: the APK needs Android 7+ (minSdk 24), but an
+   old phone whose WebView was never updated can still be running a
+   much older engine. These guarded polyfills keep the app working
+   there; on any modern engine every one of them is a no-op. */
+if(!String.prototype.padStart){String.prototype.padStart=function(n,s){s=String(s||' ');var t=String(this);while(t.length<n)t=s+t;return t.slice(-Math.max(n,t.length));};}
+if(!Array.prototype.find){Array.prototype.find=function(f){for(var i=0;i<this.length;i++){if(f(this[i],i,this))return this[i];}return undefined;};}
+if(window.NodeList&&!NodeList.prototype.forEach){NodeList.prototype.forEach=Array.prototype.forEach;}
+if(window.Element&&!Element.prototype.closest){Element.prototype.closest=function(sel){var el=this;while(el&&el.nodeType===1){if(el.matches&&el.matches(sel))return el;el=el.parentElement;}return null;};}
+if(!Object.assign){Object.assign=function(t){for(var i=1;i<arguments.length;i++){var s=arguments[i];if(s)for(var k in s)if(Object.prototype.hasOwnProperty.call(s,k))t[k]=s[k];}return t;};}
+if(!Array.from){Array.from=function(a){var r=[];for(var i=0;i<a.length;i++)r.push(a[i]);return r;};}
+if(typeof Promise==='undefined'){window.Promise=function(){};Promise.resolve=function(v){return{then:function(f){var r=f(v);return(r&&typeof r.then==='function')?r:Promise.resolve(r);}};};}
+if(typeof TextEncoder==='undefined'){window.TextEncoder=function(){};TextEncoder.prototype.encode=function(str){var u=unescape(encodeURIComponent(str)),a=new Uint8Array(u.length);for(var i=0;i<u.length;i++)a[i]=u.charCodeAt(i);return a;};}
+var STORAGE_KEY = 'cr-attendance-v1';
+/* Attendance is only Present or Absent. */
+var STATUS_LABEL = {P:'Present', A:'Absent', M:'Medical leave'};
+var STATUS_CODE  = {P:'P', A:'A', M:'M'};
+
+function uid(){
+  var chars='abcdefghijklmnopqrstuvwxyz0123456789', out='';
+  try{
+    var buf=new Uint8Array(12); crypto.getRandomValues(buf);
+    for(var i=0;i<12;i++) out+=chars[buf[i]%36];
+    return out;
+  }catch(e){
+    return Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+  }
+}
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+/* Icon-first: one SVG set; icon buttons carry aria-label + data-tip
+   ("Label|one-line info") shown on tap (status) / long-press / hover. */
+var ICON_PATHS={
+ edit:'<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
+ status:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',
+ trash:'<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 15h10l1-15"/><path d="M10 11v6M14 11v6"/>',
+ restore:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+ open:'<path d="m9 6 6 6-6 6"/>',
+ undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+ download:'<path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 21h16"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ chart:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+ calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+ ban:'<circle cx="12" cy="12" r="9"/><path d="m5.5 5.5 13 13"/>',
+ check:'<path d="m4 12.5 5 5L20 6.5"/>',
+ x:'<path d="M5 5l14 14M19 5 5 19"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+ shield:'<path d="M12 3l8 3v6c0 4.5-3.4 7.7-8 9-4.6-1.3-8-4.5-8-9V6z"/>',
+ database:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+ list:'<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+ layers:'<path d="m12 3 10 5-10 5L2 8z"/><path d="m2 13 10 5 10-5"/>',
+ save:'<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3"/><path d="M8 21v-7h8v7"/>',
+ dots:'<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+ eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+ star:'<path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/>',
+ users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><path d="M16 5.5a3.5 3.5 0 0 1 0 6.5"/>',
+ alert:'<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5h.01"/>',
+ file:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/>',
+ toggle:'<rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/>',
+ copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+ help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.2V13"/><path d="M12 17h.01"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.8h.01"/>',
+ back:'<path d="m14.5 5-7 7 7 7"/>',
+ next:'<path d="m9.5 5 7 7-7 7"/>',
+ sheet:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 15h18M9 4v16M15 4v16"/>'
+};
+function icon(name,size){
+  return '<svg class="ic-svg" width="'+(size||20)+'" height="'+(size||20)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+(ICON_PATHS[name]||'')+'</svg>';
+}
+function iconBtnAttrs(label,info){ return ' aria-label="'+esc(label)+'" data-tip="'+esc(label+'|'+info)+'"'; }
+function todayISO(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function fmtDate(iso){
+  if(!iso) return '';
+  var p=iso.split('-'); if(p.length!==3) return iso;
+  var d=new Date(+p[0],+p[1]-1,+p[2]);
+  return d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+}
+/* "Monday, 21 December 2026" — always that order, whatever the
+   phone locale, so the Mark landing date is unambiguous. */
+function todayHeadingText(){
+  var days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  var months=['January','February','March','April','May','June','July',
+              'August','September','October','November','December'];
+  var d=new Date();
+  return days[d.getDay()]+', '+d.getDate()+' '+months[d.getMonth()]+' '+d.getFullYear();
+}
+/* Collapsed (scrolled) title: one short line — "Wednesday, 23 Dec".
+   The full two-line date scaled down still overlapped the rows
+   scrolling beneath it; one line sits inside the header fade. */
+function todayHeadingShortText(){
+  var days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  var months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var d=new Date();
+  return days[d.getDay()]+', '+d.getDate()+' '+months[d.getMonth()];
+}
+/* The header's large title IS the date on Today (never a small
+   "Today" duplicated above a large date in the content), the tab
+   name elsewhere. Midnight rollover repaints it in place. */
+function updateMarkDateHeading(){
+  if(typeof currentView!=='undefined'&&currentView!=='mark') return;
+  var large=document.getElementById('largeTitle');
+  if(large){
+    /* One line: "Thursday, 24 Dec". The year lives in Past
+       lectures / exports; the full date stays as the label. */
+    large.textContent=todayHeadingShortText();
+    large.setAttribute('aria-label',todayHeadingText());
+    large.classList.add('is-date');
+  }
+  var compact=document.getElementById('compactTitle');
+  if(compact&&!document.body.classList.contains('roster-open'))
+    compact.textContent=todayHeadingShortText();
+  /* The 20s tick rewrites the full date even while scrolled into
+     the strip; repaint immediately so the collapsed short form
+     (and strip geometry) is restored in the same frame. */
+  if(typeof paintTitleCollapse==='function'&&
+     typeof appScrollY==='function') paintTitleCollapse(appScrollY());
+}
+function fmtDateLong(iso){
+  if(!iso) return '';
+  var p=iso.split('-'); var d=new Date(+p[0],+p[1]-1,+p[2]);
+  return d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+}
+function fmtTime(t){
+  if(!t) return '';
+  var p=t.split(':'); var h=+p[0], m=p[1]||'00';
+  var suffix=h>=12?'PM':'AM'; var h12=h%12===0?12:h%12;
+  return h12+':'+m+' '+suffix;
+}
+/* One lecture can span several timetable periods. Its stored start
+   is `time`; `endTime` is present on block/manual lectures with a
+   known end. Older records have no endTime and keep showing (and
+   counting) exactly as recorded. */
+function timeRangeLabel(start,end){
+  if(!start) return '';
+  if(!end||end<=start) return fmtTime(start);
+  var s=fmtTime(start), e=fmtTime(end);
+  if(s.slice(-2)===e.slice(-2)) s=s.slice(0,-3);
+  return s+'–'+e;
+}
+function lectureTimeLabel(lec){
+  return lec?timeRangeLabel(lec.time,lec.endTime):'';
+}
+function naturalCmp(a,b){ return String(a).localeCompare(String(b),undefined,{numeric:true,sensitivity:'base'}); }
+function norm(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g,' '); }
+/* Name/text hygiene at entry points only — stored records are never
+   rewritten silently on load. Control characters (NUL, tabs, pasted
+   line breaks…) become spaces, whitespace collapses, and the result
+   is capped without splitting a surrogate pair. */
+function cleanText(s,max){
+  var t=String(s==null?'':s)
+    .replace(/[\u0000-\u001F\u007F-\u009F\uFFFE\uFFFF]/g,' ')
+    .replace(/\s+/g,' ').trim();
+  if(t.length>max){
+    t=t.slice(0,max);
+    if(/[\uD800-\uDBFF]$/.test(t)) t=t.slice(0,-1);
+    t=t.trim();
+  }
+  return t;
+}
+function cleanName(s){ return cleanText(s,100); }
+/* Defect 133 (code96): name length limit with a plain error,
+   never silent truncation. cleanName caps at 100; entry points
+   check the cleaned length first and refuse plainly. An
+   existing stored name left unchanged always saves (callers
+   compare raw to stored before checking), so long names from
+   older data/backups are never broken or shortened silently. */
+var NAME_LIMIT=100, SUBJECT_NAME_LIMIT=200;
+function nameLengthError(raw,limit,label){
+  return cleanText(raw,100000).length>limit
+    ? label+' is too long — up to '+limit+' characters.' : '';
+}
+function plural(n,word){ return n+' '+word+(n===1?'':'s'); }
+/* Roll numbers + attendance rules are configurable in Preferences
+   (the global pack) so another class/college can use the app as-is.
+   Defaults are this class's rules exactly: prefix 2026-SE-, 3 digits,
+   eligibility 75%, warning at 80% or below, minimum 5 held lectures.
+   Changing the format NEVER rewrites stored rolls, history or Excel:
+   it only shapes new students, roll range, bare-number search and
+   previews. A stored roll's identity is its number, so 435,
+   2026-SE-435 and CS-0435 are the same student for duplicates. */
+var PREF_DEFAULTS={rollPrefix:'2026-SE-',rollDigits:3,
+  eligibilityPct:75,warningPct:80,minLectures:5};
+function prefInt(v,fallback,lo,hi){
+  var n=(typeof v==='number'&&isFinite(v))?Math.round(v):fallback;
+  return Math.min(hi,Math.max(lo,n));
+}
+function prefSettings(){
+  return (typeof state!=='undefined'&&state&&state.settings)||{};
+}
+function rollDigits(){
+  return prefInt(prefSettings().rollDigits,PREF_DEFAULTS.rollDigits,2,6);
+}
+/* Single source for every threshold decision: warnings, at-risk
+   badge, Today, subject stats, student view, red %, absences left,
+   recovery and Excel all read rules from here. */
+function attendanceRules(){
+  var set=prefSettings();
+  return {
+    eligibility:prefInt(set.eligibilityPct,PREF_DEFAULTS.eligibilityPct,1,100),
+    warning:prefInt(set.warningPct,PREF_DEFAULTS.warningPct,1,100),
+    minLectures:prefInt(set.minLectures,PREF_DEFAULTS.minLectures,1,50)};
+}
+/* Integer comparisons only, so the edges are exact: exactly at the
+   eligibility % is NOT red/below; exactly at the warning % IS listed. */
+function isBelowEligibility(present,held){
+  return held>0&&present*100<attendanceRules().eligibility*held;
+}
+function isWarningLevel(present,held){
+  return held>0&&present*100<=attendanceRules().warning*held;
+}
+function pctBelowEligibility(pct){
+  return pct!==null&&pct!==undefined&&pct<attendanceRules().eligibility/100;
+}
+/* Amber zone: at/below the warning % but not below eligibility. */
+function pctWarningLevel(pct){
+  return pct!==null&&pct!==undefined&&
+    pct<=attendanceRules().warning/100&&!pctBelowEligibility(pct);
+}
+function rollExampleNumber(digits,variant){
+  var base=variant===2?'113':variant===3?'455':'445', out='';
+  while(out.length<digits) out+=base;
+  return out.slice(0,digits);
+}
+/* User-entered prefixes are REJECTED when they end in a digit (see
+   Preferences) — never silently stripped.
+   cleanRollPrefix below is only a repair for already-stored or
+   imported values. An empty prefix (plain numbers) is valid. */
+function rollPrefixError(p){
+  var v=String(p==null?'':p).trim();
+  if(v.length>24) return 'That prefix is too long — keep it to 24 characters or fewer.';
+  return /\d$/.test(v)
+    ? 'A prefix cannot end in a digit — those digits would be stuck in front of every roll (e.g. '+rollExampleNumber(rollDigits())+' becoming 10'+rollExampleNumber(rollDigits())+'). End it with a dash, like 2026-SE-, or leave it empty for plain numbers.'
+    : '';
+}
+function cleanRollPrefix(p){
+  var s=String(p==null?'':p).trim().slice(0,24);
+  if(!s) return '';
+  /* A prefix ending in digits would merge into the roll number
+     ("2026-SE-10" + 435 to …10435). Strip the stray trailing digits so
+     that can never happen; a digits-only prefix falls back to the
+     default one. */
+  if(/\d$/.test(s)){
+    s=s.replace(/\d+$/,'');
+    if(!s) s=PREF_DEFAULTS.rollPrefix;
+  }
+  return s;
+}
+function rollPrefix(){
+  var raw=(prefSettings().rollPrefix!=null)
+    ? String(prefSettings().rollPrefix) : PREF_DEFAULTS.rollPrefix;
+  return cleanRollPrefix(raw);
+}
+function padRollNumber(d,digits){
+  var s=String(d).replace(/^0+(?=\d)/,'');
+  var n=digits||3;
+  return s.length<=n?s.padStart(n,'0'):s;
+}
+function rollNumberPart(roll){
+  var m=String(roll||'').match(/(\d+)$/);
+  return m?m[1]:'';
+}
+/* A stored roll is sound if its number part is 2–6 digits, whatever
+   the current format: rolls added under an older format stay valid
+   and are never flagged just because Preferences changed. Entry of
+   NEW rolls is stricter — exactly the configured digits. */
+function isValidRoll(roll){
+  var part=rollNumberPart(roll);
+  return part.length>=2&&part.length<=6;
+}
+function shortRoll(roll){
+  var part=rollNumberPart(roll);
+  return part||String(roll||'');
+}
+/* Canonical form of an already-stored / full roll. Literal only:
+   the number part is preserved exactly as stored (never padded or
+   stripped to the configured digits), so a format change can never
+   rewrite a student's roll on load, restore or migration. */
+function normalizeRoll(input,prefix){
+  var raw=String(input||'').trim().replace(/\s+/g,'');
+  if(!raw) return '';
+  var pfx=cleanRollPrefix(prefix!=null?prefix:rollPrefix());
+  if(/^\d+$/.test(raw)) return pfx+raw;
+  if(pfx){
+    var escP=pfx.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    var m=raw.match(new RegExp('^'+escP+'(\\d+)$','i')) ||
+          raw.match(new RegExp('^'+escP.replace(/-$/,'')+'-?(\\d+)$','i'));
+    if(m) return pfx+m[1];
+  }
+  return raw.toUpperCase();
+}
+function rollDigitsError(digits,need){
+  var ex=rollExampleNumber(need);
+  if(digits.length<need){
+    return '“'+digits+'” is only '+digits.length+' digit'+(digits.length===1?'':'s')+
+      ' — write the full '+need+'-digit roll (e.g. '+ex+'). Short numbers are not expanded.';
+  }
+  return '“'+digits+'” is '+digits.length+' digits — the roll part is exactly '+need+' digits (e.g. '+
+    digits.slice(-need)+'). Nothing is added in front of what you type.';
+}
+/* Validate one roll as typed for a NEW student. Returns {roll} or
+   {error}. Accepted: exactly the configured digits (445, or 0445 in
+   a 4-digit format) or a full official roll ending in exactly that
+   many digits (2026-SE-445 / CS-0445, any case). Incomplete and
+   over-long numbers are flagged per the configured digits.
+   opts.allowFullRollDigits (semester carry-forward only): a full
+   roll written under an older format (2–6 digit part) is kept
+   exactly as it was, so carrying students forward never breaks
+   after a format change; bare numbers stay strict. */
+function parseRollInput(input,prefix,opts){
+  opts=opts||{};
+  var need=opts.digits?prefInt(opts.digits,3,2,6):rollDigits();
+  var raw=String(input||'').trim().replace(/\s+/g,'');
+  if(!raw) return {error:'Enter the full '+need+'-digit roll (e.g. '+rollExampleNumber(need)+').'};
+  var pfx=cleanRollPrefix(prefix!=null?prefix:rollPrefix());
+  if(/^\d+$/.test(raw)){
+    if(raw.length!==need) return {error:rollDigitsError(raw,need)};
+    return {roll:pfx+raw};
+  }
+  if(pfx){
+    var escP=pfx.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    var m=raw.match(new RegExp('^'+escP+'(\\d+)$','i')) ||
+          raw.match(new RegExp('^'+escP.replace(/-$/,'')+'-?(\\d+)$','i'));
+    if(m){
+      if(m[1].length!==need){
+        if(opts.allowFullRollDigits&&m[1].length>=2&&m[1].length<=6)
+          return {roll:pfx+m[1]};
+        return {error:rollDigitsError(m[1],need)};
+      }
+      return {roll:pfx+m[1]};
+    }
+  }
+  var full=raw.match(/^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*[-_](\d+)$/) ||
+           raw.match(/^[A-Za-z]+(\d+)$/);
+  if(full){
+    if(full[1].length!==need){
+      if(opts.allowFullRollDigits&&full[1].length>=2&&full[1].length<=6)
+        return {roll:raw.toUpperCase()};
+      return {error:rollDigitsError(full[1],need)};
+    }
+    return {roll:raw.toUpperCase()};
+  }
+  return {error:'“'+raw+'” does not look like a roll — write the full '+need+'-digit roll (e.g. '+rollExampleNumber(need)+') or the full official roll (e.g. '+(pfx||'')+rollExampleNumber(need)+').'};
+}
+function rollCmp(a,b){
+  var ma=String(a).match(/(\d+)$/), mb=String(b).match(/(\d+)$/);
+  if(ma&&mb&&parseInt(ma[1],10)!==parseInt(mb[1],10)) return parseInt(ma[1],10)-parseInt(mb[1],10);
+  return naturalCmp(a,b);
+}
+/* Search only — never alters stored data. A bare number matches the
+   same roll number under any format (435 finds CS-0435); a shorter
+   number matches the end of the roll as a convenience (45 surfaces
+   445). A full roll from an older format finds its student too. */
+function rollMatches(roll,query){
+  var q=String(query||'').trim().toLowerCase().replace(/\s+/g,'');
+  if(!q) return true;
+  var part=rollNumberPart(roll);
+  if(/^\d+$/.test(q)){
+    if(!part) return false;
+    if(parseInt(q,10)===parseInt(part,10)) return true;
+    return q.length<part.length&&part.slice(-q.length)===q;
+  }
+  var r=norm(roll).replace(/\s+/g,'');
+  if(q.slice(-1)==='-'||q.slice(-1)==='_') return r.indexOf(q)===0;
+  var qPart=rollNumberPart(q);
+  if(qPart&&part&&parseInt(qPart,10)===parseInt(part,10)&&
+     /[a-z]/.test(q)) return true;
+  return r===q || r.slice(-(q.length+1))==='-'+q || r.slice(-(q.length+1))==='_'.concat(q) ||
+         norm(normalizeRoll(q)).replace(/\s+/g,'')===r;
+}
+function $(id){ return document.getElementById(id); }
+
+var SNAPSHOT_KEY = STORAGE_KEY+'-snapshots';
+var CHECKSUM_KEY = STORAGE_KEY+'-checksum';
+var LEGACY_KEY = STORAGE_KEY+'-premigration';
+var migratedFromLegacy = false;
+var snapshotAttemptKey = null; /* 'YYYY-MM-DD:lectureCount' of last daily-snapshot attempt */
+var mirrorTimer = null, mirrorPendingJson = null, mirrorLastJson = null, mirrorSavedOnFailure = false;
+var mirrorQueuedOnFailure = false; /* sent to mirror, native did not verify */
+var saveNoEvictSnapshots = false; /* restore: quota failure must not eat snapshots */
+var loadProblem = null; /* 'corrupt' | 'missing' | 'empty' when snapshots can help */
+var integrityProblem = null; /* 'checksum' when stored copy fails its check */
+var snapshotWriteError = false;
+var lastPersistedJson = null; /* last verified stored copy, for the overwrite guard */
+var lastPersistedCounts = null;
+var saveGuardBypass = false;
+var saveGuardPromptOpen = false;
+/* Simple checksum (two 32-bit hashes) — enough to detect a damaged or
+   half-written copy. It is an integrity check, not security. */
+function simpleHash(str){
+  var h1=5381, h2=2166136261;
+  for(var i=0;i<str.length;i++){
+    var c=str.charCodeAt(i);
+    h1=((h1<<5)+h1+c)>>>0;
+    h2^=c; h2=Math.imul(h2,16777619)>>>0;
+  }
+  return ('0000000'+h1.toString(16)).slice(-8)+('0000000'+h2.toString(16)).slice(-8);
+}
+/* Academic-calendar field constants must exist before loadState():
+   migrateState normalizes a stored calendar during load, and a
+   var defined further down would still be undefined then. */
+var CAL_FIELDS=['commence','midStart','resume','teachingEnd',
+  'finalStart','semesterEnd'];
+var CAL_LABELS={commence:'Classes commence',
+  midStart:'Mid-term exams start',resume:'Classes resume',
+  teachingEnd:'Teaching ends',finalStart:'Final exams start',
+  semesterEnd:'Semester ends'};
+var state = loadState();
+
+/* Preview dummy only: an already-seeded preview (no lectures, the
+   one dummy semester, no calendar yet) gains the dummy academic
+   calendar once, so the forecast preview is visible without
+   re-seeding. Real records and the APK are never touched, and
+   clearing the calendar later is respected (one-time key). */
+(function previewCalendarSeed(){
+  try{
+    if(window.AndroidBridge) return;
+    if(!/^https?:$/.test(location.protocol)) return;
+    var KEY='cr-attendance-preview-calendar-v1';
+    if(localStorage.getItem(KEY)) return;
+    localStorage.setItem(KEY,'checked');
+    if(!state||state.lectures.length||state.semesters.length!==1)
+      return;
+    var sem=state.semesters[0];
+    if(sem.id!=='sem1'||sem.calendar) return;
+    sem.calendar={commence:'2026-09-28',midStart:'2026-11-16',
+      resume:'2026-11-23',teachingEnd:'2027-01-15',
+      finalStart:'2027-01-18',semesterEnd:'2027-01-29',
+      breaks:[{id:'brk1',from:'2026-12-28',to:'2027-01-01',
+        label:'Winter break'}]};
+    if(typeof save==='function') save();
+  }catch(e){}
+})();
+var currentLectureId = null;
+var draftLecture = null; /* defect 95: untouched new roster, memory only */
+/* Edit-lock session: entering the edit PIN to edit a finished/past
+   lecture (or confirming without a PIN) unlocks further edits for
+   5 minutes. In memory only — reloading ends it. The lecture
+   just created and still open is the initial-marking session: its
+   taps are never PIN-gated or logged, even for a backfilled past
+   date, until the roster is left and the lecture is finished. */
+var editUnlockUntil = 0;
+var initialLectureId = null;
+var pendingRosterClose = false; /* swipe commit: close after the enter */
+var rosterFilter = 'all';
+var storageBroken = false;
+
+function defaultState(){
+  return {version:3, semesters:[], currentSemesterId:null, selectedSemesterId:null,
+          students:[], subjects:[], lectures:[], timetable:[], skipped:[], undoOps:[],
+          changeLog:[], /* audit log: finished/past lecture changes, newest last, cap 1000 */
+          teachers:[], /* universal directory: every instructor, all semesters */
+          settings:{pinHash:null,pinSalt:null,editPinNoticeSeen:false,editPinNoticePending:false,
+                    pinRecoveryQuestion:null,pinRecoveryAnswerHash:null,pinRecoveryAnswerSalt:null,
+                    pinRecoveryQ1:null,pinRecoveryA1Hash:null,pinRecoveryA1Salt:null,
+                    pinRecoveryQ2:null,pinRecoveryA2Hash:null,pinRecoveryA2Salt:null,
+                    pinRecoveryFails:0,pinRecoveryUntil:0,pinRecoveryPromptDismissed:false,
+                    lastBackupAt:null,lastSubjectId:null,rollPrefix:'2026-SE-',rollDigits:3,
+                    eligibilityPct:75,warningPct:80,minLectures:5,
+                    lastSavedAt:null,lockFails:0,lockUntil:0,haptics:true,
+                    nextStudentN:1,seq:0,lastSnapshotDate:null,lastSnapshotLectures:null}};
+}
+function stateHasData(st){
+  return !!st&&(((st.students||[]).length>0)||((st.subjects||[]).length>0)||((st.lectures||[]).length>0));
+}
+function validStateShape(parsed){
+  return !!parsed&&typeof parsed==='object'&&
+    Array.isArray(parsed.students)&&Array.isArray(parsed.subjects)&&Array.isArray(parsed.lectures)&&
+    parsed.students.every(function(s){return s&&typeof s==='object';})&&
+    parsed.subjects.every(function(s){return s&&typeof s==='object';})&&
+    parsed.lectures.every(function(l){return l&&typeof l==='object'&&typeof l.date==='string';});
+}
+/* Backup-file validation (restore only — stored state keeps the
+   lenient validStateShape + migrateState repair path, so a damaged
+   on-device copy can still be recovered instead of locked out).
+   A hand-edited or damaged backup must be refused BEFORE the confirm
+   sheet, untouched: impossible calendar dates (2026-13-45, Feb 30),
+   duplicate student ids / numbers, and duplicate rolls inside one
+   semester never reach migrateState, whose job is repairing legacy
+   shapes, not blessing corrupt ones.
+   Every check is scoped to a KNOWN path, never to a bare key name:
+   `from`/`to` are dates on a medical-leave period but mark statuses
+   ('P'/'A'/'M') on a change-log entry, so a generic "every from/to
+   is a date" walk rejects every genuine backup that ever corrected
+   a finished lecture's mark. Likewise duplicates are scoped: the
+   same roll in two semesters is one student carried forward, an
+   undo journal's prior lecture legitimately shares its id with the
+   live lecture, and a personId repeats across semesters by design —
+   none of those is a duplicate. Optional date fields may be empty
+   or absent (legacy backups); when present and non-empty they must
+   be real calendar dates. Returns a structured verdict
+   ({ok:true} / {ok:false,code,category?}) so the restore sheet can
+   say what is actually wrong instead of one generic refusal; a
+   verdict never carries a student name, roll or field value. */
+function isRealDateStr(s){
+  if(typeof s!=='string') return false;
+  var m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return false;
+  var year=+m[1],month=+m[2],day=+m[3];
+  if(month<1||month>12||day<1) return false;
+  var leap=(year%4===0&&year%100!==0)||year%400===0;
+  var days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  return day<=days[month-1];
+}
+
+/* ---------- academic calendar (optional, per semester) ----------
+   Department dates, added when released — never required.
+   sem.calendar = {commence,midStart,resume,teachingEnd,finalStart,
+   semesterEnd,breaks:[{id,from,to,label}]} with '' for unreleased
+   dates; a semester with no calendar simply has no field, and old
+   semesters/backups restore exactly as before. Partial dates are
+   first-class: till-mid forecast needs commence + midStart, full
+   needs commence + midStart + resume + teachingEnd, final and
+   semester-end are context only. The calendar never creates
+   attendance: it only bounds which scheduled lectures are still
+   possible. Excel stays recorded lectures only. */
+/* CAL_FIELDS / CAL_LABELS are defined above loadState(). */
+function calDateAdd(iso,days){
+  var p=String(iso||'').split('-');
+  if(p.length!==3) return '';
+  var d=new Date(+p[0],+p[1]-1,+p[2]+days);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+
+    '-'+String(d.getDate()).padStart(2,'0');
+}
+function calWeekday(iso){
+  var p=String(iso||'').split('-');
+  return p.length===3?new Date(+p[0],+p[1]-1,+p[2]).getDay():0;
+}
+function normalizeAcademicCalendar(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)) return null;
+  var cal={breaks:[]}, any=false;
+  CAL_FIELDS.forEach(function(k){
+    cal[k]=isRealDateStr(raw[k])?raw[k]:'';
+    if(cal[k]) any=true;
+  });
+  var seenIds={};
+  (Array.isArray(raw.breaks)?raw.breaks:[]).forEach(function(b){
+    if(!b||typeof b!=='object') return;
+    if(!isRealDateStr(b.from)||!isRealDateStr(b.to)||b.from>b.to)
+      return;
+    var id=isSafeId(b.id)&&!seenIds[b.id]?b.id:uid();
+    seenIds[id]=true;
+    cal.breaks.push({id:id,from:b.from,to:b.to,
+      label:cleanText(typeof b.label==='string'?b.label:'',60)});
+  });
+  cal.breaks.sort(function(a,b){
+    return a.from<b.from?-1:a.from>b.from?1:
+      (a.to<b.to?-1:a.to>b.to?1:0);
+  });
+  /* Stored damage repair only (backup validation and the editor
+     refuse overlaps up front): merge overlapping breaks so a
+     damaged copy can never double-exclude a day. */
+  var merged=[];
+  cal.breaks.forEach(function(b){
+    var last=merged[merged.length-1];
+    if(last&&b.from<=last.to){
+      if(b.to>last.to) last.to=b.to;
+      if(!last.label) last.label=b.label;
+    }else merged.push(b);
+  });
+  cal.breaks=merged.slice(0,50);
+  if(cal.breaks.length) any=true;
+  return any?cal:null;
+}
+function calendarOf(sem){
+  return sem?normalizeAcademicCalendar(sem.calendar):null;
+}
+function validateAcademicCalendar(cal){
+  if(!cal) return '';
+  for(var i=0;i<CAL_FIELDS.length;i++){
+    var v=cal[CAL_FIELDS[i]];
+    if(v&&!isRealDateStr(v))
+      return CAL_LABELS[CAL_FIELDS[i]]+' is not a real date.';
+  }
+  var equalOk={'resume|teachingEnd':1,'finalStart|semesterEnd':1,
+    'commence|teachingEnd':1,'commence|semesterEnd':1};
+  for(var a=0;a<CAL_FIELDS.length;a++){
+    for(var b=a+1;b<CAL_FIELDS.length;b++){
+      var ka=CAL_FIELDS[a],kb=CAL_FIELDS[b];
+      if(!cal[ka]||!cal[kb]) continue;
+      var ok=equalOk[ka+'|'+kb]?cal[ka]<=cal[kb]:cal[ka]<cal[kb];
+      if(!ok) return CAL_LABELS[kb]+' must be '+
+        (equalOk[ka+'|'+kb]?'on or after ':'after ')+
+        CAL_LABELS[ka].toLowerCase()+' ('+fmtDate(cal[ka])+').';
+    }
+  }
+  var breaks=(cal.breaks||[]).slice().sort(function(x,y){
+    return x.from<y.from?-1:x.from>y.from?1:0;
+  });
+  for(var j=0;j<breaks.length;j++){
+    var br=breaks[j];
+    if(!isRealDateStr(br.from)||!isRealDateStr(br.to))
+      return 'Every break needs both a From and a To date.';
+    if(br.from>br.to)
+      return 'A break ends before it starts — swap its dates.';
+    if(j&&br.from<=breaks[j-1].to)
+      return 'Breaks overlap ('+fmtDate(breaks[j-1].from)+' – '+
+        fmtDate(breaks[j-1].to)+' and '+fmtDate(br.from)+' – '+
+        fmtDate(br.to)+'). Merge them into one break.';
+    if(cal.midStart){
+      var midEnd=cal.resume?calDateAdd(cal.resume,-1):cal.midStart;
+      if(br.from<=midEnd&&br.to>=cal.midStart)
+        return 'That break overlaps mid-term exams.';
+    }
+    if(cal.finalStart){
+      var finEnd=cal.semesterEnd||cal.finalStart;
+      if(br.from<=finEnd&&br.to>=cal.finalStart)
+        return 'That break overlaps final exams.';
+    }
+  }
+  return '';
+}
+function academicRanges(cal,scope){
+  if(!cal||!cal.commence||!cal.midStart||
+     cal.commence>=cal.midStart) return null;
+  var first=[cal.commence,calDateAdd(cal.midStart,-1)];
+  if(scope==='mid') return [first];
+  if(!cal.resume||!cal.teachingEnd||cal.resume>cal.teachingEnd)
+    return null;
+  return [first,[cal.resume,cal.teachingEnd]];
+}
+function breakOnDate(cal,date){
+  if(!cal||!date) return null;
+  for(var i=0;i<(cal.breaks||[]).length;i++){
+    var b=cal.breaks[i];
+    if(date>=b.from&&date<=b.to) return b;
+  }
+  return null;
+}
+/* Context for one date. Exam/break/before/after kinds suppress
+   the normal timetable suggestion on Today; manual marking and
+   backfill stay available. With no resume date the mid-exam end
+   is genuinely unknown, so the exam context holds until teaching
+   ends (or a resume date is added) rather than inventing an end. */
+function academicPhase(cal,date){
+  if(!cal||!date) return {kind:'none'};
+  var br=breakOnDate(cal,date);
+  if(br) return {kind:'break',break:br};
+  if(cal.semesterEnd&&date>cal.semesterEnd)
+    return {kind:'afterSemester'};
+  if(cal.finalStart&&date>=cal.finalStart&&
+     (!cal.semesterEnd||date<=cal.semesterEnd))
+    return {kind:'final'};
+  if(cal.teachingEnd&&date>cal.teachingEnd)
+    return {kind:'afterTeaching'};
+  if(cal.midStart&&date>=cal.midStart&&
+     (!cal.resume||date<cal.resume))
+    return {kind:'mid'};
+  if(cal.commence&&date<cal.commence) return {kind:'before'};
+  return {kind:'teaching'};
+}
+function isTeachingDate(cal,date){
+  var kind=academicPhase(cal,date).kind;
+  return kind==='none'||kind==='teaching';
+}
+function leadForecastScope(cal,date){
+  var mid=!!academicRanges(cal,'mid'),
+      full=!!academicRanges(cal,'full');
+  if(full&&cal.midStart&&date>=cal.midStart) return 'full';
+  if(mid) return 'mid';
+  if(full) return 'full';
+  return null;
+}
+/* Exact integer forecast: present P of eligible held H, R
+   scheduled lectures still possible, eligibility E%. Total
+   possible T=H+R. Must attend enough of R to reach E% of T;
+   can-miss is what remains. Impossible keeps the honest max. */
+function forecastMath(present,held,remaining,eligibility){
+  var total=held+remaining;
+  if(total<=0) return null;
+  var needTotal=Math.ceil(eligibility*total/100);
+  var must=Math.max(0,needTotal-present);
+  var possible=must<=remaining;
+  return {present:present,held:held,remaining:remaining,
+    total:total,mustAttend:must,
+    canMiss:possible?remaining-must:null,
+    possible:possible,margin:remaining-must,
+    maxPct:(present+remaining)/total};
+}
+function calendarSummary(cal){
+  if(!cal) return '';
+  var parts=[];
+  if(cal.midStart) parts.push('Mid '+fmtDate(cal.midStart));
+  if(cal.teachingEnd)
+    parts.push('Teaching ends '+fmtDate(cal.teachingEnd));
+  if(cal.finalStart) parts.push('Final '+fmtDate(cal.finalStart));
+  if(cal.breaks&&cal.breaks.length)
+    parts.push(plural(cal.breaks.length,'break'));
+  if(!parts.length&&cal.commence)
+    parts.push('Classes commence '+fmtDate(cal.commence));
+  return parts.join(' · ');
+}
+
+/* Hostile JSON caps shared by picked .cabackup restore and
+   snapshot restore: iterative text scan before JSON.parse, then
+   an iterative structure walk. No recursion, bounded depth,
+   string length, token/node count and collection widths. */
+function validateJsonTextCapsReason(text){
+  var rawText=String(text==null?'':text).replace(/^\uFEFF/,'');
+  if(rawText.length>25*1024*1024) return 'too-large';
+  var depth=0,inStr=false,escaped=false,strLen=0,tokens=0;
+  for(var i=0;i<rawText.length;i++){
+    var ch=rawText.charAt(i);
+    if(inStr){
+      if(escaped) escaped=false;
+      else if(ch==='\\') escaped=true;
+      else if(ch==='"'){ inStr=false; strLen=0; }
+      else if(++strLen>100000) return 'too-large';
+    }else if(ch==='"'){ inStr=true; strLen=0; }
+    else if(ch==='{'||ch==='['){
+      if(++depth>32) return 'too-large';
+      if(++tokens>3000000) return 'too-large';
+    }else if(ch==='}'||ch===']'){ depth--; if(depth<0) return 'damaged'; }
+    else if(ch===','||ch===':'){
+      if(++tokens>3000000) return 'too-large';
+    }
+  }
+  /* Truncated/unbalanced is damaged, not too large. */
+  return (depth===0&&!inStr)?'':'damaged';
+}
+function validateJsonTextCaps(text){
+  return !validateJsonTextCapsReason(text);
+}
+function validateParsedJsonCaps(parsed){
+  var stack=[[parsed,0]],nodes=0;
+  while(stack.length){
+    var item=stack.pop(),node=item[0],nodeDepth=item[1];
+    if(++nodes>1500000) return false;
+    if(nodeDepth>32) return false;
+    if(typeof node==='string'){
+      if(node.length>100000) return false;
+    }else if(Array.isArray(node)){
+      if(node.length>100000) return false;
+      for(var ai=node.length-1;ai>=0;ai--)
+        stack.push([node[ai],nodeDepth+1]);
+    }else if(node&&typeof node==='object'){
+      var keys=Object.keys(node);
+      if(keys.length>20000) return false;
+      for(var ki=keys.length-1;ki>=0;ki--){
+        if(keys[ki].length>1000) return false;
+        stack.push([node[keys[ki]],nodeDepth+1]);
+      }
+    }
+  }
+  return true;
+}
+function validateBackupData(data,meta){
+  function isObj(x){ return !!x&&typeof x==='object'&&!Array.isArray(x); }
+  /* Structured verdict: {ok:true}, or {ok:false,code,category?}.
+     Codes: 'duplicate-roll', 'duplicate-records', 'invalid-date'
+     (category lecture/medical/semester/student when the field is
+     known), 'incomplete'. The import UI maps codes to wording;
+     no record value ever rides along in a verdict. */
+  function fail(code,category){
+    var verdict={ok:false,code:code};
+    if(category) verdict.category=category;
+    return verdict;
+  }
+  /* Optional date: absent/empty is a legacy shape, anything else
+     must be a real calendar date. */
+  function optDate(v){ return v===undefined||v===null||v===''||isRealDateStr(v); }
+  function optTime(v){
+    if(v===undefined||v===null||v==='') return true;
+    if(typeof v!=='string') return false;
+    var m=v.match(/^(\d{1,2}):(\d{2})$/);
+    return !!m&&+m[1]<=23&&+m[2]<=59;
+  }
+  function optStamp(v){
+    if(v===undefined||v===null) return true;
+    if(typeof v==='number') return isFinite(v)&&v>=0;
+    if(typeof v==='string'){
+      var dm=v.match(/^(\d{4}-\d{2}-\d{2})/);
+      return (!dm||isRealDateStr(dm[1]))&&!isNaN(Date.parse(v));
+    }
+    return false;
+  }
+  /* Duplicate ids inside ONE collection. Missing ids are a legacy
+     shape (sanitizeIds assigns them); a repeated present id makes
+     every reference to it ambiguous, so the file is refused. A
+     present id of the wrong type is corrupt data, not a duplicate. */
+  function uniqueIds(list){
+    var seen={};
+    for(var i=0;i<list.length;i++){
+      var id=list[i]&&list[i].id;
+      if(id===undefined||id===null||id==='') continue;
+      if(typeof id!=='string') return fail('incomplete');
+      if(seen[id]) return fail('duplicate-records');
+      seen[id]=true;
+    }
+    return null;
+  }
+  function validMedicalLeaves(list){
+    if(list===undefined||list===null) return null;
+    if(!Array.isArray(list)) return fail('incomplete');
+    if(list.length>1000) return fail('too-large');
+    var seen={};
+    for(var i=0;i<list.length;i++){
+      var p=list[i];
+      if(!isObj(p)) return fail('incomplete');
+      if(!isRealDateStr(p.from)||!isRealDateStr(p.to)||
+         p.from>p.to) return fail('invalid-date','medical');
+      if(p.id!==undefined&&p.id!==null&&p.id!==''){
+        if(typeof p.id!=='string') return fail('incomplete');
+        if(seen[p.id]) return fail('duplicate-records');
+        seen[p.id]=true;
+      }
+    }
+    return null;
+  }
+  /* Null-prototype: a restored status of 'toString'/'__proto__'
+     must not read as a valid enum via Object.prototype. */
+  var STUDENT_STATUSES=Object.assign(Object.create(null),
+    {active:1,inactive:1,left:1,dropped:1,repeating:1,section:1});
+  function validStudentDates(s){
+    /* Unknown restored status is corrupt/hostile data, never a
+       label to render: refuse the file whole. Absent/empty is the
+       legacy shape and migrates to active/inactive by archived. */
+    if(s.status!==undefined&&s.status!==null&&s.status!==''&&
+       !STUDENT_STATUSES[s.status]) return fail('incomplete');
+    if(!optDate(s.joinedDate)||!optDate(s.leftDate))
+      return fail('invalid-date','student');
+    if(isRealDateStr(s.joinedDate)&&isRealDateStr(s.leftDate)&&
+       s.joinedDate>s.leftDate) return fail('invalid-date','student');
+    if(s.history!==undefined&&s.history!==null){
+      if(!Array.isArray(s.history)) return fail('incomplete');
+      if(s.history.length>1000) return fail('too-large');
+      for(var i=0;i<s.history.length;i++){
+        var h=s.history[i];
+        if(!isObj(h)) return fail('incomplete');
+        if(!optDate(h.date)) return fail('invalid-date','student');
+      }
+    }
+    return validMedicalLeaves(s.medicalLeaves);
+  }
+  function validLecture(l){
+    if(!isObj(l)) return fail('incomplete');
+    if(l.status!==undefined&&l.status!==null&&l.status!==''&&
+       l.status!=='held'&&l.status!=='cancelled')
+      return fail('incomplete');
+    if(!isRealDateStr(l.date)) return fail('invalid-date','lecture');
+    if(!optTime(l.time)||!optTime(l.endTime)) return fail('incomplete');
+    /* Defect 132 (code96): a lecture ending at or before it
+       starts is corrupt/crafted — the editor refuses it, so a
+       backup carrying it is refused whole, never repaired. */
+    if(l.time&&l.endTime){
+      var tParts=l.time.split(':'), eParts=l.endTime.split(':');
+      if((+eParts[0]*60+ +eParts[1])<=(+tParts[0]*60+ +tParts[1]))
+        return fail('invalid-date','lecture');
+    }
+    if(!optStamp(l.createdAt)||!optStamp(l.finalisedAt))
+      return fail('invalid-date','lecture');
+    if(l.records!==undefined&&l.records!==null){
+      if(!isObj(l.records)) return fail('incomplete');
+      var keys=Object.keys(l.records);
+      if(keys.length>20000) return fail('too-large');
+      for(var i=0;i<keys.length;i++){
+        var v=l.records[keys[i]];
+        if(v!=='P'&&v!=='A'&&v!=='M'&&v!=='L'&&v!=='V')
+          return fail('incomplete');
+      }
+    }
+    if(l.roster!==undefined&&l.roster!==null&&!isObj(l.roster))
+      return fail('incomplete');
+    if(isObj(l.roster)&&Object.keys(l.roster).length>20000)
+      return fail('too-large');
+    var lists=['absent','blank','skip','present','medical'];
+    for(var j=0;j<lists.length;j++){
+      var list=l[lists[j]];
+      if(list===undefined||list===null) continue;
+      if(!Array.isArray(list)) return fail('incomplete');
+      if(list.length>20000) return fail('too-large');
+      if(!list.every(function(n){
+        return typeof n==='number'&&isFinite(n);
+      })) return fail('incomplete');
+    }
+    if(l.extra!==undefined&&l.extra!==null&&!isObj(l.extra))
+      return fail('incomplete');
+    if(isObj(l.extra)&&Object.keys(l.extra).length>20000)
+      return fail('too-large');
+    if(isObj(l.extra)){
+      var extraKeys=Object.keys(l.extra);
+      for(var ek=0;ek<extraKeys.length;ek++){
+        var entry=l.extra[extraKeys[ek]];
+        if(!isObj(entry)) return fail('incomplete');
+        if(entry.status!==undefined&&entry.status!==null&&
+           entry.status!==''&&entry.status!=='P'&&
+           entry.status!=='A'&&entry.status!=='M'&&
+           entry.status!=='L'&&entry.status!=='V')
+          return fail('incomplete');
+      }
+    }
+    return null;
+  }
+  if(!isObj(data)||!Array.isArray(data.students)||
+     !Array.isArray(data.subjects)||!Array.isArray(data.lectures))
+    return fail('incomplete');
+  /* Hostile-size caps before any per-record loop, migration or
+     count comparison. Generous for a real class history; a file
+     past these is refused whole, nothing restored. */
+  var caps={students:20000,subjects:5000,lectures:100000,
+    semesters:200,timetable:20000,skipped:100000,undoOps:20000,
+    changeLog:10000,teachers:10000};
+  for(var capKey in caps){
+    var capList=data[capKey];
+    if(capList!==undefined&&capList!==null&&
+       (!Array.isArray(capList)||capList.length>caps[capKey]))
+      return fail(capList&&capList.length>caps[capKey]
+        ?'too-large':'incomplete');
+  }
+  if(!data.students.every(isObj)||!data.subjects.every(isObj)||
+     !data.lectures.every(isObj)) return fail('incomplete');
+  var collections=['semesters','timetable','skipped','undoOps',
+    'changeLog','teachers'];
+  for(var c=0;c<collections.length;c++){
+    var col=data[collections[c]];
+    if(col!==undefined&&col!==null&&!Array.isArray(col))
+      return fail('incomplete');
+  }
+  var semesters=data.semesters||[], timetable=data.timetable||[],
+      skipped=data.skipped||[], undoOps=data.undoOps||[],
+      changeLog=data.changeLog||[], teachers=data.teachers||[];
+  if(!semesters.every(isObj)||!timetable.every(isObj)||
+     !skipped.every(isObj)||!undoOps.every(isObj)||
+     !changeLog.every(isObj)) return fail('incomplete');
+  var idCheck=uniqueIds(semesters)||uniqueIds(data.students)||
+    uniqueIds(data.subjects)||uniqueIds(data.lectures)||
+    uniqueIds(timetable)||uniqueIds(skipped);
+  if(idCheck) return idCheck;
+  /* Semester bounds. */
+  for(var i=0;i<semesters.length;i++){
+    if(!optDate(semesters[i].startDate)||
+       !optDate(semesters[i].endDate)||
+       !optStamp(semesters[i].createdAt))
+      return fail('invalid-date','semester');
+    if(isRealDateStr(semesters[i].startDate)&&
+       isRealDateStr(semesters[i].endDate)&&
+       semesters[i].startDate>semesters[i].endDate)
+      return fail('invalid-date','semester');
+    /* Academic calendar is optional; when present its dates must
+       be real, chronological, and its breaks non-overlapping —
+       the same rules the editor enforces. Missing = old backup. */
+    var calRaw=semesters[i].calendar;
+    if(calRaw!==undefined&&calRaw!==null){
+      if(!isObj(calRaw)) return fail('incomplete');
+      var calFields=['commence','midStart','resume','teachingEnd',
+        'finalStart','semesterEnd'];
+      for(var cf=0;cf<calFields.length;cf++)
+        if(!optDate(calRaw[calFields[cf]]))
+          return fail('invalid-date','semester');
+      if(calRaw.breaks!==undefined&&calRaw.breaks!==null){
+        if(!Array.isArray(calRaw.breaks)) return fail('incomplete');
+        if(calRaw.breaks.length>1000) return fail('too-large');
+        var seenBreakIds={};
+        for(var cb=0;cb<calRaw.breaks.length;cb++){
+          var brk=calRaw.breaks[cb];
+          if(!isObj(brk)||!isRealDateStr(brk.from)||
+             !isRealDateStr(brk.to)||brk.from>brk.to)
+            return fail('invalid-date','semester');
+          if(brk.label!==undefined&&brk.label!==null&&
+             typeof brk.label!=='string') return fail('incomplete');
+          if(brk.id!==undefined&&brk.id!==null&&brk.id!==''){
+            if(typeof brk.id!=='string') return fail('incomplete');
+            if(seenBreakIds[brk.id])
+              return fail('duplicate-records');
+            seenBreakIds[brk.id]=true;
+          }
+        }
+      }
+      if(validateAcademicCalendar(
+           normalizeAcademicCalendar(calRaw)||{breaks:[]}))
+        return fail('invalid-date','semester');
+      /* normalize merges overlaps for repair; a backup file with
+         overlapping breaks is refused, not silently rewritten. */
+      var rawBreaks=(calRaw.breaks||[]).slice().sort(function(x,y){
+        return x.from<y.from?-1:x.from>y.from?1:0;
+      });
+      for(var ob=1;ob<rawBreaks.length;ob++)
+        if(rawBreaks[ob].from<=rawBreaks[ob-1].to)
+          return fail('invalid-date','semester');
+    }
+  }
+  /* Students: identity (id, number, roll within its semester) is
+     unique; the same roll under another semester is the same person
+     carried forward and restores fine. */
+  var seenN={}, seenRoll={};
+  for(var s=0;s<data.students.length;s++){
+    var st=data.students[s];
+    if(typeof st.roll!=='string'||!st.roll.trim()||
+       typeof st.name!=='string') return fail('incomplete');
+    /* Absurd name lengths (crafted file) refused; the cap sits
+       far above the entry limit so any real stored name,
+       including older long ones, still restores whole. */
+    if(st.name.length>500||st.roll.length>200)
+      return fail('too-large');
+    var dateCheck=validStudentDates(st);
+    if(dateCheck) return dateCheck;
+    if(st.n!==undefined&&st.n!==null&&
+       !(typeof st.n==='number'&&isFinite(st.n)&&st.n>0))
+      return fail('incomplete');
+    if(typeof st.n==='number'&&isFinite(st.n)&&st.n>0){
+      if(seenN[st.n]) return fail('duplicate-records');
+      seenN[st.n]=true;
+    }
+    /* Key on the FULL normalised roll, prefix included: 2026-SE-401
+       and 2027-CE-401 in one semester are two different official
+       rolls, and refusing that backup would be the same false
+       positive this validator exists to avoid. Case, a bare number
+       (expanded with the backup's own prefix) and zero-padding are
+       normalisation variants of one roll and still collide. */
+    var backupPrefix=(data.settings&&
+      typeof data.settings.rollPrefix==='string')
+      ? data.settings.rollPrefix : undefined;
+    var fullRoll=norm(normalizeRoll(st.roll,backupPrefix))
+      .replace(/(\d+)$/,function(digits){ return padRollNumber(digits); });
+    var key=(st.semesterId||'')+'|'+fullRoll;
+    if(seenRoll[key]) return fail('duplicate-roll');
+    seenRoll[key]=true;
+  }
+  for(var b=0;b<data.subjects.length;b++){
+    var sub=data.subjects[b];
+    if(typeof sub.name!=='string'||typeof sub.instructor!=='string')
+      return fail('incomplete');
+    if(sub.name.length>1000||sub.instructor.length>500)
+      return fail('too-large');
+    if(Array.isArray(sub.slots)){
+      if(sub.slots.length>500) return fail('too-large');
+      for(var sl=0;sl<sub.slots.length;sl++){
+        var slot=sub.slots[sl];
+        if(!isObj(slot)||!optTime(slot.start)||!optTime(slot.end))
+          return fail('incomplete');
+        if(slot.day!==undefined&&slot.day!==null&&
+           !(typeof slot.day==='number'&&
+             Math.floor(slot.day)===slot.day&&
+             slot.day>=0&&slot.day<=6)) return fail('incomplete');
+      }
+    }
+  }
+  for(var l=0;l<data.lectures.length;l++){
+    var lectureCheck=validLecture(data.lectures[l]);
+    if(lectureCheck) return lectureCheck;
+  }
+  /* Orphan + duplicate-slot lectures: a checksummed but crafted/
+     damaged file must not restore lectures pointing at no subject
+     (they count in summaries with no owner) or two held lectures
+     occupying the same subject slot (double-counted). A cancelled
+     lecture overlapping a held one is a genuine shape (cancel,
+     then mark another) and stays allowed; a deleted lecture in
+     undoOps overlapping a live one is Recently deleted, handled
+     at restore time, not refused here. Legacy subjects without
+     ids skip the orphan check rather than strand a real backup. */
+  var subjectIds={}, anySubjectId=false;
+  data.subjects.forEach(function(x){
+    if(typeof x.id==='string'&&x.id){ subjectIds[x.id]=true;
+      anySubjectId=true; }
+  });
+  var heldSlots=[];
+  for(var ol=0;ol<data.lectures.length;ol++){
+    var olec=data.lectures[ol];
+    if(anySubjectId&&typeof olec.subjectId==='string'&&
+       olec.subjectId&&!subjectIds[olec.subjectId])
+      return fail('incomplete');
+    if(olec.status==='cancelled'||!olec.time) continue;
+    var orange=lectureRangeMinutes(olec.time,olec.endTime);
+    if(!orange) continue;
+    for(var hs=0;hs<heldSlots.length;hs++){
+      var prev=heldSlots[hs];
+      if(prev.semesterId===(olec.semesterId||'')&&
+         prev.subjectId===olec.subjectId&&prev.date===olec.date&&
+         orange.start<prev.end&&prev.start<orange.end)
+        return fail('duplicate-records');
+    }
+    heldSlots.push({semesterId:olec.semesterId||'',
+      subjectId:olec.subjectId,date:olec.date,
+      start:orange.start,end:orange.end});
+  }
+  for(var t=0;t<timetable.length;t++){
+    var tt=timetable[t];
+    if(tt.day!==undefined&&tt.day!==null&&
+       !(typeof tt.day==='number'&&
+         Math.floor(tt.day)===tt.day&&tt.day>=0&&tt.day<=6))
+      return fail('incomplete');
+    if(!optTime(tt.start)||!optTime(tt.end)) return fail('incomplete');
+  }
+  /* Skipped-slot / whole-day entries carry one date. */
+  for(var k=0;k<skipped.length;k++)
+    if(!optDate(skipped[k].date)) return fail('invalid-date','lecture');
+  /* Undo journal: its own date plus the prior lectures/skips/students
+     it would restore. Prior ids are NOT compared with live records —
+     sharing the live lecture's id is exactly how undo finds it. */
+  var UNDO_KIND_SET=Object.assign(Object.create(null),
+    {dayOff:1,cancelLecture:1,createCancelled:1,
+    deleteLecture:1,bulkStudents:1});
+  for(var u=0;u<undoOps.length;u++){
+    var op=undoOps[u];
+    if(op.kind!==undefined&&op.kind!==null&&op.kind!==''&&
+       !UNDO_KIND_SET[op.kind]) return fail('incomplete');
+    if(op.action!==undefined&&op.action!==null&&op.action!==''&&
+       op.action!=='archive'&&op.action!=='delete')
+      return fail('incomplete');
+    if(!optDate(op.date)||!optStamp(op.createdAt))
+      return fail('invalid-date','lecture');
+    if(op.prior!==undefined&&op.prior!==null){
+      if(!Array.isArray(op.prior)) return fail('incomplete');
+      if(op.prior.length>1000) return fail('too-large');
+      for(var p=0;p<op.prior.length;p++){
+        var priorCheck=validLecture(op.prior[p]);
+        if(priorCheck) return priorCheck;
+      }
+    }
+    if(op.priorSkipped!==undefined&&op.priorSkipped!==null){
+      if(!Array.isArray(op.priorSkipped)) return fail('incomplete');
+      if(op.priorSkipped.length>10000) return fail('too-large');
+      for(var ps=0;ps<op.priorSkipped.length;ps++){
+        if(!isObj(op.priorSkipped[ps])) return fail('incomplete');
+        if(!optDate(op.priorSkipped[ps].date))
+          return fail('invalid-date','lecture');
+      }
+    }
+    if(op.priorStudents!==undefined&&op.priorStudents!==null){
+      if(!Array.isArray(op.priorStudents)) return fail('incomplete');
+      if(op.priorStudents.length>20000) return fail('too-large');
+      for(var pe=0;pe<op.priorStudents.length;pe++){
+        var entry=op.priorStudents[pe];
+        if(!isObj(entry)||!isObj(entry.student))
+          return fail('incomplete');
+        var priorStudentCheck=validStudentDates(entry.student);
+        if(priorStudentCheck) return priorStudentCheck;
+      }
+    }
+  }
+  /* Change log: `at` is the timestamp and `date` the lecture date —
+     both must be real when present. `from`/`to` here are MARK
+     STATUSES (a corrected finished lecture: P -> A, A -> Medical),
+     never dates, and are validated as that enum only. */
+  /* Change-log kind/via are NOT restore-rejecting: legacy kinds
+     (e.g. 'medical') exist in old backups, and coercion
+     allowlists/drops unknown entries before anything renders. */
+  for(var g=0;g<changeLog.length;g++){
+    var e=changeLog[g];
+    if(e.at!==undefined&&e.at!==null&&
+       !((typeof e.at==='number'&&isFinite(e.at)&&e.at>0)||
+         (typeof e.at==='string'&&optStamp(e.at)&&
+          Date.parse(e.at)>0))) return fail('invalid-date','lecture');
+    if(!optDate(e.date)) return fail('invalid-date','lecture');
+    if(!optTime(e.time)) return fail('incomplete');
+    var marks=[e.from,e.to];
+    for(var m=0;m<marks.length;m++){
+      var mv=marks[m];
+      if(mv!==undefined&&mv!==null&&mv!==''&&mv!=='P'&&mv!=='A'&&
+         mv!=='M'&&mv!=='Medical') return fail('incomplete');
+    }
+  }
+  for(var tc=0;tc<teachers.length;tc++){
+    var teacher=teachers[tc];
+    if(typeof teacher!=='string'&&!isObj(teacher))
+      return fail('incomplete');
+    if(typeof teacher==='string'&&teacher.length>500)
+      return fail('too-large');
+    if(isObj(teacher)&&typeof teacher.name==='string'&&
+       teacher.name.length>500) return fail('too-large');
+    if(isObj(teacher)&&!optStamp(teacher.lastUsedAt))
+      return fail('invalid-date');
+  }
+  if(data.settings!==undefined&&data.settings!==null){
+    if(!isObj(data.settings)) return fail('incomplete');
+    var set=data.settings;
+    if(!optStamp(set.lastBackupAt)||!optStamp(set.lastSavedAt)||
+       !optStamp(set.lockUntil)||!optDate(set.lastSnapshotDate))
+      return fail('invalid-date');
+  }
+  /* File metadata (the wrapper around `data`): the export moment
+     must be a real timestamp, not an impossible calendar date. */
+  if(meta&&meta.exportedAt!==undefined&&meta.exportedAt!==null&&
+     meta.exportedAt!==''){
+    var exported=meta.exportedAt;
+    if(typeof exported==='number'){
+      if(!isFinite(exported)||exported<0) return fail('invalid-date');
+    }else if(typeof exported==='string'){
+      var dm=exported.match(/^(\d{4}-\d{2}-\d{2})/);
+      if(dm&&!isRealDateStr(dm[1])) return fail('invalid-date');
+      if(isNaN(Date.parse(exported))) return fail('invalid-date');
+    }else return fail('invalid-date');
+  }
+  return {ok:true};
+}
+function stateCounts(st){
+  st=st||state;
+  return {semesters:(st.semesters||[]).length,students:(st.students||[]).length,
+          subjects:(st.subjects||[]).length,lectures:(st.lectures||[]).length};
+}
+/* ---------- universal teacher directory ----------
+   One global list of instructors across ALL semesters — not per
+   semester, so it survives rollover and deleting a semester, rides
+   along in backups, and is seeded from existing subjects when an old
+   backup (or an older app version's data) has no directory yet.
+   Entries: {name (display spelling), uses, lastUsedAt}. Identity is
+   the normalised name: case, extra spacing and full stops do not
+   make a new teacher ("dr.  AHMED" = "Dr Ahmed"), and re-typing a
+   name with corrected spelling updates the display name. */
+function teacherKey(name){
+  return norm(cleanName(name)).replace(/[.'\u2019]/g,'').replace(/\s+/g,' ').trim();
+}
+function sanitiseTeachers(list){
+  var byKey={},out=[];
+  (Array.isArray(list)?list:[]).forEach(function(t){
+    var raw=(t&&typeof t==='object')?t.name:t;
+    var name=cleanName(typeof raw==='string'?raw:'');
+    var key=teacherKey(name);
+    if(!name||!key) return;
+    var uses=(t&&typeof t==='object'&&isFinite(+t.uses)&&+t.uses>0)?Math.floor(+t.uses):1;
+    var last=(t&&typeof t==='object'&&isFinite(+t.lastUsedAt)&&+t.lastUsedAt>0)?+t.lastUsedAt:0;
+    if(byKey[key]){
+      byKey[key].uses=Math.max(byKey[key].uses,uses);
+      byKey[key].lastUsedAt=Math.max(byKey[key].lastUsedAt,last);
+      return;
+    }
+    var entry={name:name,uses:uses,lastUsedAt:last};
+    byKey[key]=entry; out.push(entry);
+  });
+  return out;
+}
+/* Seed missing teachers from every subject in every semester
+   (archived included). Existing entries are never recomputed, so
+   running this on every load/restore cannot inflate counts. */
+function seedTeachers(st){
+  st.teachers=sanitiseTeachers(st.teachers);
+  var known={};
+  st.teachers.forEach(function(t){ known[teacherKey(t.name)]=t; });
+  var counts={},display={},latest={};
+  (st.subjects||[]).forEach(function(sub){
+    var name=cleanName(sub.instructor||''),key=teacherKey(name);
+    if(!key) return;
+    counts[key]=(counts[key]||0)+1;
+    if(!display[key]) display[key]=name;
+  });
+  (st.lectures||[]).forEach(function(l){
+    var key=teacherKey(l.instructor||'');
+    if(!key||!counts[key]) return;
+    var when=Date.parse((l.date||'')+'T00:00:00')||0;
+    if(when>(latest[key]||0)) latest[key]=when;
+  });
+  Object.keys(counts).forEach(function(key){
+    if(known[key]) return;
+    st.teachers.push({name:display[key],uses:counts[key],lastUsedAt:latest[key]||0});
+  });
+  return st.teachers;
+}
+/* Union two directories (restore): a learned teacher is never lost,
+   even when the backup predates the directory. */
+function mergeTeachers(target,extra){
+  var byKey={};
+  target.teachers=sanitiseTeachers(target.teachers);
+  target.teachers.forEach(function(t){ byKey[teacherKey(t.name)]=t; });
+  sanitiseTeachers(extra).forEach(function(t){
+    var key=teacherKey(t.name),cur=byKey[key];
+    if(!cur){ target.teachers.push(t); byKey[key]=t; return; }
+    cur.uses=Math.max(cur.uses,t.uses);
+    cur.lastUsedAt=Math.max(cur.lastUsedAt,t.lastUsedAt);
+  });
+  return target.teachers;
+}
+/* Auto-learn: saving a subject with an instructor remembers them.
+   A brand-new name joins the directory; a known name (any case or
+   spacing) updates its display spelling and recency. */
+function learnTeacher(name,countUse){
+  var clean=cleanName(name),key=teacherKey(clean);
+  if(!clean||!key) return null;
+  if(!Array.isArray(state.teachers)) state.teachers=[];
+  var entry=null;
+  state.teachers.forEach(function(t){ if(teacherKey(t.name)===key) entry=t; });
+  if(!entry){
+    entry={name:clean,uses:0,lastUsedAt:0};
+    state.teachers.push(entry);
+  }
+  entry.name=clean;
+  if(countUse!==false) entry.uses=(entry.uses||0)+1;
+  entry.lastUsedAt=Date.now();
+  return entry;
+}
+/* Suggestions for the instructor field: substring match on the
+   normalised name, most recently / most frequently used first. An
+   empty query offers the regulars; an exact match is not offered
+   back to itself. */
+function teacherSuggestions(query,limit){
+  var q=teacherKey(query||'');
+  return (Array.isArray(state.teachers)?state.teachers:[])
+    .filter(function(t){
+      var key=teacherKey(t.name);
+      return key&&key!==q&&(!q||key.indexOf(q)>=0);
+    })
+    .slice()
+    .sort(function(a,b){
+      return (b.lastUsedAt||0)-(a.lastUsedAt||0)||
+             (b.uses||0)-(a.uses||0)||naturalCmp(a.name,b.name);
+    })
+    .slice(0,limit||6);
+}
+/* ---------- compact lecture model (schema v3) ----------
+   A lecture no longer stores a full roster copy. Each student record
+   (once per semester) carries a short numeric id `n`; a lecture stores
+   only the exceptions:
+     absent:[n]  marked Absent
+     blank:[n]   on the roster but not marked (blank, never counts)
+     skip:[n]    would derive Present but was not on the roster
+                 (e.g. inactive when the lecture was created)
+     present:[n] marked Present but would not derive it
+                 (e.g. joined after the lecture date)
+     extra:{n:{roll,name}} identity/display override for a student
+                 whose record is gone or whose snapshot roll/name
+                 differs from the history-derived one
+     marked:true marks were set (distinguishes a held all-Present
+                 lecture from a never-marked cancelled one)
+   Everyone else eligible on the lecture date (joined/left dates) who
+   was already in the app when the lecture was created derives Present.
+   Migration from the old full-roster format encodes every discrepancy
+   as an exception and then validates status-for-status, so no mark,
+   blank, count or percentage can change. It is idempotent: slim
+   lectures pass through untouched. */
+function eligibleOnDate(student,date){
+  if(!date) return true;
+  if(student.joinedDate && date<student.joinedDate) return false;
+  if(student.leftDate && date>student.leftDate) return false;
+  return true;
+}
+function nameRollAt(student,date){
+  var roll=student.roll, name=student.name;
+  ['roll','name'].forEach(function(field){
+    var entries=(student.history||[]).filter(function(h){return h.field===field;});
+    if(!entries.length||!date) return;
+    var value=null;
+    entries.forEach(function(h){ if(h.date&&h.date<=date) value=h.new; });
+    if(value===null) value=entries[0].old;
+    if(field==='roll') roll=value; else name=value;
+  });
+  return {roll:roll,name:name};
+}
+function assignStudentNumbers(st){
+  if(!st.settings) st.settings={};
+  var seen={}, max=0;
+  (st.students||[]).forEach(function(x){
+    if(typeof x.n==='number'&&isFinite(x.n)&&x.n>0&&!seen[x.n]){ seen[x.n]=true; if(x.n>max) max=x.n; }
+    else x.n=null;
+    if(typeof x.addedSeq!=='number'||!isFinite(x.addedSeq)) x.addedSeq=0;
+  });
+  (st.students||[]).forEach(function(x){ if(x.n===null){ max++; x.n=max; seen[x.n]=true; } });
+  var next=(typeof st.settings.nextStudentN==='number'&&st.settings.nextStudentN>max)
+    ? st.settings.nextStudentN : max+1;
+  st.settings.nextStudentN=next;
+  if(typeof st.settings.seq!=='number'||!isFinite(st.settings.seq)) st.settings.seq=0;
+  (st.students||[]).forEach(function(x){ if(x.addedSeq>st.settings.seq) st.settings.seq=x.addedSeq; });
+  (st.lectures||[]).forEach(function(l){
+    if(typeof l.createdSeq!=='number'||!isFinite(l.createdSeq)) l.createdSeq=0;
+    if(l.createdSeq>st.settings.seq) st.settings.seq=l.createdSeq;
+  });
+}
+function cleanNumList(list){
+  if(!Array.isArray(list)) return [];
+  var seen={}, out=[];
+  list.forEach(function(v){
+    var n=+v;
+    if(isFinite(n)&&n>0&&!seen[n]){ seen[n]=true; out.push(n); }
+  });
+  return out;
+}
+function lectureLists(lec){
+  lec.absent=cleanNumList(lec.absent);
+  lec.blank=cleanNumList(lec.blank);
+  lec.skip=cleanNumList(lec.skip);
+  lec.present=cleanNumList(lec.present);
+  lec.medical=cleanNumList(lec.medical);
+  if(!lec.extra||typeof lec.extra!=='object'||Array.isArray(lec.extra)) lec.extra={};
+  return lec;
+}
+function trimLecture(lec){
+  ['absent','blank','skip','present','medical'].forEach(function(k){
+    if(!lec[k]||!lec[k].length) delete lec[k];
+  });
+  if(!lec.extra||!Object.keys(lec.extra).length) delete lec.extra;
+  if(lec.status!=='cancelled'){ delete lec.status; delete lec.cancelReason; }
+  if(!lec.topic) delete lec.topic;
+  if(!lec.time||!lec.endTime||lec.endTime<=lec.time) delete lec.endTime;
+  if(!lec.instructorOverride) delete lec.instructorOverride;
+  if(!lec.marked) delete lec.marked;
+  if(!(typeof lec.finalisedAt==='number'&&isFinite(lec.finalisedAt)&&lec.finalisedAt>0))
+    delete lec.finalisedAt;
+  delete lec.updatedAt;
+  return lec;
+}
+function derivedCandidate(lec,student){
+  return !!student && student.semesterId===lec.semesterId &&
+    eligibleOnDate(student,lec.date) &&
+    (student.addedSeq||0)<=(lec.createdSeq||0);
+}
+/* Medical leave (excused): inclusive From–To periods on the student
+   record. A lecture inside a period displays 'M' and is excluded
+   from every denominator — but the underlying P/A mark is never
+   touched, so deleting the leave restores exactly what was marked.
+   statusIn() is the displayed/counted status; rawStatusIn() is the
+   underlying mark, used wherever marks themselves are preserved or
+   migrated. */

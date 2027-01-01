@@ -26,6 +26,7 @@ body:
         - Subjects/Students
         - Display/Layout
         - Crash/Data loss
+        - Updates
         - Other
     validations:
       required: true
@@ -41,6 +42,7 @@ body:
         - More
         - Export
         - Backup/Restore
+        - Updates
         - About
         - Other
   - type: dropdown
@@ -58,8 +60,8 @@ body:
     id: app-version
     attributes:
       label: App version
-      description: From the About screen, e.g. 2.9.9-beta
-      placeholder: 2.9.9-beta
+      description: From the About screen, e.g. 3.0.1
+      placeholder: 3.0.1
     validations:
       required: true
   - type: input

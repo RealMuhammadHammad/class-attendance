@@ -1,8 +1,63 @@
 # Changelog
 
-All notable changes to Class Attendance. Beta builds keep the
-`-beta` suffix in filename, versionName and About until a declared
-stable release. versionCode only ever increases.
+All notable changes to Class Attendance. v2.9.9-beta was the
+public beta; releases are stable-only from v3.0.1. versionCode
+only ever increases.
+
+## Unreleased
+
+Nothing yet.
+
+## 3.0.1 — 2026-12-27
+
+First stable release. Install manually once over
+v2.9.9-beta; that beta has no updater. Renamed from the
+3.0.0 tester builds before public release (external QA
+advice, approved by Spark) so bug reports name one build
+unambiguously; no public 3.0.0 was ever released.
+
+- Deleted lectures disappear from Attendance List, Calendar,
+  Sheet, Past lectures, stats, warnings and Excel at once, and
+  wait in More → Recently deleted (newest first) until restored
+  exactly or deleted forever by hand. No automatic purge;
+  restoring over a live lecture for the same slot is blocked.
+  Toasts float above the bottom nav, never over the page title.
+- Native-only GitHub stable updater: daily background check
+  without opening the app, reboot reschedule, notification,
+  Today banner, dots on More and More → Updates, and a full
+  Updates screen with Check now, last checked, size and changes.
+- Normal alerts on by default with an honestly labelled off
+  switch; crucial safety updates still check in the background.
+  Normal Later reminds in 3 days with no skip. Crucial updates
+  cannot be skipped, remind daily and keep their banner until
+  installed — but marking, viewing, backup and export are never
+  blocked.
+- Wi-Fi downloads automatically; mobile data asks unless allowed.
+  Progress, cancel and resume are supported.
+- Before install, a fresh backup is written to the chosen folder
+  (or Downloads if none is chosen) and read back verified. A
+  failed verified backup blocks install. Android still asks for final install confirmation.
+- Exactly five Android permissions, all for the updater:
+  INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED,
+  POST_NOTIFICATIONS and REQUEST_INSTALL_PACKAGES. No storage,
+  contacts, location or other permissions.
+- Downloads are verified for package, newer versionCode, exact
+  size, SHA-256, pinned signing certificate, minSdk and that
+  five-permission allowlist. Bad files are deleted.
+- WebView hardening: CSP and request interception keep the page
+  off the network even though the native updater holds INTERNET.
+  File access stays enabled only so the bundled app page itself
+  can load; content access, file access from file URLs and
+  universal access from file URLs are all off, mixed content is
+  blocked, SSL errors are cancelled, and the native bridge
+  enforces file caps/allowlists. The page cannot network and
+  cannot reach arbitrary files.
+- First-start choices/agreement and What's new after update.
+- Add students opens directly with Roll range /
+  One by one: range, Extra rolls, Skip these rolls and one
+  ordered names box, with a read-only roll–name preview.
+- Core marking, viewing, warnings, backup and Excel work without
+  internet. No student records are sent for update checks.
 
 ## 2.9.9-beta — 2026-12-26
 

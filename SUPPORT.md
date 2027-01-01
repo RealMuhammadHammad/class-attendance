@@ -1,6 +1,6 @@
 # Support
 
-Class Attendance is a public beta maintained by one student.
+Class Attendance is maintained by one student.
 Support is best-effort; clear, classified reports get fixed
 fastest. **GitHub is the support channel — there is no support
 email.** General contact is
@@ -27,7 +27,7 @@ toggle can exclude them.
 
 Open a GitHub issue with:
 
-- App version (About screen, e.g. `2.9.9-beta`) and Android
+- App version (About screen, e.g. `3.0.1`) and Android
   version / phone model.
 - Category, screen, severity; what you did, what happened, what
   you expected.
@@ -56,11 +56,19 @@ version keeps data.
 ## Feature requests
 
 Explain the classroom problem and workflow, not just the feature.
-Narrow and offline wins; accounts, sync, grades and messaging are
-out of scope. The in-app selectors classify need and workflow so
-repeated needs become roadmap evidence. Usage claims are made
-only from GitHub download counts, pilot confirmations and this
-classified feedback — never from invented user numbers. There is
-no in-app updater or notification system in v2.9.9-beta; those
-are post-release roadmap items, so update by installing the new
-APK over the old one.
+Narrow wins, and the core keeps working without internet:
+internet is used only by the native updater (GitHub stable
+checks/downloads, no student records sent; exactly five
+updater permissions: INTERNET, ACCESS_NETWORK_STATE,
+RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and
+REQUEST_INSTALL_PACKAGES — see [SECURITY.md](SECURITY.md)).
+Accounts, sync, grades and messaging are out of scope. The in-app selectors classify need
+and workflow so repeated needs become roadmap evidence. Usage
+claims are made only from GitHub download counts, pilot
+confirmations and this classified feedback — never from invented
+user numbers. Stable updates are in More → Updates from v3.0.1;
+v2.9.9-beta users install v3.0.1 manually once over the beta.
+For update problems, include what More → Updates shows (last
+checked, available version, download/backup/install step that
+failed) — never your records. A failed verified backup blocks
+install by design; check the chosen backup folder first.

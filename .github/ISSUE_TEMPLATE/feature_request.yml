@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose a change that keeps the app offline and record-honest
+description: Propose a change that keeps the core working without internet and records honest
 title: "[Feature][Need] "
 labels: [enhancement]
 body:
@@ -8,14 +8,15 @@ body:
       value: |
         Fastest path: in the app, About -> Suggest a feature.
         Selectors classify need and workflow and open this form
-        prefilled. Class Attendance is in release freeze:
-        reliability, record safety, and polish outrank new features.
-        Requests that need accounts, sync, or hidden record
-        overrides will be declined by design. The post-release
-        roadmap (opt-in updater, opt-in notifications,
-        Calendar/Sheet view, manual anonymous usage snapshot,
-        easter eggs) is not in v2.9.9-beta; roadmap-adjacent
-        requests should say which item they extend.
+        prefilled. Reliability, record safety, and polish outrank
+        new features. Requests that need accounts, sync, hidden
+        record overrides, or sending student records anywhere will
+        be declined by design. Core marking/viewing/Excel work
+        without internet; internet is native-updater-only (GitHub
+        stable checks/downloads, exactly five updater permissions).
+        v3.0.1 is the first stable release and releases are
+        stable-only; say which existing workflow your request
+        extends.
   - type: dropdown
     id: need
     attributes:
@@ -79,7 +80,7 @@ body:
     attributes:
       label: Design constraints
       options:
-        - label: Works fully offline with zero permissions
+        - label: Core still works without internet; no new permission, account or sync, and no student records sent anywhere
           required: true
         - label: Excel would still match records exactly
           required: true

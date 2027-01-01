@@ -8,21 +8,21 @@
 - [ ] UI/UX polish
 - [ ] Docs / repo hygiene
 - [ ] Build / CI
-- [ ] Feature (requires prior issue approval; feature freeze applies)
+- [ ] Feature (requires prior issue approval; stable-only releases, reliability first)
 
 ## Records and privacy checklist
 
 - [ ] No real student data, backups, exports, or screenshots with real records
 - [ ] No secrets, keystores, passwords, or tokens
-- [ ] Still zero Android permissions, no INTERNET/account/sync added
+- [ ] Still exactly the five updater permissions (INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and REQUEST_INSTALL_PACKAGES); no new permission/account/sync, internet stays native-updater-only, no student records sent
 - [ ] Excel still matches app records exactly; no hidden overrides
 - [ ] Backup/restore and migration impact considered (old backups still restore)
 - [ ] Dummy/test seed absent from the packaged asset
 
 ## Verification
 
-- [ ] `cd qa && npm install && npm test && npm run final` passes
-- [ ] `bash build.sh` unsigned build succeeds; badging shows zero permissions
+- [ ] `cd qa && npm install && npm test && npm run final && npm run viewer && npm run updater` passes
+- [ ] `bash build.sh` unsigned build succeeds; badging shows exactly the five updater permissions
 - [ ] CHANGELOG.md updated under Unreleased (user-visible changes)
 
 Headless-verified:

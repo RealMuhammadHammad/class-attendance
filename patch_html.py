@@ -39,14 +39,14 @@ import sys
 # Stale-export guard: only an export already stamped with the
 # current release version may be imported. Anything else fails
 # loudly instead of being silently restamped (see header).
-EXPECTED_VERSION = "2.9.9-beta"
+EXPECTED_VERSION = "3.0.1"
 
 REQUIRED_ANCHORS = [
     "mirrorState", "getMirror", "saveSnapshot", "saveSealedSnapshot",
     "listSnapshots", "getSnapshot", "deleteSealedSnapshot", "deleteSnapshot", "chooseBackupFolder",
     "hasBackupFolder", "clearBackupFolder", "__backupConfirmed",
-    "__flushMirror", "Class Attendance", "One by one", "Paste list",
-    "addModeSingle", "addModeBulk", "addPaneSingle", "addPaneBulk",
+    "__flushMirror", "Class Attendance", "One by one", "Roll range",
+    "addModeSingle", "addModeRange", "addPaneSingle", "addPaneRange",
     "Warnings", "Medical leave", "__getBackupJson",
     "toastUndo", "performUndo", "undoOps", "Undo day off", "hapticsToggle", "haptic",
     "handleAndroidBack", "openPopup", "data-popup", "chrome-hidden", "quickSubjectSelect", "date-sticker", "markDateManual",

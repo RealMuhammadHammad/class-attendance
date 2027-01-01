@@ -1,0 +1,71 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* Collapsing large title lives with the auto-hide chrome script
+   (paintTitleCollapse/feedAppScroll): one detected scroll position
+   drives both, so the title can never collapse on a different
+   scroller than the one rolling the bars. Header height never
+   changes, so content never jumps. */
+if(typeof feedAppScroll==='function') feedAppScroll();
+/* Segmented sliding thumb: one white squircle glides to the
+   pressed segment (300ms spring, interruptible). Works for every
+   .segmented, including ones built later inside sheets. */
+(function(){
+  function position(seg,instant){
+    var thumb=seg.querySelector('.seg-thumb');
+    var active=seg.querySelector('button[aria-pressed="true"]');
+    if(!thumb||!active||!active.offsetWidth) return;
+    if(instant) thumb.style.transition='none';
+    thumb.style.width=active.offsetWidth+'px';
+    thumb.style.height=active.offsetHeight+'px';
+    thumb.style.transform='translateX('+active.offsetLeft+'px)';
+    if(instant){ void thumb.offsetWidth; thumb.style.transition=''; }
+    seg.classList.add('seg-ready');
+  }
+  function init(seg){
+    if(seg._segInit){ position(seg,false); return; }
+    seg._segInit=true;
+    var thumb=document.createElement('span');
+    thumb.className='seg-thumb'; thumb.setAttribute('aria-hidden','true');
+    seg.insertBefore(thumb,seg.firstChild);
+    requestAnimationFrame(function(){ position(seg,true); });
+  }
+  function initAll(root){
+    (root||document).querySelectorAll('.segmented').forEach(init);
+  }
+  initAll(document);
+  document.addEventListener('click',function(e){
+    var b=e.target&&e.target.closest?e.target.closest('.segmented button'):null;
+    if(b) requestAnimationFrame(function(){ position(b.closest('.segmented'),false); });
+  },true);
+  window.addEventListener('resize',function(){
+    document.querySelectorAll('.segmented').forEach(function(seg){ position(seg,true); });
+  });
+  if(window.MutationObserver){
+    new MutationObserver(function(muts){
+      muts.forEach(function(m){
+        if(m.type==='attributes'){
+          var seg=m.target.closest?m.target.closest('.segmented'):null;
+          if(seg) position(seg,false);
+        }else{
+          m.addedNodes.forEach(function(n){
+            if(n.nodeType===1){
+              if(n.classList&&n.classList.contains('segmented')) init(n);
+              else if(n.querySelectorAll) initAll(n);
+            }
+          });
+        }
+      });
+    }).observe(document.body,{childList:true,subtree:true,
+      attributes:true,attributeFilter:['aria-pressed']});
+  }
+  /* Popup opens change widths from 0 to real: re-place thumbs. */
+  document.addEventListener('click',function(e){
+    if(e.target&&e.target.closest&&e.target.closest('[data-popup]')){
+      setTimeout(function(){
+        document.querySelectorAll('.segmented').forEach(function(seg){ position(seg,true); });
+      },60);
+    }
+  },true);
+})();
+</script>

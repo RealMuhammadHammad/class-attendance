@@ -1,0 +1,1559 @@
+/* Defects 71-77 (v2.9.5 Sheet screenshots): the matrix painted
+   blank Name column, only the first date column, totals under
+   date headers, tall blank columns. Root cause: content-
+   visibility:auto + contain-intrinsic-size on tbody tr, plus
+   contain:layout paint on the scroller/table, breaks WebView
+   table painting (skipped rows/cells, sticky desync), and
+   incremental chunk rows left partial paint states. Final
+   override: fixed layout, explicit col widths, no containment
+   or content-visibility anywhere on the matrix, complete rows. */
+.sheet-scroll{contain:none!important;isolation:auto!important}
+.sheet-table{contain:none!important;table-layout:fixed!important;
+  border-collapse:separate;border-spacing:0}
+.sheet-table col.sheet-col-name{width:112px}
+.sheet-table col.sheet-col-date,.sheet-table col.sheet-col-total,
+.sheet-table col.sheet-col-pct{width:52px}
+.sheet-table tbody tr{content-visibility:visible!important;
+  contain-intrinsic-size:none!important;contain:none!important;
+  height:44px}
+.sheet-table th,.sheet-table td{box-sizing:border-box;height:44px;
+  max-height:44px;overflow:hidden;vertical-align:middle;
+  opacity:1;visibility:visible}
+.sheet-table .sheet-name{position:sticky;left:0;z-index:6;
+  width:112px;min-width:112px;max-width:112px;
+  background:var(--surface);opacity:1;visibility:visible}
+.sheet-table thead .sheet-name{z-index:12;background:var(--surface2)}
+.sheet-table .sheet-date-head,.sheet-table .sheet-total-head,
+.sheet-table .sheet-total,.sheet-table .sheet-pct,.sheet-table td.sheet-cell-btn{
+  width:52px;min-width:52px;max-width:52px;text-align:center}
+.sheet-student-btn{color:var(--ink);opacity:1;visibility:visible}
+.sheet-student-name{color:var(--ink);opacity:1;visibility:visible}
+.sheet-student-roll{opacity:1;visibility:visible}
+/* 74: Dates duplicates Filter (same sheet); hiding it returns
+   ~46px to the subject picker so its short label paints. */
+.sheet-topbar .sheet-dates-btn{display:none!important}
+#sheetSubjectTop{min-width:96px}
+/* 75: one search icon. Open state swaps the toggle magnifier
+   for a close X; the input keeps its own magnifier. */
+.sheet-search-toggle .sheet-search-close{display:none}
+.sheet-topbar.search-open .sheet-search-toggle .sheet-search-open-icon{display:none}
+.sheet-topbar.search-open .sheet-search-toggle .sheet-search-close{display:block}
+/* 76: pickers/options opaque + instant, no ghost transition
+   over the matrix. */
+.picker-backdrop,.viewer-filter-backdrop{
+  animation:none!important;transition:none!important}
+.picker-sheet,.viewer-filter-sheet{background:var(--bg)!important;
+  opacity:1!important;animation:none!important;
+  transition:none!important;transform:none!important;
+  will-change:auto!important}
+
+/* Defects 78-84 (v2.9.6 Sheet video): cells stacked vertically
+   in the first date column, names sparse in huge blank rows,
+   totals under date headers, headers desynced on scroll, rows
+   misaligned, movement a brick. Root cause proven in headless
+   Chromium with the app's own CSS: .sheet-cell-btn still carried
+   display:flex from when cells were <button>s (defect 64 made
+   them plain <td>), so every date cell computed display:flex,
+   left the table grid, and stacked at the first column x with
+   each row 20x44=880px tall. The 71-77 containment fix never
+   touched display. Final override restores real table display
+   for every table part; no flex/grid/block inside the matrix.
+   Sticky header row + sticky Name column only. */
+.sheet-table{display:table!important;transform:none!important;
+  will-change:auto!important;filter:none!important;
+  box-shadow:none!important}
+.sheet-table thead{display:table-header-group!important}
+.sheet-table tbody{display:table-row-group!important}
+.sheet-table tr{display:table-row!important;transform:none!important;
+  will-change:auto!important}
+.sheet-table th,.sheet-table td{display:table-cell!important;
+  float:none!important;transform:none!important;
+  will-change:auto!important;box-shadow:none!important}
+.sheet-table td.sheet-cell-btn{display:table-cell!important;
+  width:52px;min-width:52px;max-width:52px;height:44px;
+  padding:1px;text-align:center;vertical-align:middle;
+  overflow:hidden}
+.sheet-table thead th{position:sticky;top:0;z-index:8}
+.sheet-table tbody .sheet-name{position:sticky;left:0;z-index:6}
+.sheet-table thead .sheet-name{position:sticky;top:0;left:0;z-index:12}
+.sheet-table tbody td:not(.sheet-name),
+.sheet-table thead th:not(.sheet-name){position:static}
+.sheet-table thead th:not(.sheet-name){position:sticky;top:0}
+/* 84: native compositor scroll only. No transform/animation/
+   will-change on the scroller or its immersive ancestors, no
+   smooth-scroll behaviour, momentum on. The brick feel was the
+   880px rows (105,600px table) repainting under sticky panes;
+   real 44px rows restore a 5,280px table. */
+.sheet-scroll{transform:none!important;will-change:auto!important;
+  scroll-behavior:auto!important;-webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;touch-action:pan-x pan-y}
+body.sheet-immersive main .view.active,
+body.sheet-immersive #viewerSheetPane,
+body.sheet-immersive #sheetHost{animation:none!important;
+  transform:none!important;will-change:auto!important}
+/* 83: subject picker is a compact bottom sheet, never a
+   full-screen occupier; options sheet opaque, compact, above
+   the matrix and below the picker layer, no overlap ghost. */
+body.sheet-immersive .picker-sheet.picker-select-sheet,
+.picker-sheet.picker-compact-subject{
+  max-height:min(62dvh,520px)!important}
+body.sheet-immersive .picker-select-sheet .picker-list.pick-list,
+.picker-compact-subject .picker-list.pick-list{
+  max-height:min(40dvh,360px)!important}
+#sheetOptionsSheet{z-index:220;background:rgba(0,0,0,.42)}
+#sheetOptionsSheet .viewer-filter-sheet{
+  max-height:min(70dvh,520px);background:var(--bg)!important;
+  opacity:1!important;animation:none!important;
+  transition:none!important;transform:none!important;
+  will-change:auto!important}
+/* Defects 85-87 (student stats): Recent lectures rows carried
+   the UA button border (white outline/double hairlines) and
+   button centre alignment; Last absent value was right-aligned
+   in a 55% column and clipped. One grouped inset container,
+   hairline dividers only, subject left, Last absent stacked. */
+.student-stats-group{background:var(--surface);border-radius:20px;
+  overflow:hidden;gap:0}
+.student-stats-group>.list-item{border:0!important;
+  box-shadow:none!important;border-radius:0!important;
+  background:transparent}
+.student-stats-group>.list-item::after{left:16px;right:0}
+.student-stats-group>.list-item:last-child::after{display:none}
+button.student-lecture-open{border:0!important;outline:none;
+  box-shadow:none!important;text-align:left;background:transparent}
+button.student-lecture-open:focus-visible{
+  outline:2px solid var(--ink);outline-offset:-2px}
+.student-lecture-date,.student-lecture-open .grow,
+.student-lecture-open .title{text-align:left!important}
+.student-lecture-status{text-align:right}
+.insight-row-stacked{flex-direction:column;align-items:flex-start;
+  gap:2px}
+.insight-row-stacked .insight-value{flex:none;max-width:100%;
+  text-align:left;overflow-wrap:anywhere;line-height:1.35}
+/* Defects 88-90 (v2.9.7 Sheet subject picker): the picker floated
+   in the middle because the generic backdrop reserved floating-nav
+   / embedded-preview space even though immersive Sheet hides the
+   nav. In Sheet mode every picker, Filter and Options sheet is a
+   small bottom-anchored sheet: backdrop flush to the viewport
+   bottom, safe-area padding inside the sheet, 55dvh cap. The
+   subject list flexes and scrolls clear of the standard 50px
+   Cancel footer, so the last row is fully reachable. */
+body.sheet-immersive .picker-backdrop,
+html.embedded body.sheet-immersive .picker-backdrop,
+body.sheet-immersive .viewer-filter-backdrop,
+html.embedded body.sheet-immersive .viewer-filter-backdrop{
+  position:fixed!important;inset:0!important;margin:0!important;
+  align-items:flex-end!important;justify-content:center;
+  padding:0!important;background:rgba(0,0,0,.48)!important}
+body.sheet-immersive .picker-sheet,
+body.sheet-immersive .viewer-filter-sheet{
+  margin:0!important;width:100%}
+body.sheet-immersive .picker-sheet.picker-select-sheet,
+.picker-sheet.picker-compact-subject{
+  max-height:min(55dvh,460px)!important;
+  padding:20px 16px calc(12px + var(--bottom-pad));
+  border-radius:20px 20px 0 0}
+body.sheet-immersive .picker-select-sheet .picker-title,
+.picker-compact-subject .picker-title{font-size:19px;margin-bottom:2px}
+body.sheet-immersive .picker-select-sheet .picker-sub,
+.picker-compact-subject .picker-sub{margin:0 0 10px}
+body.sheet-immersive .picker-select-sheet .picker-list.pick-list,
+.picker-compact-subject .picker-list.pick-list{
+  flex:1 1 auto;min-height:0;max-height:none!important;
+  overflow-y:auto;overflow-x:hidden;
+  padding:0 16px 8px;scroll-padding-bottom:8px}
+body.sheet-immersive .picker-select-sheet .pick-row,
+.picker-compact-subject .pick-row{
+  min-height:48px;padding-top:8px;padding-bottom:8px}
+body.sheet-immersive .picker-select-sheet .pick-cancel-btn,
+.picker-compact-subject .pick-cancel-btn{
+  flex:none;height:50px;min-height:50px;max-height:50px;
+  margin-top:10px;padding:0 16px;line-height:1}
+body.sheet-immersive #viewerFilterSheet .viewer-filter-sheet,
+body.sheet-immersive #sheetOptionsSheet .viewer-filter-sheet{
+  max-height:min(55dvh,460px);
+  padding-bottom:calc(12px + var(--bottom-pad));
+  border-radius:20px 20px 0 0}
+
+/* Defects 91-93 (v2.9.7 More screenshot): Search settings clipped
+   under the sticky compact bar, About sat under the floating
+   nav, and the nav never rolled away on More (its whole scroll
+   range is ~64px, far under the old y>160 hide line).
+   91: tab search fields stick directly under the compact bar
+   (52px + safe-area + 8px gap) on an opaque page-background
+   band, so they are never half-clipped by the bar and never
+   ghost over scrolling rows. Attendance sticks its whole
+   controls block (search + Filter); the Subjects popup search
+   sticks under its popup head. Sheet immersive is untouched:
+   its search lives in the Sheet topbar.
+   92: scroll-end clearance is explicit — nav height
+   (--chrome-bottom, measured) + its 10px float gap + safe-area
+   + 38px breathing room — so the last row (About) rests fully
+   above the nav at max scroll on every tab.
+   93: nav roll is transform/opacity only. Hide is a 320ms
+   roll down + fade; reveal is slower (480ms) so a slight
+   reverse scroll brings it back gently, never snapping or
+   ghosting. Visibility flips only after the hide completes. */
+#view-students>.field,#view-more>.more-search-field{
+  position:sticky;top:calc(52px + env(safe-area-inset-top,0px));
+  z-index:55;background:var(--bg);
+  padding:8px 0;margin-top:-8px;margin-bottom:8px}
+#attendanceViewerRoot .viewer-controls{
+  position:sticky;top:calc(52px + env(safe-area-inset-top,0px));
+  z-index:55;background:var(--bg);
+  padding:8px 0;margin-top:-8px;margin-bottom:4px}
+body.sheet-immersive #attendanceViewerRoot .viewer-controls{
+  position:static}
+#popup-subjects .subjects-search-field{
+  position:sticky;top:0;z-index:5;background:var(--bg);
+  padding:8px 0;margin-top:-8px;margin-bottom:8px}
+main{padding-bottom:calc(var(--chrome-bottom) +
+  var(--bottom-pad) + 48px);
+  scroll-padding-bottom:calc(var(--chrome-bottom) +
+  var(--bottom-pad) + 48px)}
+.bottomnav{transition:transform .48s cubic-bezier(.32,.72,0,1),
+  opacity .4s ease,visibility 0s}
+body.chrome-hidden .bottomnav{opacity:0;
+  transition:transform .32s cubic-bezier(.32,.72,0,1),
+  opacity .25s ease,visibility 0s .32s}
+@media(min-width:920px){
+  main{padding-bottom:48px;scroll-padding-bottom:48px}
+}
+@media(prefers-reduced-motion:reduce){
+  .bottomnav,body.chrome-hidden .bottomnav{
+    transition:opacity .15s ease,visibility 0s}
+}
+
+/* Defects 96-98 (v2.9.8 phone video) + 99/minors: one opaque
+   sticky stack. Root cause: .viewer-toolbar stuck at top:0
+   (z20) under the 52px compact bar while .viewer-controls
+   stuck at top:52px (z55) and painted OVER the toolbar's
+   dropdown, leaving only the Sheet item fragment visible
+   over the list; group heads stuck at top:0 behind both.
+   Now toolbar + search + Filter are one sticky stack under
+   the compact bar (opaque --bg, z55 < topbar 60), menus
+   paint above the list inside that stack, group heads are
+   in-flow in the tab, and menus close on scroll (JS). */
+.viewer-sticky-stack{position:sticky;
+  top:calc(52px + env(safe-area-inset-top,0px));z-index:55;
+  background:var(--bg);padding:6px 0 4px;margin:0 0 4px}
+#attendancePopupHost .viewer-sticky-stack{top:0}
+.viewer-sticky-stack .viewer-toolbar{position:static;top:auto;
+  z-index:auto;margin:0 0 6px;padding:0;background:transparent}
+#attendanceViewerRoot .viewer-sticky-stack .viewer-controls{
+  position:static;top:auto;z-index:auto;padding:0;margin:0;
+  background:transparent}
+.viewer-sticky-stack .viewer-menu,
+.viewer-sticky-stack .sort-menu{z-index:70;background:var(--surface);
+  opacity:1}
+body.sheet-immersive .viewer-sticky-stack{display:none!important}
+#view-attendance .history-group-head{position:static;top:auto;
+  z-index:auto}
+/* 320px Sheet topbar: 5x44 icon buttons + 96px subject min
+   overflowed the 288px content width and cut Export. */
+@media(max-width:360px){
+  .sheet-topbar{gap:0}
+  .sheet-topbar .sheet-back-btn,.sheet-topbar .sheet-search-toggle,
+  .sheet-topbar .sheet-filter-btn,.sheet-topbar .sheet-options-btn,
+  .sheet-topbar .sheet-export-btn{width:40px;min-width:40px}
+  #sheetSubjectTop{min-width:64px;padding-left:8px}
+}
+/* ---------- Updates (v3.0.1) ---------- */
+.update-banner{margin:0 0 14px;padding:16px;border-radius:var(--r-5,20px);
+  background:var(--surface);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.update-banner.is-crucial{box-shadow:inset 0 0 0 1px var(--amber-ink)}
+.update-banner-main{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.update-banner-icon{flex:none;color:var(--ink);padding-top:2px}
+.update-banner.is-crucial .update-banner-icon{color:var(--amber-ink)}
+.update-banner-copy{flex:1;min-width:0}
+.update-banner-title{display:block;font-size:17px;font-weight:700;line-height:1.25;overflow-wrap:anywhere}
+.update-banner-sub{display:block;margin-top:3px;color:var(--muted);font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.update-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.update-actions .btn{flex:1 1 132px;min-height:48px}
+.update-dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--danger);
+  margin-left:8px;align-self:center}
+.update-dot[hidden]{display:none!important}
+.nav-btn .nav-dot{position:absolute;top:5px;right:calc(50% - 24px);width:9px;height:9px;
+  border-radius:50%;background:var(--danger);z-index:3;pointer-events:none}
+.nav-btn .nav-dot[hidden]{display:none!important}
+.updates-page{display:grid;gap:14px;padding-bottom:8px}
+#popup-updates .popup-body{padding-bottom:calc(var(--chrome-bottom) +
+  var(--bottom-pad) + 28px);
+  scroll-padding-bottom:calc(var(--chrome-bottom) +
+  var(--bottom-pad) + 28px)}
+.menu-row,.update-banner{scroll-margin-bottom:calc(var(--chrome-bottom) +
+  var(--bottom-pad) + 16px)}
+.update-group{background:var(--surface);border-radius:var(--r-5,20px);overflow:hidden;
+  box-shadow:inset 0 0 0 1px var(--line)}
+.update-group-pad{padding:16px}
+.update-kicker{color:var(--muted);font-size:13px;font-weight:700;letter-spacing:.04em;
+  text-transform:uppercase}
+.update-status-row{display:flex;gap:12px;align-items:flex-start}
+.update-status-icon{flex:none;display:inline-flex;margin-top:1px;color:var(--ink)}
+.update-status-main{flex:1;min-width:0}
+.update-status-title{display:block;font-size:17px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.update-status-sub{display:block;margin-top:2px;color:var(--muted);font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.update-row{display:flex;gap:14px;align-items:center;min-height:58px;padding:12px 16px;
+  border-top:1px solid var(--line)}
+.update-row:first-child{border-top:0}
+.update-row-main{flex:1;min-width:0}
+.update-row-title{display:block;font-size:17px;line-height:1.3;overflow-wrap:anywhere}
+.update-row-sub{display:block;margin-top:2px;color:var(--muted);font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.update-row-value{flex:none;margin-left:auto;min-width:76px;color:var(--muted);
+  font-size:16px;text-align:right;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.update-notes{margin:8px 0 0;padding-left:20px;color:var(--ink);font-size:15px;line-height:1.5}
+.update-notes li{margin:6px 0;overflow-wrap:anywhere}
+.update-progress{height:8px;border-radius:999px;background:var(--surface2);overflow:hidden;margin-top:14px}
+.update-progress-fill{height:100%;width:0;border-radius:999px;background:var(--ink);
+  transition:width .25s ease}
+.update-progress-text{margin-top:8px;color:var(--muted);font-size:14px;line-height:1.4}
+.update-switch{width:100%;border:0;background:var(--surface);color:var(--ink);padding:14px 16px}
+.update-switch+.update-switch{border-top:1px solid var(--line)}
+.update-note{color:var(--muted);font-size:14px;line-height:1.5;padding:0 4px;overflow-wrap:anywhere}
+.update-error{color:var(--danger)}
+/* Item 27: first start is a small centred card, never a page. */
+#modalBackdrop.first-start-open{align-items:center;justify-content:center;
+  padding:20px 16px calc(20px + var(--bottom-pad))}
+#modalBox.first-start-card{width:min(100%,360px);max-height:min(92dvh,560px);
+  margin:auto;padding:24px 20px 18px;border-radius:28px;text-align:center;
+  background:var(--surface);box-shadow:0 18px 48px rgba(0,0,0,.24)}
+#modalBox.first-start-card::before{display:none}
+.first-start-logo{width:64px;height:64px;margin:0 auto 12px;border-radius:20px;
+  display:flex;align-items:center;justify-content:center;
+  background:var(--fill);color:var(--ink)}
+#modalBox.first-start-card h2#modalTitle{margin:0;text-align:center;font-size:23px}
+.first-start-line{margin-top:4px;color:var(--muted);font-size:14.5px;line-height:1.4}
+.first-start-rows{margin:16px 0 10px;border-radius:16px;overflow:hidden;
+  background:var(--fill);text-align:left}
+.first-start-row{display:flex;align-items:center;gap:10px;min-height:42px;
+  padding:8px 12px;font-size:14px;line-height:1.35}
+.first-start-row+.first-start-row{border-top:1px solid var(--line)}
+.first-start-row .ic-svg{flex:none;color:var(--muted)}
+.first-start-details{color:var(--muted);font-size:13px;line-height:1.4}
+#modalBox.first-start-card .actions{margin:14px 0 0;padding:0;
+  position:static;background:transparent;box-shadow:none;
+  grid-template-columns:.72fr 1.28fr}
+/* Items 34/36: focus is never clipped by a grouped card. */
+.updates-page :focus-visible,.update-banner :focus-visible,
+#modalBox.first-start-card :focus-visible,
+#view-more .menu-row:focus-visible{
+  outline:3px solid var(--ink)!important;outline-offset:-3px!important}
+.updates-page .update-switch:focus-visible .switch-track{
+  box-shadow:0 0 0 3px var(--ink)}
+/* Item 29: one calm student-stats empty state; partial subjects
+   keep names only, with no empty bar to clip. */
+.ss-calm-empty{text-align:center;padding:28px 20px}
+.ss-calm-empty .ss-empty-icon{color:var(--muted);margin-bottom:10px}
+.ss-calm-empty h4{margin:0;font-size:19px;line-height:1.3}
+.ss-calm-empty p{margin-top:5px;color:var(--muted);font-size:15px;line-height:1.45}
+.ss-subj-row.is-empty{padding:7px 0}
+.ss-subj-row.is-empty .ss-subj-pct{color:var(--muted);font-weight:500}
+.ss-subjects-note{margin-top:10px;color:var(--muted);font-size:13.5px;line-height:1.4}
+@media(max-width:360px){
+  .update-actions .btn{flex-basis:118px}
+}
+@media(prefers-reduced-motion:reduce){.update-progress-fill{transition:none}}
+
+/* Defects 40/104: one global toast place — floating above the
+   bottom nav (above the roster counter bar when it shows), never
+   over the large title, header actions or search on any tab.
+   The old top banner sat on the Attendance title. Over a sheet
+   it stays above the sheet footer. Tap/swipe dismisses. */
+.toast{top:auto!important;
+  bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 24px)!important}
+body.counter-visible .toast{
+  bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 84px)!important}
+body.chrome-hidden .toast{bottom:calc(14px + var(--bottom-pad))!important}
+body.chrome-hidden.counter-visible .toast{
+  bottom:calc(74px + var(--bottom-pad))!important}
+body.modal-open .toast,body.picker-open .toast{
+  bottom:calc(188px + var(--bottom-pad))!important}
+html.embedded .toast{
+  bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 120px)!important}
+html.embedded body.counter-visible .toast{
+  bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 180px)!important}
+html.embedded body.modal-open .toast,
+html.embedded body.picker-open .toast{
+  bottom:calc(284px + var(--bottom-pad))!important}
+@media(orientation:landscape) and (max-height:600px){
+  .toast{bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 12px)!important}
+  body.counter-visible .toast{
+    bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 68px)!important}
+}
+/* Defect 108: Preferences controls placement. Compact identical
+   steppers in one right column, normal grouped rows, one global
+   Apple switch token (51x31 track, 27 thumb) on every switch,
+   Save normal height as the last control, popup content clears
+   the header with no clipped card strip. */
+.popup-body{padding-top:20px}
+#popup-preferences .popup-body{padding-top:20px;
+  padding-bottom:calc(var(--chrome-bottom) + var(--bottom-pad) + 28px)}
+.pref-label:first-child{margin-top:0}
+.pref-row{min-height:56px;padding:8px 0}
+.pref-title{white-space:nowrap}
+.pref-sub{white-space:nowrap}
+@media(max-width:360px){.pref-title,.pref-sub{white-space:normal}}
+.pref-row .stepper{flex:none;width:136px;height:40px;max-width:136px;
+  display:flex;align-items:center;gap:0;padding:0;border-radius:12px}
+.pref-row .stepper button{flex:none;width:44px;height:40px;min-height:40px;
+  padding:0;border-radius:10px;font-size:19px}
+.pref-row .stepper .step-value{flex:1;min-width:44px;text-align:center}
+.switch-row{min-height:52px;padding:8px 0;align-items:center}
+.switch-track{flex:none;align-self:center;width:51px;height:31px;
+  min-width:51px;min-height:31px;border-radius:999px;position:relative}
+.switch-track::after{top:2px;left:2px;width:27px;height:27px}
+.pref-actions{margin-top:16px}
+.pref-actions .btn.block{min-height:50px;height:50px}
+/* Item 109 (Apple+ audit 48-85 remaining safe items): segmented
+   tap target 44, type floor 12 on touched surfaces, one focus
+   treatment, search iOS shape already final-layer above. */
+.segmented button{min-height:44px}
+.calendar-day-meta,.calendar-day-phase,.ring-label{font-size:12px}
+textarea{resize:none}
+.modal{scroll-padding-bottom:120px}
+.rd-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.rd-actions .btn{display:inline-flex;align-items:center;gap:6px}
+.danger-text{color:var(--danger)}
+.app-log-list{max-height:46vh;overflow:auto;text-align:left}
+.app-log-row{padding:10px 2px;border-bottom:1px solid var(--hairline)}
+.app-log-time{color:var(--muted);font-size:13px}
+.app-log-main{font-weight:600}
+.app-log-actions{display:flex;gap:8px;margin-top:12px}
+.app-log-actions .btn{flex:1;padding:9px 6px;font-size:14px;min-height:40px}
+button.backup-row{width:100%;text-align:left;background:none;border:0;color:inherit;font:inherit}
+
+/* Post-release defects 7/22/23/26 (27 Dec): Apple text fields,
+   one bottom sheet at a time, aligned Today values. */
+input:focus,textarea:focus,select:focus{outline:none!important;
+  box-shadow:inset 0 0 0 1px var(--hairline-strong,var(--hairline))!important}
+.field:focus-within,.student-form-group .field:focus-within{
+  background:var(--fill);border-radius:var(--r-field)}
+::selection{background:rgba(120,120,128,.32);color:inherit}
+input,textarea{caret-color:var(--ink)}
+.stat-row{grid-template-columns:minmax(0,1fr) minmax(0,auto) 12px!important}
+.stat-row .sr-chev{grid-column:3}
+body.picker-open #modalBackdrop{visibility:hidden!important}
+.picker-backdrop.open{background:var(--bg)!important}
+.picker-backdrop{align-items:flex-end!important;padding:0!important}
+.picker-sheet{width:100%;border-radius:20px 20px 0 0!important;
+  padding-bottom:calc(16px + var(--bottom-pad))!important}
+.modal-backdrop{align-items:flex-end!important;padding:0!important}
+.modal{border-radius:20px 20px 0 0!important}
+@media(min-width:640px){
+  .picker-backdrop,.modal-backdrop{align-items:center!important;padding:20px!important}
+  .picker-sheet,.modal{border-radius:20px!important}}
+.range-row{display:flex;align-items:center;gap:10px;padding:8px 0;
+  border-bottom:1px solid var(--hairline)}
+.range-row .range-roll{flex:0 0 118px;font-variant-numeric:tabular-nums;
+  font-weight:600;overflow-wrap:anywhere}
+.range-row.is-existing{opacity:.55}
+
+/* Defects 42-44 (27 Dec): Apple form geometry. Focus paints only
+   the control, never its label/section; grouped squircle rows,
+   no giant pills for secondary/remove actions. */
+.field:focus-within,.student-form-group .field:focus-within{
+  background:transparent!important;border-radius:0!important}
+.modal .field>label,.card .field>label,.popup-page .field>label{
+  display:block;margin:0 4px 6px;background:transparent}
+.modal input[type=text],.modal select,.modal textarea,
+.modal .picker-field{min-height:50px;border-radius:14px}
+.pending-slot{background:var(--surface);border-radius:16px;
+  padding:12px;margin:0 0 10px;overflow:hidden}
+.pending-slot .grid2{gap:10px}
+.pending-slot .field{margin-bottom:10px}
+.pending-slot .field>label{margin:0 2px 5px}
+.pending-slot .picker-field,.pending-slot select{
+  min-height:46px;padding:10px 12px;border-radius:12px;
+  background:var(--fill);font-size:16px}
+.slot-remove-row{display:flex;align-items:center;width:100%;
+  min-height:46px;padding:10px 2px;margin-bottom:10px;align-self:end;background:none;border:0;
+  color:var(--absent);font:inherit;font-size:16px;font-weight:500;
+  text-align:left;cursor:pointer}
+.slot-remove-row:active{opacity:.55}
+.form-link-row{display:flex;align-items:center;gap:10px;width:100%;
+  min-height:50px;padding:10px 4px;margin:2px 0 6px;background:none;
+  border:0;color:var(--ink);font:inherit;font-size:16px;
+  font-weight:500;text-align:left;cursor:pointer}
+.form-link-row:active{opacity:.55}
+.form-link-row.danger{color:var(--absent)}
+.slot-rows .slot-add-row{border-radius:0}
+.picker-actions .picker-clear{flex:1 1 100%;min-height:44px;
+  padding:8px;background:none;color:var(--muted);font-weight:500}
+.wheel-ampm .wheel{scroll-snap-type:y mandatory}
+input[type=number]{min-height:50px;border-radius:14px;
+  padding:12px 14px;background:var(--fill);border:0;width:100%;
+  font:inherit;color:var(--ink)}
+input[type=number]:focus{outline:none!important;
+  box-shadow:inset 0 0 0 1px var(--hairline-strong,var(--hairline))!important}
+
+/* Apple+ audit 48-85 (27 Dec) final form/picker layer.
+   Recorded in BUG-DIRECTORY; frozen core untouched. */
+.modal .field>label,.card .field>label,.popup-page .field>label{
+  text-transform:none!important;letter-spacing:0!important;
+  font-size:15px!important;font-weight:600!important;color:var(--ink)!important}
+.modal input[type=text],.modal input[type=number],.modal select,
+.modal textarea,.modal .picker-field{background:var(--surface)!important;
+  border-radius:12px!important}
+.pending-slot .picker-field,.pending-slot select,
+textarea{resize:none!important}
+.modal .actions>.btn.primary:disabled,.picker-btn.is-primary:disabled{
+  background:var(--primary)!important;color:var(--primary-ink)!important;opacity:.45}
+.segmented{height:44px!important;border-radius:12px!important}
+.segmented button{min-height:40px;border-radius:10px!important}
+.segmented .seg-thumb{border-radius:10px!important;box-shadow:none!important}
+.wheel-band{background:transparent!important;border-radius:0!important;
+  border-top:1px solid rgba(120,120,128,.45);
+  border-bottom:1px solid rgba(120,120,128,.45)}
+.toast{border-radius:16px!important}
+.chip,.pill,.today-chip,.bf-scheduled-block{border-radius:12px!important}
+input[type=search]{border-radius:12px!important;box-shadow:none!important}
+:focus-visible{outline:none!important}
+.modal :focus-visible,.picker-sheet :focus-visible{
+  box-shadow:inset 0 0 0 1px var(--hairline-strong,var(--hairline))!important}
+.wheel:focus,.wheel:focus-visible{outline:none!important;box-shadow:none!important}
+.pick-row:focus,.pick-row:focus-visible,.sheet-actions>.btn:focus-visible,
+.modal .btn:focus-visible{outline:none!important;
+  box-shadow:inset 0 0 0 1px var(--hairline-strong,var(--hairline))!important}
+/* Defects 92/93: Roll range boxes in Spark's order, read-only
+   preview. Compact heights (Extra/Skip 2-3 lines, Names 5-6),
+   helper attached to its own group above its box, clear gap
+   before the next group, footer never clips content. */
+.modal.add-students-sheet{scroll-padding-bottom:104px}
+.modal.add-students-sheet .range-field{margin-bottom:18px}
+.modal.add-students-sheet .range-field>label{margin:0 4px 2px}
+.field-helper{font-size:13px;color:var(--muted);line-height:1.4;
+  margin:0 4px 8px}
+.modal.add-students-sheet textarea.range-rolls-box{
+  height:72px;min-height:72px!important;max-height:104px;
+  margin-top:0;padding:12px 14px;line-height:1.45;overflow:auto}
+.modal.add-students-sheet textarea.range-names-box{
+  height:136px;min-height:136px!important;max-height:184px;
+  margin-top:0;padding:12px 14px;line-height:1.45;overflow:auto}
+#addPaneRange{padding-bottom:4px}
+.range-preview{margin:2px 0 6px}
+.range-preview .range-row{padding:9px 0}
+.range-preview .range-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.range-row .range-state{flex:none;color:var(--muted);font-size:13.5px}
+/* Defects 97/101: landscape roster — compact bars so the list,
+   not chrome, owns the short screen. The counter bar's base rule
+   already lifts it above the nav capsule with a transform
+   (bottom 8px + translateY up by nav height + gap); the first
+   landscape pass ALSO raised bottom to 52px, lifting it twice
+   over the filters (external QA). One lift only: bottom stays
+   at the base 8px and the transform matches the shrunken 48px
+   landscape nav (10px gap + 48px nav = 58px, counter bottom
+   edge 8px above the nav's top edge). Search and filter share
+   one row, the lecture sub-line compacts, and the draft
+   no All present button in the marking flow (defect 120), so
+   several students show on first screen. */
+@media(orientation:landscape) and (max-height:600px){
+  body.roster-open .bottomnav{height:48px}
+  body.roster-open .bottomnav-inner{height:48px;padding:4px 6px}
+  body.roster-open .nav-btn{min-height:40px;height:40px;max-height:40px;
+    flex-direction:row;gap:6px;padding:4px 10px}
+  body.roster-open .nav-btn .ic svg{width:19px;height:19px}
+  body.counter-visible .counter-bar{padding:5px 14px;
+    width:min(760px,calc(100vw - 32px));
+    bottom:calc(8px + var(--bottom-pad));
+    transform:translate(-50%,-56px)}
+  body.chrome-hidden.counter-visible .counter-bar{
+    transform:translate(-50%,0)}
+  body.roster-open main{scroll-padding-bottom:calc(118px + var(--bottom-pad))}
+  body.roster-open #view-mark{padding-bottom:calc(118px + var(--bottom-pad))}
+  body.roster-open #markingArea{display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"card card" "search filter" "list list" "empty empty";
+    column-gap:10px;align-items:center}
+  body.roster-open .lecture-card{grid-area:card;
+    padding-top:2px;padding-bottom:2px}
+  body.roster-open .lecture-sub-btn{min-height:0;padding:0 0 4px;
+    font-size:13.5px}
+  body.roster-open #rosterSearchField{grid-area:search;margin-bottom:6px}
+  body.roster-open #rosterSearchField input[type=search]{
+    height:38px;min-height:38px}
+  body.roster-open #rosterFilter{grid-area:filter;margin:0 0 6px}
+  body.roster-open #rosterFilter .chip{min-height:34px}
+  body.roster-open #rosterList{grid-area:list}
+  body.roster-open #rosterEmpty{grid-area:empty}
+  body.roster-open .student-row{min-height:44px;padding-top:5px;
+    padding-bottom:5px}
+}
+/* Defects 98/102: large text — nav labels shrink as one word
+   inside their tab. anywhere-wrapping broke "Attendance"
+   mid-word ("Attenda / nce") at 140% text (external QA); normal
+   wrapping plus the clamp lets the word shrink instead. The
+   vw term keeps four tabs fitting narrow widths, and the 10px
+   floor only binds below ~295px where the icon still carries
+   the tab. Tab name stays "Attendance". */
+.nav-btn{min-width:0;container-type:inline-size}
+.nav-btn .nav-label{max-width:100%;white-space:nowrap;
+  overflow:visible;text-overflow:clip;overflow-wrap:normal;
+  word-break:normal;text-align:center;line-height:1.15;
+  font-size:clamp(10px,3.4vw,13px);
+  /* Shrink to the tab itself: "Attendance" is ~5.2em wide, so
+     16cqw keeps it one word inside its tab at large text. */
+  font-size:min(13px,16cqw)}
+@media(max-width:480px){
+  .nav-btn .nav-label{font-size:clamp(9px,2.7vw,11px);
+    font-size:min(11px,16cqw)}
+}
+
+/* Code92 items 111/113/114 final layer.
+   111: writing starts left in every field (empty cursor never
+   sits right / RTL-looking); unicode-bidi plaintext keeps a
+   typed Urdu name displaying right-to-left correctly.
+   113: one radius scale — cards/groups 16, fields 12, buttons
+   14, sheets 24 top, segmented/chips 12/10 concentric.
+   Exceptions kept: switch track, floating nav pill, dots,
+   progress bars, splash bar, avatar circles.
+   114: Roll range pairs side by side, Names gets the height. */
+input[type=text],input[type=search],input[type=password],
+input[type=number],input[type=email],input[type=tel],textarea{
+  text-align:left!important;direction:ltr;unicode-bidi:plaintext}
+.modal input[type=text],.modal textarea,.modal select{
+  min-height:48px}
+.card,.group,.list-group,.pending-slot,.range-preview,
+.bulk-counts,.calendar-list,.viewer-empty,.pin-group,
+.pref-reset-row{border-radius:16px}
+.modal input[type=text],.modal input[type=number],.modal select,
+.modal textarea,.modal .picker-field,input[type=number],
+input[type=search]{border-radius:12px!important}
+.btn,.actions>.btn,.sheet-actions>.btn{border-radius:14px}
+.modal,.picker-sheet{border-radius:24px 24px 0 0!important}
+@media(min-width:640px){.modal,.picker-sheet{border-radius:24px!important}}
+.segmented{border-radius:12px!important}
+.segmented button,.segmented .seg-thumb{border-radius:10px!important}
+.chip,.pill,.today-chip{border-radius:12px!important}
+.toast{border-radius:16px!important}
+.modal.add-students-sheet .range-field{margin-bottom:14px}
+.modal.add-students-sheet .range-pair{display:grid;
+  grid-template-columns:1fr 1fr;gap:10px}
+.modal.add-students-sheet .range-pair .field{margin-bottom:0;min-width:0}
+.modal.add-students-sheet .field-helper{white-space:normal;
+  overflow:visible;overflow-wrap:break-word;margin-bottom:6px}
+.modal.add-students-sheet textarea.range-rolls-box{
+  height:56px;min-height:56px!important;max-height:88px}
+.modal.add-students-sheet textarea.range-names-box{
+  height:152px;min-height:152px!important;max-height:200px}
+@media(max-width:340px){
+  .modal.add-students-sheet .range-pair{grid-template-columns:1fr}}
+
+/* Defect 117: Preferences subtitles wrap instead of running
+   into the value column at 390px; sibling subtitles same rule. */
+.pref-sub{white-space:normal!important;overflow-wrap:break-word}
+.pref-text{min-width:0;flex:1}
+
+/* Defects 121-123 (code94): one sealed bottom-sheet system.
+   Every dialog — modal, picker, viewer Filter/Options — sits
+   flush to the viewport bottom and sides on phone widths over a
+   dimmed page: no floating card, no page peeking below the
+   footer, footer inside the sheet. First-start stays the one
+   centred card; wide screens keep centred dialogs. 122: paired
+   Extra/Skip boxes align — helper rows reserve equal height so
+   a wrapped helper never pushes one box below its pair. */
+.modal.add-students-sheet .range-pair .field-helper{
+  min-height:2.8em}
+@media(max-width:639px){
+  .modal-backdrop,.picker-backdrop,.viewer-filter-backdrop{
+    align-items:flex-end!important;justify-content:center;
+    padding:0!important;background:rgba(0,0,0,.55)!important}
+  .modal,.picker-sheet,.viewer-filter-sheet{
+    width:100%!important;max-width:none!important;margin:0!important;
+    border-radius:24px 24px 0 0!important;
+    max-height:calc(100dvh - env(safe-area-inset-top,0px) - 12px)!important;
+    box-shadow:0 -12px 40px rgba(0,0,0,.35)}
+  .picker-backdrop.open{background:rgba(0,0,0,.55)!important}
+  #modalBackdrop.first-start-open{align-items:center!important;
+    padding:20px 16px calc(20px + var(--bottom-pad))!important}
+  #modalBox.first-start-card{width:min(100%,360px)!important;
+    border-radius:28px!important}
+}
+@media(prefers-color-scheme:dark){
+  .modal,.picker-sheet,.viewer-filter-sheet{
+    background:var(--surface)!important}
+  .modal .actions:last-child,.modal .actions.sticky-actions,
+  .picker-actions:last-child,.modal .sheet-cancel:last-child{
+    background:var(--surface)!important}
+  .modal .card,.modal .group,.modal .list-group,
+  .picker-sheet .card,.viewer-filter-sheet .card{
+    background:var(--surface2)!important}
+}
+
+/* Defect 125 REOPENED (code97): Spark code96 phone screenshots —
+   Add students From/To/Extra/Skip/Names placeholders floated with
+   no visible box; Add subject Instructor invisible, Name visible
+   only by its white focus outline. Diagnosis: the code95 field
+   token layer lives in the FIRST <style> block, and the later
+   Apple+ final layer in this block repaints
+   .modal input/select/textarea/.picker-field
+   background:var(--surface)!important — higher specificity,
+   later in cascade, exactly sheet-coloured in dark. The token
+   never reached modal fields on the real phone. This layer is
+   LAST in the stylesheet, higher specificity, solid fills (not
+   translucent) plus a visible edge, so an unfocused field is a
+   box on sheet, card, group and page in dark AND light; focus
+   only strengthens it, never creates it. */
+:root{
+  --field-solid:#e8e8ed; --field-solid-focus:#d9d9e0;
+  --field-edge:rgba(60,60,67,.38);
+  --group-solid:#f4f4f8; --seg-track:#e8e8ed; --seg-thumb-solid:#ffffff;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --field-solid:#353537; --field-solid-focus:#424244;
+    --field-edge:rgba(235,235,245,.40);
+    --group-solid:#242426; --seg-track:#353537; --seg-thumb-solid:#636366;
+  }
+}
+body input[type=text],body input[type=search],body input[type=password],
+body input[type=number],body input[type=email],body input[type=tel],
+body input[type=date],body input[type=time],body textarea,body select,
+body .picker-field,body .subject-select,body .teacher-suggestion,
+body .modal input[type=text],body .modal input[type=number],
+body .modal input[type=search],body .modal input[type=password],
+body .modal input[type=email],body .modal input[type=tel],
+body .modal input[type=date],body .modal input[type=time],
+body .modal textarea,body .modal select,body .modal .picker-field,
+body .modal.add-students-sheet textarea,
+body .card input[type=text],body .card textarea,body .card select,
+body .popup-page input[type=text],body .popup-page select,
+body .popup-page textarea,body .pending-slot .picker-field,
+body .pending-slot select,body .pending-slot input[type=text]{
+  background:var(--field-solid)!important;
+  background-color:var(--field-solid)!important;
+  box-shadow:inset 0 0 0 1px var(--field-edge)!important;
+  color:var(--ink)!important}
+body input[type=text]:focus,body input[type=search]:focus,
+body input[type=password]:focus,body input[type=number]:focus,
+body input[type=email]:focus,body input[type=tel]:focus,
+body input[type=date]:focus,body input[type=time]:focus,
+body textarea:focus,body select:focus,
+body .picker-field:focus-visible,body .subject-select:focus,
+body .modal input[type=text]:focus,body .modal textarea:focus,
+body .modal select:focus{
+  background:var(--field-solid-focus)!important;
+  background-color:var(--field-solid-focus)!important;
+  box-shadow:inset 0 0 0 2px var(--ink)!important;
+  outline:none!important}
+body input::placeholder,body textarea::placeholder{
+  color:var(--placeholder)!important;opacity:1!important}
+body .pf-value.pf-placeholder{color:var(--placeholder)!important}
+/* Grouped inline rows: the group is the visible surface, rows
+   stay transparent inside it with hairlines. */
+body .student-form-group,body .pending-slot{
+  background:var(--group-solid)!important;
+  box-shadow:inset 0 0 0 1px var(--field-edge)!important}
+body .student-form-group .field input[type=text],
+body .student-form-group .field .picker-field{
+  background:transparent!important;background-color:transparent!important;
+  box-shadow:none!important}
+body .student-form-group .field input[type=text]:focus,
+body .student-form-group .field .picker-field:focus-visible{
+  background:transparent!important;background-color:transparent!important;
+  box-shadow:none!important}
+/* Segmented track, stepper, paired neutral buttons: same solid. */
+body .segmented{background:var(--seg-track)!important;
+  box-shadow:inset 0 0 0 1px var(--field-edge)!important}
+body .segmented .seg-thumb{background:var(--seg-thumb-solid)!important}
+body .segmented:not(.seg-ready) button[aria-pressed=true]{
+  background:var(--seg-thumb-solid)!important}
+body .stepper{background:var(--field-solid)!important;
+  box-shadow:inset 0 0 0 1px var(--field-edge)!important}
+body .modal .actions>.btn:not(.primary),
+body .picker-actions>.picker-btn:not(.is-primary),
+body .btn.soft,body .btn.blue{
+  background:var(--field-solid)!important;
+  box-shadow:inset 0 0 0 1px var(--field-edge)!important}
+
+/* Defect 136 (Spark 31 Dec 21:33 PKT): one Apple search
+   component + Apple loupe. Search is not a writing box: short
+   38px field, 10px corners, calm fill, no outline, magnifier,
+   clear x only with text, Cancel beside it while searching.
+   This final layer wins over every stacked field layer; normal
+   writing boxes above keep their visible solid fill/edge. */
+:root{--search-fill:#e9e9eb;--search-icon:rgba(60,60,67,.62);
+  --loupe-bg:rgba(255,255,255,.82);--loupe-edge:rgba(60,60,67,.18)}
+@media(prefers-color-scheme:dark){:root{--search-fill:#2c2c2e;
+  --search-icon:rgba(235,235,245,.58);
+  --loupe-bg:rgba(44,44,46,.86);--loupe-edge:rgba(235,235,245,.20)}}
+body .search-wrap{display:flex;align-items:center;gap:8px;
+  width:100%;min-width:0}
+body .search-field-inner{position:relative;flex:1 1 auto;
+  min-width:0}
+body .search-magnifier{position:absolute;left:9px;top:50%;
+  transform:translateY(-50%);width:16px;height:16px;
+  color:var(--search-icon);pointer-events:none;z-index:2}
+body .search-wrap input[type=search],
+body .modal .search-wrap input[type=search],
+body .card .search-wrap input[type=search],
+body .picker-search .search-wrap input[type=search]{
+  width:100%;height:38px;min-height:38px;max-height:38px;
+  padding:0 38px 0 32px;border:0!important;border-radius:10px!important;
+  background:var(--search-fill)!important;
+  background-color:var(--search-fill)!important;
+  box-shadow:none!important;outline:none!important;
+  font-size:17px;line-height:38px;color:var(--ink)!important;
+  -webkit-appearance:none;appearance:none;
+  transition:width .25s ease,background-color .2s ease}
+body .search-wrap input[type=search]:focus,
+body .modal .search-wrap input[type=search]:focus{
+  background:var(--search-fill)!important;
+  background-color:var(--search-fill)!important;
+  box-shadow:none!important;outline:none!important}
+body .search-wrap input[type=search]::-webkit-search-cancel-button,
+body .search-wrap input[type=search]::-webkit-search-decoration{
+  -webkit-appearance:none;appearance:none;display:none}
+body .search-wrap .search-clear{position:absolute;right:2px;top:50%;
+  transform:translateY(-50%);width:34px;min-width:34px;height:38px;
+  min-height:38px;padding:0;display:flex;align-items:center;
+  justify-content:center;background:transparent;border:0;
+  color:var(--search-icon);cursor:pointer;z-index:2}
+body .search-wrap .search-clear[hidden]{display:none}
+body .search-cancel{flex:none;height:38px;min-height:38px;
+  padding:0 2px;border:0;background:transparent;color:var(--ink);
+  font:inherit;font-size:17px;line-height:38px;cursor:pointer;
+  white-space:nowrap}
+body .search-cancel[hidden]{display:none}
+body .search-cancel:active,body .search-clear:active{opacity:.55}
+body .picker-search{margin-top:14px}
+body .modal.semester-sheet .search-wrap{width:100%}
+body.roster-open #rosterSearchField input[type=search]{
+  height:38px;min-height:38px}
+/* Caret/selection: calm monochrome, never Android teal/blue. */
+body input,body textarea{caret-color:var(--ink)}
+body input::selection,body textarea::selection{
+  background:rgba(120,120,128,.36);color:inherit}
+body .loupe-candidate{-webkit-user-select:none!important;
+  user-select:none!important;-webkit-touch-callout:none!important}
+.apple-loupe{position:fixed;z-index:10000;width:min(280px,calc(100vw - 16px));
+  min-height:64px;padding:12px 16px;border-radius:20px;
+  background:var(--loupe-bg);border:1px solid var(--loupe-edge);
+  box-shadow:0 12px 36px rgba(0,0,0,.28);
+  -webkit-backdrop-filter:blur(18px) saturate(160%);
+  backdrop-filter:blur(18px) saturate(160%);
+  color:var(--ink);font-size:24px;line-height:1.35;
+  white-space:pre;overflow:hidden;pointer-events:none;
+  transform-origin:50% 100%}
+.apple-loupe[hidden]{display:none}
+.apple-loupe .loupe-caret{display:inline-block;width:2px;height:1.05em;
+  margin:0 1px;vertical-align:-.16em;background:var(--ink);
+  border-radius:2px}
+@media(prefers-reduced-motion:reduce){
+  body .search-wrap input[type=search]{transition:none}}
+
+/* Defect 137 (Spark 31 Dec 21:58 PKT): soft roll-over header
+   edge. Root cause: css03 intended a gradient, but css04 later
+   repainted .topbar and .popup-head as solid single-layer strips
+   and ignored --fade-o, so dark hero/cards were blade-clipped.
+   This final layer restores one soft scroll edge app-wide:
+   seamless at rest, gradient only while content is under the
+   header, controls above it. No backdrop blur (low-end WebView
+   scroll cost); a multi-stop page-colour gradient is the cheap
+   equivalent and cannot grain. Frozen search/loupe untouched. */
+:root{--edge-rgb:242,242,247}
+@media(prefers-color-scheme:dark){:root{--edge-rgb:0,0,0}}
+.view>.topbar{background:transparent!important;border-bottom:0!important;
+  box-shadow:none!important}
+.view>.topbar::before{height:calc(92px + env(safe-area-inset-top,0px))!important;
+  background:linear-gradient(180deg,
+    rgba(var(--edge-rgb),.97) 0,
+    rgba(var(--edge-rgb),.95) calc(40px + env(safe-area-inset-top,0px)),
+    rgba(var(--edge-rgb),.80) calc(56px + env(safe-area-inset-top,0px)),
+    rgba(var(--edge-rgb),.44) calc(72px + env(safe-area-inset-top,0px)),
+    rgba(var(--edge-rgb),.15) calc(84px + env(safe-area-inset-top,0px)),
+    rgba(var(--edge-rgb),0) 100%)!important;
+  opacity:var(--fade-o,0)!important;pointer-events:none}
+.view>.topbar .topbar-inner{z-index:2}
+.compact-title{transform:translate(-50%,
+  calc(4px*(1 - var(--compact-o,0))))!important}
+@media(prefers-reduced-motion:reduce){
+  .compact-title{transform:translateX(-50%)!important}}
+/* Popup/detail heads: body scrolls in its own box under a fixed
+   head, so the soft edge is the head gradient extending 36px
+   over the body top. --edge-o is painted from popup scroll;
+   0 at rest = seamless, no strip and no boundary. */
+.popup-head{background:transparent!important;border-bottom:0!important;
+  box-shadow:none!important;overflow:visible}
+.popup-head::before{content:""!important;display:block!important;
+  position:absolute;left:0;right:0;top:0;
+  height:calc(100% + 36px);pointer-events:none;z-index:0;
+  background:linear-gradient(180deg,
+    rgba(var(--edge-rgb),.97) 0,
+    rgba(var(--edge-rgb),.95) calc(100% - 40px),
+    rgba(var(--edge-rgb),.72) calc(100% - 24px),
+    rgba(var(--edge-rgb),.34) calc(100% - 12px),
+    rgba(var(--edge-rgb),0) 100%);
+  opacity:var(--edge-o,0)}
+.popup-head-inner{position:relative;z-index:1}
+.popup-page.stats-collapsed .popup-head{border-bottom:0!important}
+/* Sticky search/control bands keep their frozen search anatomy;
+   only the band boundary softens into scrolling rows. */
+#view-students>.field::after,#view-more>.more-search-field::after,
+#attendanceViewerRoot .viewer-controls::after,
+#popup-subjects .subjects-search-field::after,
+.viewer-sticky-stack::after{content:"";position:absolute;left:0;right:0;
+  top:100%;height:24px;pointer-events:none;z-index:1;
+  background:linear-gradient(180deg,
+    rgba(var(--edge-rgb),.92) 0,rgba(var(--edge-rgb),.55) 45%,
+    rgba(var(--edge-rgb),0) 100%)}
+.viewer-sticky-stack{background:var(--bg)}
+/* Sheet immersive: topbar boundary softens; pinned table header
+   stays solid on purpose for column legibility (hard exception). */
+.sheet-topbar{position:relative}
+.sheet-topbar::after{content:"";position:absolute;left:0;right:0;
+  top:100%;height:20px;pointer-events:none;z-index:2;
+  background:linear-gradient(180deg,
+    rgba(var(--edge-rgb),.90) 0,rgba(var(--edge-rgb),0) 100%)}
+@media print{
+  .view>.topbar::before,.popup-head::before,
+  #view-students>.field::after,#view-more>.more-search-field::after,
+  #attendanceViewerRoot .viewer-controls::after,
+  #popup-subjects .subjects-search-field::after,
+  .viewer-sticky-stack::after,.sheet-topbar::after{display:none!important}}
+
+/* Defect 138 (Spark 31 Dec 22:02 PKT, batch 2/10): one slim
+   Apple-scale segmented component + whole Subjects page.
+   Root cause: stacked layers left a 44px outlined track with
+   field-edge ring and bold labels on both sides. Final layer:
+   soft grey capsule track, no outline, sliding thumb, selected
+   semibold, unselected regular secondary. Applies to every
+   .segmented (Subjects|Lectures, Export, Add students visual
+   only, forecast scope); presets/roster/weekday quietened to
+   match. Attendance List|Calendar|Sheet is a menu, not a
+   segmented control — audited exception, unchanged. */
+:root{--seg-track-soft:rgba(120,120,128,.12);
+  --seg-thumb-soft:#ffffff;--seg-label:rgba(60,60,67,.72)}
+@media(prefers-color-scheme:dark){:root{
+  --seg-track-soft:rgba(120,120,128,.24);
+  --seg-thumb-soft:#636366;--seg-label:rgba(235,235,245,.66)}}
+body .segmented{height:auto!important;min-height:40px;
+  padding:2px!important;gap:0!important;border:0!important;
+  border-radius:10px!important;
+  background:var(--seg-track-soft)!important;
+  box-shadow:none!important;outline:none!important}
+body .segmented button{min-height:36px!important;height:auto;
+  padding:6px 8px!important;border:0!important;
+  border-radius:8px!important;background:transparent!important;
+  box-shadow:none!important;font-size:15px;line-height:1.25;
+  font-weight:400;color:var(--seg-label);
+  white-space:normal;overflow-wrap:break-word;
+  transition:color .2s ease,transform .15s ease}
+body .segmented button[aria-pressed=true]{font-weight:600;
+  color:var(--ink)}
+body .segmented button:active{transform:scale(.98)}
+body .segmented .seg-thumb{top:2px;border-radius:8px!important;
+  background:var(--seg-thumb-soft)!important;
+  box-shadow:0 1px 4px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.04)!important}
+body .segmented:not(.seg-ready) button[aria-pressed=true]{
+  background:var(--seg-thumb-soft)!important}
+/* Presets + roster filters + weekday: same quiet language. */
+#popup-export .preset-row{background:var(--seg-track-soft);
+  border-radius:10px;padding:2px;gap:0}
+#popup-export .preset-row>.chip{flex:1;min-height:36px;border:0;
+  border-radius:8px;background:transparent;box-shadow:none;
+  font-weight:400;color:var(--seg-label)}
+#popup-export .preset-row>.chip[aria-pressed=true]{
+  background:var(--seg-thumb-soft);color:var(--ink);font-weight:600;
+  box-shadow:0 1px 4px rgba(0,0,0,.14)}
+#rosterFilter .chip{border:0;box-shadow:none;font-weight:400;
+  background:var(--seg-track-soft);color:var(--seg-label)}
+#rosterFilter .chip[aria-pressed=true]{
+  background:var(--seg-thumb-soft);color:var(--ink);font-weight:600;
+  box-shadow:0 1px 4px rgba(0,0,0,.14)}
+.tt-days{background:var(--seg-track-soft);border-radius:10px;
+  padding:2px;gap:0}
+.tt-day{border-radius:8px;font-weight:400;color:var(--seg-label)}
+.tt-day[aria-pressed=true]{background:var(--seg-thumb-soft)!important;
+  color:var(--ink)!important;font-weight:600;
+  box-shadow:0 1px 4px rgba(0,0,0,.14)}
+@media(prefers-reduced-motion:reduce){
+  body .segmented button{transition:none}
+  body .segmented button:active{transform:none}}
+/* Help/info: quiet original info icon, never a bare bold ?. */
+.help-btn,.popup-help-btn{color:var(--muted)!important;
+  font-weight:400!important}
+.help-btn .ic-svg,.popup-help-btn .ic-svg{width:20px;height:20px}
+/* Subjects page hierarchy: large title once at rest, compact
+   title only as content rolls under the soft edge (137). */
+#popup-subjects .popup-large-title{margin:2px 4px 14px;
+  font-size:34px;line-height:1.12;font-weight:700;
+  letter-spacing:-.02em;color:var(--ink)}
+#popup-subjects .popup-title-block{opacity:var(--edge-o,0)}
+#popup-subjects .subjects-back{display:flex;align-items:center;
+  gap:1px;width:auto;min-width:44px;padding-right:6px;
+  font-size:17px;font-weight:400;color:var(--ink)}
+#popup-subjects .subjects-segment{margin-bottom:10px}
+#popup-subjects .subjects-search-field{margin-bottom:16px}
+#popup-subjects .subject-open{min-height:64px;padding:12px 16px;
+  align-items:center}
+#popup-subjects .subject-name{font-size:17px;font-weight:500;
+  line-height:1.3;overflow-wrap:break-word}
+#popup-subjects .subject-meta{font-size:15px;line-height:1.35;
+  color:var(--muted);white-space:normal;overflow:visible;
+  overflow-wrap:break-word}
+#popup-subjects .subject-chev{font-weight:400;opacity:.55}
+#popup-subjects .tt-days{margin-bottom:14px}
+
+/* Defect 139 (Spark 31 Dec 22:04 PKT, batch 3/10): calm form
+   system + Export page. Root cause: final field layer painted
+   every picker as a tall outlined slab, labels bold, Export
+   nested a white card inside the page, disabled primary kept
+   full black. One system: soft picker rows, quiet labels,
+   one-line dates, proportionate primary, visible disabled. */
+.popup-large-title{margin:2px 4px 14px;font-size:34px;
+  line-height:1.12;font-weight:700;letter-spacing:-.02em;
+  color:var(--ink)}
+#popup-export .popup-title-block,#popup-export h2{opacity:var(--edge-o,0)}
+body .field>label{font-size:15px;font-weight:500;color:var(--muted);
+  margin:0 4px 6px}
+body .picker-field{min-height:48px!important;padding:10px 14px!important;
+  border:0!important;border-radius:12px!important;
+  background:var(--seg-track-soft)!important;
+  background-color:var(--seg-track-soft)!important;
+  box-shadow:none!important;font-size:17px;font-weight:400;
+  color:var(--ink)}
+body .picker-field .pf-value{white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-weight:400}
+body .picker-field[data-picker="date"] .pf-value{font-size:16px;
+  font-variant-numeric:tabular-nums}
+body .picker-field .pf-chev{color:var(--muted);opacity:.7;flex:none}
+body .picker-field:disabled{opacity:.55}
+#popup-export .card{background:transparent!important;
+  box-shadow:none!important;border:0!important;padding:0!important;
+  margin:0}
+#popup-export .export-segmented{margin:14px 0 18px}
+#popup-export .preset-row{margin:14px 0 12px}
+#popup-export .grid2{gap:10px;align-items:start}
+#popup-export .export-counts{font-size:15px;color:var(--muted);
+  margin:14px 4px 12px;font-weight:400}
+#popup-export .export-counts strong{font-weight:600;color:var(--ink)}
+body .btn.primary.block{min-height:50px;border-radius:14px;
+  font-size:17px;font-weight:600;box-shadow:none}
+body .btn.primary:disabled,body .btn.primary.block:disabled{
+  background:var(--seg-track-soft)!important;color:var(--muted)!important;
+  opacity:1;box-shadow:none!important}
+body .btn.primary:not(:disabled):active{opacity:.82}
+
+/* Defect 139 continued: Student Export grouped form. iOS forms
+   are grouped lists: label left, value right, switch in a list
+   row, capsule bordered/primary buttons, quiet at rest. */
+#popup-export .field{display:flex;align-items:center;gap:12px;
+  background:var(--surface);border-radius:12px;
+  padding:6px 16px;min-height:52px;margin:0 0 10px}
+#popup-export .field>label{flex:none;margin:0;font-size:17px;
+  font-weight:400;color:var(--ink)}
+#popup-export .field .picker-field{flex:1;min-width:0;
+  justify-content:flex-end;text-align:right;
+  background:transparent!important;background-color:transparent!important;
+  min-height:44px!important;padding:8px 0!important}
+#popup-export .field .pf-value{color:var(--muted)}
+#popup-export .grid2 .field{padding:6px 12px}
+#popup-export .grid2 .field>label{font-size:15px}
+#popup-export .batch-toggle{background:var(--surface);
+  border-radius:12px;padding:10px 16px;min-height:56px;
+  margin:0 0 10px;width:100%}
+#popup-export .switch-title{font-size:17px;font-weight:400}
+#popup-export .switch-sub{font-size:13px;color:var(--muted)}
+#popup-export .field:has(> .search-wrap){padding:10px 12px}
+#popup-export .batch-list{background:var(--surface);
+  border-radius:12px;padding:4px 16px}
+body .btn.primary.block{border-radius:999px}
+.switch-track{width:51px!important;height:31px!important;
+  min-width:51px!important;border-radius:999px!important}
+.switch-track::after{width:27px!important;height:27px!important;
+  border-radius:50%!important}
+
+/* No-outline rule (Spark 31 Dec 22:08 PKT, inside defects
+   138/139): no visible outline/border around segmented
+   controls, picker/date/menu slabs, secondary buttons, cards,
+   groups, chips, steppers, or sheets. Separation is fill,
+   material, spacing, and hairlines inside grouped lists only.
+   Exceptions: writing boxes keep fill contrast + at most a
+   hairline edge unfocused (defect 125 visibility); focus and
+   accessibility states keep a calm subtle ring; loupe edge and
+   crucial-update amber hairline stay for legibility/safety. */
+body .segmented,body .picker-field,body .chip,body .stepper,
+body .btn.soft,body .btn.blue,body .card,body .modal,
+body .picker-sheet,body .viewer-filter-sheet,body .menu-list,
+body .backup-group,body .student-form-group,body .pending-slot,
+body .modal .actions>.btn:not(.primary),
+body .picker-actions>.picker-btn:not(.is-primary){
+  border:0!important;outline:none!important}
+body .segmented,body .picker-field,body .chip,body .stepper,
+body .btn.soft,body .btn.blue,
+body .modal .actions>.btn:not(.primary),
+body .picker-actions>.picker-btn:not(.is-primary){
+  box-shadow:none!important}
+body .btn.soft,body .btn.blue{background:var(--seg-track-soft)!important;
+  border-radius:999px;min-height:50px;font-weight:600}
+.backup-actions .btn{border-radius:999px;min-height:50px}
+.backup-actions .btn.soft.block{background:var(--surface)!important}
+
+/* Defect 140 (batch 4/10): Backup polish, smallest change. */
+#popup-backup .popup-body{padding-top:18px}
+#popup-backup .backup-row{min-height:52px;padding:10px 16px}
+#popup-backup .br-label{white-space:nowrap}
+#popup-backup .br-value{white-space:nowrap;text-align:right}
+#popup-backup .backup-row.is-destructive .br-label{color:var(--absent)}
+#popup-backup .backup-caption{font-size:13px;margin:10px 16px 0;
+  color:var(--muted)}
+#popup-backup .br-ic{color:var(--muted)}
+#popup-backup .br-sub{font-size:13px}
+@media(max-width:360px){
+  #popup-backup .br-label{white-space:normal}}
+
+/* Defect 141 (batch 5/10): sheet/confirm text-wall pattern.
+   Confirm = title + grouped summary rows or one consequence +
+   proportionate capsule pair. No bold warning paragraph, no
+   training wall, no grabber on a non-resizable confirm sheet
+   (sealed bottom sheet itself is frozen and unchanged). */
+.modal.confirm-sheet::before{display:none!important}
+.modal.confirm-sheet{padding-top:20px}
+.modal.confirm-sheet h2{font-size:20px;margin-bottom:12px}
+.modal.confirm-sheet>p.muted{font-size:15px;line-height:1.45}
+.modal.confirm-sheet>p.muted strong{font-weight:600}
+.modal.confirm-sheet .actions{margin-top:16px;gap:10px}
+.modal.confirm-sheet .actions>.btn{min-height:50px;height:50px;
+  border-radius:999px!important;border:0!important;outline:none!important;
+  font-size:16px;font-weight:600;box-shadow:none!important}
+.modal.confirm-sheet .actions>.btn:not(.primary):not(.danger){
+  background:var(--seg-track-soft)!important}
+.share-summary{margin:0 0 6px}
+.share-summary .help-row{align-items:center;min-height:52px}
+.share-summary .help-row-title{font-weight:500;font-size:16px}
+.share-how{margin:2px 4px 0}
+.share-how summary{list-style:none;cursor:pointer;min-height:44px;
+  display:flex;align-items:center;font-size:15px;color:var(--muted)}
+.share-how summary::-webkit-details-marker{display:none}
+.share-how summary::after{content:"\203a";margin-left:6px}
+.share-how[open] summary::after{transform:rotate(90deg)}
+.share-how p{font-size:13px;color:var(--muted);margin:0 0 6px;
+  line-height:1.45}
+/* Defect 142 (batch 6/10): writing fields + Set edit PIN.
+   Fields 44-52px, visible unfocused by fill + hairline only,
+   focus is a calm fill change + 1px muted edge, never a thick
+   black cage. Frozen search keeps its own component above. */
+body input[type=text],body input[type=password],body input[type=number],
+body input[type=email],body input[type=tel],body input[type=date],
+body input[type=time],body select,body .modal input[type=text],
+body .modal input[type=password],body .modal input[type=number]{
+  min-height:48px}
+body input[type=text]:focus,body input[type=password]:focus,
+body input[type=number]:focus,body input[type=email]:focus,
+body input[type=tel]:focus,body input[type=date]:focus,
+body input[type=time]:focus,body textarea:focus,body select:focus,
+body .modal input[type=text]:focus,body .modal textarea:focus,
+body .modal select:focus{
+  box-shadow:inset 0 0 0 1px var(--muted)!important;outline:none!important}
+body .field>label{font-weight:500}
+.sheet-section{font-size:13px;font-weight:600;letter-spacing:.04em;
+  text-transform:uppercase;color:var(--muted);margin:16px 4px 8px}
+.sheet-footer{font-size:13px;color:var(--muted);line-height:1.45;
+  margin:8px 4px 0}
+.modal.pin-sheet .field{display:flex;align-items:center;gap:12px;
+  background:var(--fill);border-radius:12px;padding:4px 14px;
+  min-height:52px;margin:0 0 8px}
+.modal.pin-sheet .field>label{flex:none;margin:0;font-size:16px;
+  font-weight:400;color:var(--ink)}
+.modal.pin-sheet .field input[type=password],
+.modal.pin-sheet .field input[type=text],
+.modal.pin-sheet .field .picker-field{flex:1;min-width:0;
+  background:transparent!important;background-color:transparent!important;
+  box-shadow:none!important;border:0!important;min-height:44px;
+  padding:8px 0}
+.modal.pin-sheet .field input:focus{box-shadow:none!important}
+.modal.pin-sheet .field .picker-field{justify-content:flex-end}
+.modal.pin-sheet .actions>.btn.primary:disabled{
+  background:var(--seg-track-soft)!important;color:var(--muted)!important}
+#pinError,#resetPinError{font-weight:500!important;font-size:14px;
+  margin:10px 4px 0}
+
+/* Defect 142 continued: picker/menu pattern. Options group and
+   Cancel never collapse into each other; selected is checkmark +
+   semibold, never a square full-bleed grey band; press highlight
+   is a soft rounded inset concentric with the group. */
+.modal:has(.pick-list)::before{display:none!important}
+.modal .pick-list{background:var(--fill);border-radius:14px;
+  padding:6px;margin:0 0 12px;overflow:hidden}
+.modal .pick-row{min-height:50px;padding:10px 12px;gap:10px;
+  border-radius:10px;background:transparent!important;width:100%;
+  text-align:left}
+.modal .pick-row::after{left:12px;right:12px}
+.modal .pick-row .pick-name{font-size:16px;font-weight:400;
+  line-height:1.35;white-space:normal}
+.modal .pick-row[aria-checked=true]{background:transparent!important}
+.modal .pick-row[aria-checked=true] .pick-name{font-weight:600}
+.modal .pick-row[aria-checked=true] .pick-radio{color:var(--ink);
+  background:transparent!important;flex:none}
+.modal .pick-row:not([aria-checked=true]) .pick-radio{color:transparent}
+.modal .pick-row:active{background:var(--press)!important;
+  border-radius:10px}
+.modal .pick-cancel-btn{margin-top:0;min-height:50px;height:50px;
+  border-radius:14px;border:0!important;outline:none!important;
+  background:var(--fill);font-weight:600}
+.modal .sheet-actions{border-radius:14px;overflow:hidden;
+  margin-bottom:12px}
+.modal .sheet-cancel{margin-top:0;border-radius:14px;overflow:hidden}
+
+/* Defect 143 (batch 7/10): settings clarity. No duplicate
+   status+action labels, no vague On/Off rows; meaning lives in
+   one quiet footer, destructive action in its own group. */
+.pin-danger-group{margin-top:18px}
+#popup-security .sheet-footer{margin:8px 16px 0}
+
+/* Defect 144 (batch 8/10): Semester page. Title once, grouped
+   rows, current checkmark, actions in detail/context sheet,
+   no exposed pencil/trash, no giant create slab. */
+#popup-semester .list{background:var(--surface);border-radius:14px;
+  overflow:hidden;margin:0;padding:0;list-style:none}
+.sem-list-row{display:flex;align-items:center;gap:10px;width:100%;
+  min-height:60px;padding:10px 16px;background:transparent;border:0;
+  text-align:left;position:relative}
+.sem-list-row::after{content:"";position:absolute;left:48px;right:0;
+  bottom:0;height:.5px;background:var(--hairline,rgba(60,60,67,.18))}
+#popup-semester .list li:last-child .sem-list-row::after{display:none}
+.sem-check{flex:none;width:22px;color:var(--ink)}
+.sem-name{display:block;font-size:17px;font-weight:500}
+.sem-sub{display:block;font-size:14px;color:var(--muted);
+  line-height:1.4;margin-top:1px}
+#popup-semester .sem-cal-row{margin-bottom:18px}
+.danger-text{color:var(--absent)!important}
+
+/* Defect 145 (batch 9/10): New semester sheet + outlined
+   form-group pattern. Root cause: no-outline rule killed
+   borders but the grouped-form layer still painted an inset
+   field-edge ring around .student-form-group/.pending-slot,
+   and an old layer thickened the focused row divider to 2px
+   ink. iOS form = grouped list sections, fill separation,
+   hairlines inside only, capsule buttons, grabber only when
+   resizable. Writing boxes keep their own fill + hairline
+   edge (defect 125 exception); frozen search untouched. */
+body .student-form-group,body .pending-slot{
+  background:var(--surface)!important;
+  box-shadow:none!important;border:0!important;outline:none!important;
+  border-radius:14px}
+body .student-form-group .field::after{
+  left:0;right:0;height:.5px;
+  background:var(--hairline,rgba(60,60,67,.18))}
+body .student-form-group .field:focus-within::after{
+  height:.5px;background:var(--hairline,rgba(60,60,67,.18))}
+body .student-form-group .field>label{
+  font-size:16px;font-weight:400;color:var(--ink)}
+body .student-form-group .field input[type=text]{
+  font-weight:400}
+.sem-row-title{font-weight:500}
+.sem-value{font-weight:500;font-variant-numeric:tabular-nums}
+.sem-row-value{color:var(--muted);font-size:15px;text-align:right;
+  font-variant-numeric:tabular-nums;overflow-wrap:break-word}
+.modal.semester-sheet::before{display:none!important}
+.modal.semester-sheet{padding-top:20px}
+.modal.semester-sheet .sheet-section{margin:18px 4px 8px}
+.modal.semester-sheet .student-form-group{margin-top:0}
+.modal.semester-sheet .sem-list{border-radius:14px}
+.modal.semester-sheet .sem-row{border-radius:14px;min-height:52px}
+.modal.semester-sheet .actions{gap:10px;margin-top:18px}
+.modal.semester-sheet .actions>.btn{
+  min-height:50px;height:50px;border-radius:999px!important;
+  border:0!important;outline:none!important;box-shadow:none!important;
+  font-size:16px;font-weight:600;white-space:nowrap;
+  padding:0 12px;margin-bottom:0}
+.modal.semester-sheet .actions>.btn:not(.primary){
+  background:var(--seg-track-soft)!important;color:var(--ink)}
+.modal.semester-sheet .actions>.btn.primary{font-weight:600}
+
+/* Defect 146 (batch 10/10): Data status whole page.
+   Grouped inset sections, info in subtitle/footer, chevron
+   only for next level, action rows no chevron, one feedback,
+   destructive red separated, no tooltip slabs on phone. */
+#popup-data #dataStatusCard{background:transparent!important;
+  box-shadow:none!important;border:0!important;padding:0!important}
+#popup-data .data-section{margin:18px 4px 8px}
+#popup-data .data-section:first-child{margin-top:2px}
+.data-rows{background:var(--surface);border-radius:14px;
+  padding:2px 16px;overflow:hidden}
+.data-row{display:flex;align-items:center;gap:12px;width:100%;
+  min-height:52px;padding:8px 0;background:transparent;border:0;
+  border-bottom:.5px solid var(--hairline,rgba(60,60,67,.18));
+  color:var(--ink);font-size:16px;text-align:left}
+.data-rows>.data-row:last-child{border-bottom:0}
+button.data-row{cursor:pointer}
+button.data-row:active{opacity:.55}
+.dr-main{flex:1;min-width:0}
+.dr-label{display:block;font-size:16px;font-weight:400}
+.dr-sub{display:block;font-size:13px;color:var(--muted);
+  line-height:1.35;margin-top:1px}
+.dr-value{color:var(--muted);font-size:15px;font-weight:400;
+  text-align:right;font-variant-numeric:tabular-nums}
+.dr-chev{color:var(--muted);opacity:.6;flex:none}
+.data-row .dr-ic{color:var(--muted);display:inline-flex;flex:none}
+.snapshot-list{margin-top:4px}
+.change-log{list-style:none;margin:4px 0;padding:2px 16px;
+  background:var(--surface);border-radius:14px;overflow:hidden}
+.change-log li{background:transparent!important;border:0!important;
+  border-bottom:.5px solid var(--hairline,rgba(60,60,67,.18))!important;
+  border-radius:0!important;padding:10px 0;box-shadow:none!important}
+.change-log li:last-child{border-bottom:0!important}
+.change-log .cl-main{font-size:16px;font-weight:500;
+  overflow-wrap:break-word}
+.change-log .cl-meta{font-size:13px;font-weight:400;color:var(--muted);
+  margin-top:1px;overflow-wrap:break-word}
+.change-log .cl-change{font-weight:600}
+.danger-zone{margin-top:18px}
+.danger-zone .dz-group{background:var(--surface);border-radius:14px;
+  overflow:hidden}
+.danger-zone .dz-row{min-height:52px;font-weight:400}
+.bulk-counts{background:var(--surface)!important;border-radius:14px;
+  padding:4px 16px}
+.bulk-counts .bc-row{font-size:16px;padding:10px 0}
+.bulk-counts .bc-row+.bc-row{box-shadow:inset 0 .5px 0
+  var(--hairline,rgba(60,60,67,.18))}
+.bulk-counts .bc-row strong{font-weight:500}
+.clear-backup-btn{width:100%;margin-top:14px}
+.btn.danger-soft{background:var(--absent-bg)!important;
+  color:var(--absent)!important;border:0!important;
+  box-shadow:none!important}
+.modal.confirm-sheet .actions>.btn.danger:not(:disabled){
+  background:var(--absent)!important;color:#ffffff!important}
+.modal.confirm-sheet .actions>.btn.danger:disabled{
+  background:var(--seg-track-soft)!important;color:var(--muted)!important}
+
+/* Defect 147 (new batch 1/10): Export irregularities.
+   Root cause: an old .field:focus-within layer painted the
+   focused grouped row transparent !important, so after picking,
+   focus returned and that selector pill vanished while its pair
+   stayed white. Grouped form rows keep one stable fill; press
+   is a temporary inset highlight only. Real values never
+   truncate or sit on a different baseline from their label. */
+#popup-export .field,#popup-export .field:focus-within{
+  background:var(--surface)!important;border-radius:12px}
+#popup-export .field>label{font-weight:400;line-height:1.3}
+#popup-export .field .picker-field{align-items:center;
+  background:transparent!important;box-shadow:none!important}
+#popup-export .field .picker-field:active{
+  background:var(--press)!important;border-radius:10px;opacity:1}
+#popup-export .picker-field .pf-value{white-space:normal;overflow:visible;
+  text-overflow:clip;line-height:1.3;overflow-wrap:break-word}
+#popup-export .field .pf-value{text-align:right;color:var(--muted)}
+#popup-export .grid2{display:block}
+#popup-export .grid2 .field{padding:6px 16px}
+#popup-export .grid2 .field>label{font-size:17px;flex:none}
+#popup-export .picker-field[data-picker="date"] .pf-value{
+  font-size:16px;color:var(--muted);white-space:nowrap}
+#popup-export .picker-field[data-picker="date"]:disabled{opacity:1}
+#popup-export .picker-field[data-picker="date"]:disabled .pf-value{
+  color:var(--muted)}
+#popup-export .picker-field .pf-chev{display:inline-flex;
+  align-items:center;align-self:center;opacity:.55}
+body .segmented .seg-thumb,body .segmented:not(.seg-ready)
+  button[aria-pressed=true],#popup-export .preset-row>.chip[aria-pressed=true],
+#rosterFilter .chip[aria-pressed=true],.tt-day[aria-pressed=true]{
+  box-shadow:none!important}
+.picker-sheet{padding-top:20px}
+.picker-sheet .picker-title{margin:0 4px 14px;font-size:20px;
+  line-height:1.25;font-weight:600}
+.picker-sheet .picker-sub{display:none}
+.picker-sheet .pick-list{background:var(--fill);border-radius:14px;
+  padding:6px;margin:0 0 12px}
+.picker-sheet .pick-row{min-height:50px;padding:10px 12px;
+  border-radius:10px;background:transparent!important}
+.picker-sheet .pick-row:active{background:var(--press)!important}
+.picker-sheet .pick-cancel-btn{width:100%;min-height:50px;height:50px;
+  border-radius:999px;border:0!important;outline:none!important;
+  background:var(--fill);font-weight:600;box-shadow:none!important}
+#popup-export .btn.primary.block{min-height:50px;height:50px;
+  font-size:16px}
+
+/* Defect 149 (batch 3/10): header material leak. Gradient was
+   97% at top and sticky search bands were transparent, so faded
+   rows read above title/search. Material is opaque through the
+   header/control zone; soft fade lives only below it. */
+.view>.topbar::before{background:linear-gradient(180deg,
+  rgba(var(--edge-rgb),1) 0,
+  rgba(var(--edge-rgb),1) calc(52px + env(safe-area-inset-top,0px)),
+  rgba(var(--edge-rgb),.96) calc(64px + env(safe-area-inset-top,0px)),
+  rgba(var(--edge-rgb),.55) calc(80px + env(safe-area-inset-top,0px)),
+  rgba(var(--edge-rgb),0) 100%)!important}
+.popup-head::before{background:linear-gradient(180deg,
+  rgba(var(--edge-rgb),1) 0,rgba(var(--edge-rgb),1) calc(100% - 36px),
+  rgba(var(--edge-rgb),.65) calc(100% - 18px),
+  rgba(var(--edge-rgb),0) 100%)}
+#view-students>.field,#view-more>.more-search-field,
+#attendanceViewerRoot .viewer-controls,
+#popup-subjects .subjects-search-field,.viewer-sticky-stack{
+  background:var(--bg)!important;
+  box-shadow:0 -12px 0 var(--bg)}
+/* Defect 150 (batch 4/10): PIN sheets one grouped form.
+   Same focus-transparent root as 147 made the first field
+   invisible; recovery/forgot sheets also lacked pin-sheet. */
+.modal.pin-sheet .field,.modal.pin-sheet .field:focus-within{
+  background:var(--surface)!important;border-radius:0;
+  margin:0;padding:4px 16px;min-height:52px;
+  box-shadow:inset 0 -.5px 0 var(--hairline,rgba(60,60,67,.18))}
+.modal.pin-sheet .field:first-of-type{border-radius:14px 14px 0 0}
+.modal.pin-sheet .field:has(+ .sheet-footer),
+.modal.pin-sheet .field:has(+ .small),
+.modal.pin-sheet .field:last-of-type{border-radius:0 0 14px 14px;
+  box-shadow:none}
+.modal.pin-sheet .field>label{font-size:16px;font-weight:400;
+  color:var(--ink);line-height:1.3;overflow-wrap:break-word}
+.modal.pin-sheet .field input,.modal.pin-sheet .field .picker-field{
+  background:transparent!important;box-shadow:none!important}
+.modal.pin-sheet .secret-wrap{flex:1;min-width:0;display:flex;
+  align-items:center}
+.modal.pin-sheet .secret-eye{color:var(--muted);flex:none}
+.modal.pin-sheet .sheet-section{margin:18px 4px 8px}
+.modal.pin-sheet .actions{gap:10px;margin-top:16px}
+.modal.pin-sheet .actions>.btn{min-height:50px;height:50px;
+  border-radius:999px!important;white-space:nowrap;font-weight:600;
+  border:0!important;outline:none!important;box-shadow:none!important}
+.modal.pin-sheet .actions>.btn:not(.primary):not(.danger){
+  background:var(--seg-track-soft)!important}
+.modal.pin-sheet .actions>.btn:disabled{
+  background:var(--seg-track-soft)!important;color:var(--muted)!important}
+.modal.pin-sheet .link-btn{font-weight:400;color:var(--muted);
+  font-size:15px;padding:8px 4px}
+.modal .pick-list{padding:6px;margin:0 0 12px;border-radius:14px;
+  background:var(--fill)}
+.modal .pick-row{padding:10px 12px!important;min-height:50px;
+  display:flex;align-items:center;gap:10px;width:100%}
+.modal .pick-main{flex:1;min-width:0}
+.modal .pick-radio{flex:none;width:22px;text-align:center}
+.modal .pick-cancel-btn{margin-top:0;min-height:50px;height:50px;
+  border-radius:999px;background:var(--fill)}
+
+/* Defect 151 (batch 5/10): squircle buttons everywhere.
+   Spark chose squircle over capsule. One button system:
+   14px radius, ~50px paired height, one-line labels, Cancel
+   filled no outline, primary ink, destructive red, disabled
+   grey. Segmented track/thumb, switch, search, progress bar
+   are not buttons and keep their anatomy. */
+body .btn,body .btn.primary.block,body .btn.soft,body .btn.blue,
+.backup-actions .btn,.modal.confirm-sheet .actions>.btn,
+.modal.semester-sheet .actions>.btn,.modal.pin-sheet .actions>.btn,
+.picker-sheet .pick-cancel-btn,.modal .pick-cancel-btn,
+.picker-actions>.picker-btn,.clear-backup-btn{
+  border-radius:14px!important}
+body .btn{min-height:50px;font-weight:600;white-space:nowrap}
+body .btn.small-btn{min-height:40px}
+/* New semester alignment/footer: Students rows shared the
+   semester-list 48px check indent; labels bold; Backup group
+   hid under sticky actions with no clearance. */
+.modal.semester-sheet .sem-list-row{padding:10px 16px}
+.modal.semester-sheet .sem-list-row::after{left:16px;right:0}
+.modal.semester-sheet .sem-row{padding:10px 16px}
+.modal.semester-sheet .sem-row-title{font-weight:400}
+.modal.semester-sheet{padding-bottom:calc(96px + var(--bottom-pad,0px))}
+.modal.semester-sheet .actions{position:sticky;
+  bottom:calc(12px + var(--bottom-pad,0px));z-index:2;
+  background:linear-gradient(180deg,transparent,
+    var(--bg) 18px);padding-top:18px;margin-top:8px}
+
+/* Defect 152 (Spark 1 Jan 2027): search scrolls over.
+   Spark unlocked search POSITION only; frozen anatomy/loupe/
+   clear/Cancel unchanged. List searches are in-flow content:
+   they roll under the compact header with the large title and
+   return at the top. While focused or holding a query the
+   host pins under the header so Cancel/keyboard stay
+   reachable; Cancel/exit resumes scroll-over. Warnings and
+   roster searches were already in-flow. Sheet immersive
+   search stays in its pinned topbar (exception: table
+   context). Header material stays sealed (149). */
+#view-students>.field,#view-more>.more-search-field{
+  position:static;top:auto;z-index:auto;
+  background:transparent!important;box-shadow:none;
+  padding:0;margin-top:0;margin-bottom:8px}
+#popup-subjects .subjects-search-field{
+  position:static;top:auto;z-index:auto;
+  background:transparent!important;box-shadow:none;
+  padding:0;margin-top:0}
+#attendanceViewerRoot .viewer-controls,.viewer-sticky-stack{
+  position:static;top:auto;z-index:auto;
+  background:transparent!important;box-shadow:none}
+.viewer-sticky-stack{padding:6px 0 4px;margin:0 0 4px}
+#view-students>.field::after,#view-more>.more-search-field::after,
+#attendanceViewerRoot .viewer-controls::after,
+#popup-subjects .subjects-search-field::after,
+.viewer-sticky-stack::after{display:none}
+#view-students>.field.search-host-active,
+#view-more>.more-search-field.search-host-active{
+  position:sticky;top:calc(52px + env(safe-area-inset-top,0px));
+  z-index:55;background:var(--bg)!important;
+  box-shadow:0 -12px 0 var(--bg);padding:8px 0;margin-top:-8px}
+#popup-subjects .subjects-search-field.search-host-active{
+  position:sticky;top:0;z-index:5;background:var(--bg)!important;
+  box-shadow:0 -12px 0 var(--bg);padding:8px 0;margin-top:-8px}
+.viewer-sticky-stack.search-host-active{
+  position:sticky;top:calc(52px + env(safe-area-inset-top,0px));
+  z-index:55;background:var(--bg)!important;
+  box-shadow:0 -12px 0 var(--bg)}
+#attendancePopupHost .viewer-sticky-stack.search-host-active{top:0}
+#view-students>.field.search-host-active::after,
+#view-more>.more-search-field.search-host-active::after,
+#popup-subjects .subjects-search-field.search-host-active::after,
+.viewer-sticky-stack.search-host-active::after{display:block}
+
+/* Defect 153 (Spark 1 Jan 2027, same build as 152 by his
+   override): grouped label/value alignment. One-by-one values
+   floated mid-row while Joined date sat at the right edge.
+   One value column: labels left in a fixed column, every
+   value/placeholder ends at the same right inset, hairlines
+   share the row inset. Long names scroll inside the input,
+   never push the label. Audit: Export/PIN already right;
+   New semester sem-row-value, Add subject (student-form-
+   group reuse) and Preferences steppers already right/fixed. */
+.student-form-group{padding:2px 16px}
+.student-form-group .field{gap:12px;min-height:52px}
+.student-form-group .field label{flex:0 0 104px;margin:0}
+.modal.semester-sheet .sem-row-value{margin-left:auto;
+  text-align:right}
+
+/* Defect 154 REOPENED (Spark 1 Jan 2027, code105 phone
+   verdict: placeholder still far right, caret at column).
+   True root: the defect153 placeholder rule carried an
+   attribute selector, so it outranked this later left rule
+   despite coming first; the old check only proved a left
+   rule existed, not that it won. Code106 deletes the
+   obsolete right-align rules instead of stacking another
+   override, and the gate now computes the winning
+   alignment. Original note: weird
+   placeholder / writing-indicator placement. Root cause:
+   defect 153 right-aligned editable inputs and placeholders,
+   while defect 111 keeps typed text/caret left (unicode-bidi
+   plaintext for Urdu) — placeholder sat far right, caret at
+   the value-column start, RTL-looking split. Rule: editable
+   values start at one consistent value-column x; placeholder,
+   typed text and caret left-aligned there, writing grows
+   rightward, long values scroll inside the input, labels
+   never move. Picker/display values in the same grouped form
+   start at the same column, icon/chevron calm at right;
+   pure display rows elsewhere may still right-align.
+   Audit: Add/Edit student, roll format, Edit/New semester
+   name, carry-forward edit (student-form-group), PIN/recovery
+   secure + answer fields, Preferences prefix. Add subject
+   fields are standalone full-width (already left). Export
+   dates are picker/display values, unchanged. Frozen search
+   untouched. */
+body input::placeholder,body textarea::placeholder{
+  text-align:left}
+.student-form-group .field input[type=text],
+.student-form-group .field input[type=number]{
+  flex:1;min-width:0;text-align:left!important;
+  direction:ltr;unicode-bidi:plaintext;padding:12px 0}
+.student-form-group .field input::placeholder{text-align:left}
+.student-form-group .field .picker-field{
+  flex:1;min-width:0;justify-content:flex-start;
+  text-align:left;padding:12px 0!important}
+.student-form-group .field .pf-value{text-align:left}
+.modal.pin-sheet .field>label{flex:0 1 148px;min-width:0}
+.modal.pin-sheet .field input[type=password],
+.modal.pin-sheet .field input[type=text]{
+  text-align:left!important;direction:ltr;
+  unicode-bidi:plaintext}
+.modal.pin-sheet .field input::placeholder{text-align:left}
+.modal.pin-sheet .field .picker-field{
+  justify-content:flex-start;text-align:left}
+.modal.pin-sheet .field .pf-value{text-align:left}
+input.pref-prefix{text-align:left!important;direction:ltr;
+  unicode-bidi:plaintext}
+input.pref-prefix::placeholder{text-align:left}
+</style>

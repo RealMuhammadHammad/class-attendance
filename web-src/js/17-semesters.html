@@ -1,0 +1,1139 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- SEMESTERS (4-year model) ---------- */
+function switchSemester(id){
+  if(!state.semesters.some(function(x){return x.id===id;})) return;
+  /* Switching semester leaves any open roster: finish it first. */
+  var leaving=lectureById(currentLectureId);
+  if(leaving){ finaliseLecture(leaving); }
+  if(initialLectureId===currentLectureId) initialLectureId=null;
+  state.selectedSemesterId=id;
+  currentLectureId=null;
+  $('markingArea').hidden=true; $('setupCard').hidden=false; document.body.classList.remove('roster-open'); $('todayCard').hidden=false; paintTitleCollapse(appScrollY());
+  /* New semester, new content: tab scroll memory resets. Inside a
+     popup (Semester/Export/Past) the popup keeps its place and the
+     tab behind lands at top on return; on a tab, land at top.
+     Entity-bound state (selection, batch ticks, stats target,
+     form drafts) never crosses semesters; search/filter stay. */
+  resetTransientContext({partial:true});
+  if(typeof resetScrollMemory==='function') resetScrollMemory();
+  if(typeof lectureReturnOrigin!=='undefined')
+    lectureReturnOrigin=null;
+  if(typeof popupReturnState!=='undefined'&&openPopupName)
+    popupReturnState={y:0};
+  if(typeof popupReturnScroll!=='undefined'&&openPopupName)
+    popupReturnScroll=0;
+  save(false); renderAll();
+  if(!openPopupName) setAppScrollY(0);
+  if(typeof persistUiState==='function') persistUiState();
+}
+/* Semester context has one home per job, never a line under
+   every tab: Today keeps its date / Semester 1 subtitle;
+   Students, Subjects and More headers are title + actions only
+   (Students selection reuses the slot for N selected). The
+   canonical semester value lives in More → Semester, switching
+   in the Export and Attendance selectors. Viewing an
+   archived semester keeps one travelling banner on every tab
+   (plus a note in Export / Attendance / Warnings) with a
+   Return to current semester action; marking and editing stay
+   blocked by isReadOnly() throughout, view/stats/export work.
+   Stats pages name the semester only when archived. */
+function semesterOptionsHTML(){
+  return state.semesters.map(function(sem){
+    return '<option value="'+sem.id+'"'+
+      (sem.id===state.selectedSemesterId?' selected':'')+'>'+
+      esc(sem.name)+(sem.id===state.currentSemesterId
+        ?' (current)':' (archived)')+'</option>';
+  }).join('');
+}
+function archivedNoteHTML(){
+  if(!isReadOnly()) return '';
+  var sel=selectedSemester();
+  return '<div class="notice warn archived-note" role="status">'+
+    '<strong>Archived · Read-only.</strong> Viewing '+
+    esc(sel?sel.name:'an archived semester')+
+    ' — marking and editing are off; view, stats and export work.'+
+    '<div><button class="btn small-btn soft" type="button" '+
+    'data-return-current>Return to current semester</button></div></div>';
+}
+/* The subtitle slot: semester on Today only, N selected while
+   selecting students, collapsed (hidden, no height) everywhere
+   else so search/hint/list sit directly under the large title. */
+function paintHeaderSubtitle(){
+  var sub=$('semesterSubtitle'); if(!sub) return;
+  var selecting=typeof studentSelectMode!=='undefined'&&
+    studentSelectMode&&typeof currentView!=='undefined'&&
+    currentView==='students';
+  if(selecting){
+    sub.hidden=false;
+    sub.textContent=plural(selectedStudentIds().length,'student')+' selected';
+    sub.classList.remove('archived');
+  }else if(typeof currentView==='undefined'||currentView==='mark'){
+    var sel=selectedSemester(), ro=isReadOnly();
+    sub.hidden=false;
+    sub.textContent=sel?sel.name+(ro?' · Archived · Read-only':''):'';
+    sub.classList.toggle('archived',ro);
+  }else{
+    sub.hidden=true;
+    sub.textContent='';
+    sub.classList.remove('archived');
+  }
+  var header=$('largeHeader');
+  if(header) header.classList.toggle('subtitle-hidden',sub.hidden);
+}
+function renderSemesterBar(){
+  var sel=selectedSemester(), ro=isReadOnly();
+  paintHeaderSubtitle();
+  var menuSub=$('semesterSub');
+  if(menuSub) menuSub.textContent=sel
+    ?(ro?'Viewing '+sel.name+' · Archived':sel.name+' · Current'):'';
+  ['exportSemester'].forEach(function(id){
+    var el=$(id);
+    if(el){ el.innerHTML=semesterOptionsHTML();
+      el.value=state.selectedSemesterId; }
+  });
+  $('readonlyBanner').innerHTML=archivedNoteHTML();
+  ['exportSemesterNote','historySemesterNote'].forEach(function(id){
+    var note=$(id);
+    if(note) note.innerHTML=archivedNoteHTML();
+  });
+}
+['exportSemester'].forEach(function(id){
+  var el=$(id);
+  if(el) el.addEventListener('change',function(){
+    switchSemester(this.value);
+  });
+});
+/* One delegated Return action for every archived banner/note,
+   whenever it was rendered. */
+document.addEventListener('click',function(e){
+  var btn=e.target.closest?e.target.closest('[data-return-current]'):null;
+  if(btn) switchSemester(state.currentSemesterId);
+});
+
+function semesterCounts(semId){
+  return {
+    students:state.students.filter(function(x){return x.semesterId===semId&&x.status==='active';}).length,
+    subjects:state.subjects.filter(function(x){return x.semesterId===semId&&!x.archived;}).length,
+    lectures:state.lectures.filter(function(x){return x.semesterId===semId;}).length
+  };
+}
+function renderSemesters(){
+  var selSem=selectedSemester();
+  var selCal=selSem?calendarOf(selSem):null;
+  var calRow=selSem
+    ? '<button class="sem-row sem-cal-row" type="button" '+
+      'id="academicCalendarRow" aria-haspopup="dialog" '+
+      'aria-label="'+(selCal?'Academic calendar':'Add academic calendar')+
+      ' for '+esc(selSem.name)+'">'+
+      '<span class="sem-row-main"><span class="sem-row-title">'+
+      'Academic calendar</span><span class="sem-row-sub">'+
+      esc(selCal?calendarSummary(selCal)||'Added':'Not added')+
+      (isReadOnly()?' · Archived · Read-only':'')+
+      '</span></span><span class="sr-chev" aria-hidden="true">›'+
+      '</span></button>' : '';
+  $('semesterList').innerHTML=archivedNoteHTML()+calRow+
+    '<ul class="list">'+state.semesters.map(function(sem){
+    var c=semesterCounts(sem.id);
+    var stateLabel=sem.id===state.currentSemesterId
+      ?(sem.id===state.selectedSemesterId?'Current':'Current · not viewing')
+      :(sem.id===state.selectedSemesterId?'Archived · Viewing':'Archived');
+    return '<li><button class="sem-list-row" type="button" data-sem-actions="'+sem.id+
+      '" aria-label="'+esc(sem.name)+', '+stateLabel+'">'+
+      '<span class="sem-check" aria-hidden="true">'+
+      (sem.id===state.currentSemesterId?icon('check'):'')+'</span>'+
+      '<span class="grow"><span class="sem-name">'+esc(sem.name)+'</span>'+
+      '<span class="sem-sub">'+(sem.startDate?fmtDate(sem.startDate):'')+
+      (sem.endDate?' – '+fmtDate(sem.endDate):'')+
+      ' · '+plural(c.students,'student')+' · '+plural(c.subjects,'subject')+
+      ' · '+plural(c.lectures,'lecture')+'<br>'+stateLabel+'</span></span>'+
+      '<span class="sr-chev" aria-hidden="true">›</span></button></li>';
+  }).join('')+'</ul>';
+  var calBtn=$('academicCalendarRow');
+  if(calBtn) calBtn.addEventListener('click',function(){
+    var sem=selectedSemester();
+    if(sem) openAcademicCalendar({sem:sem});
+  });
+  $('semesterList').querySelectorAll('[data-sem-actions]').forEach(function(b){
+    function openActions(){
+      var sem=state.semesters.find(function(x){return x.id===b.dataset.semActions;});
+      if(!sem) return;
+      var rows='';
+      if(sem.id!==state.selectedSemesterId)
+        rows+='<button class="btn" type="button" id="semActView">'+icon('eye')+' View semester</button>';
+      rows+='<button class="btn" type="button" id="semActEdit">'+icon('edit')+' Edit semester</button>';
+      rows+='<button class="btn" type="button" id="semActCal">'+icon('calendar')+' Academic calendar</button>';
+      if(sem.id!==state.currentSemesterId)
+        rows+='<button class="btn" type="button" id="semActCurrent">'+icon('star')+' Make current</button>';
+      openModal('<h2 id="modalTitle">'+esc(sem.name)+'</h2>'+
+        '<div class="sheet-actions">'+rows+'</div>'+
+        '<div class="sheet-actions" style="margin-top:12px">'+
+        '<button class="btn danger-text" type="button" id="semActDelete">'+icon('trash')+' Delete semester</button></div>'+
+        '<div class="sheet-cancel"><button class="btn" type="button" id="semActCancel">Cancel</button></div>');
+      $('semActCancel').onclick=function(){ closeModal(); };
+      var v=$('semActView'); if(v) v.onclick=function(){ closeModal(); switchSemester(sem.id); };
+      $('semActEdit').onclick=function(){ semesterFormModal(sem); };
+      $('semActCal').onclick=function(){ openAcademicCalendar({sem:sem}); };
+      var cur=$('semActCurrent');
+      if(cur) cur.onclick=function(){
+        confirmModal({title:'Make '+sem.name+' the current semester?',ok:'Make current',
+          body:'<strong>'+esc(sem.name)+'</strong> becomes current. '+
+            esc(currentSemester()?currentSemester().name:'Present semester')+
+            ' archived read-only. Records kept.',
+          onOk:function(){
+            if(recoveryLocked('changed')) return;
+            state.semesters.forEach(function(x){ x.archived=x.id!==sem.id; });
+            state.currentSemesterId=sem.id;
+            switchSemester(sem.id);
+          }});
+      };
+      $('semActDelete').onclick=function(){ deleteSemesterModal(sem); };
+    }
+    b.addEventListener('click',openActions);
+    b.addEventListener('contextmenu',function(e){ e.preventDefault(); openActions(); });
+  });
+}
+/* Deleting a semester is the one deliberately destructive action in
+   the app, so it is fenced: counts up front, a backup-first button,
+   typing DELETE to arm the button, and a safety snapshot taken
+   before anything is removed (restorable from More, then Data status).
+   Only that semester's own records go — students carried forward are
+   separate per-semester records, so deleting an archived semester
+   never touches the current class. The sealed semester-final
+   snapshot is kept unless the user explicitly ticks to delete it. */
+function mostRecentSemester(list){
+  var best=null;
+  list.forEach(function(sem){
+    if(!best||(sem.createdAt||0)>=(best.createdAt||0)) best=sem;
+  });
+  return best;
+}
+function deleteSemesterModal(sem){
+  if(!sem) return;
+  if(recoveryLocked('deleted')) return;
+  if(state.semesters.length<=1){
+    openModal('<h2 id="modalTitle">This is your only semester</h2>'+
+      '<p class="muted"><strong>'+esc(sem.name)+'</strong> cannot be deleted.</p>'+
+      '<div class="actions"><button class="btn" type="button" id="delSemClose">Close</button>'+
+      '<button class="btn primary" type="button" id="delSemStartNew">Start new semester</button></div>');
+    markConfirmSheet();
+    $('delSemClose').onclick=closeModal;
+    $('delSemStartNew').onclick=function(){ closeModal(); $('startSemesterBtn').click(); };
+    return;
+  }
+  var students=state.students.filter(function(x){return x.semesterId===sem.id;});
+  var activeStudents=students.filter(function(x){return x.status==='active';}).length;
+  var subjects=state.subjects.filter(function(x){return x.semesterId===sem.id;}).length;
+  var lectures=state.lectures.filter(function(x){return x.semesterId===sem.id;}).length;
+  var isCurrent=sem.id===state.currentSemesterId;
+  var next=isCurrent?mostRecentSemester(state.semesters.filter(function(x){return x.id!==sem.id;})):null;
+  openModal('<h2 id="modalTitle">Delete '+esc(sem.name)+'?</h2>'+
+    '<p class="muted">Permanent. Safety snapshot first — delete stops if it cannot save.'+
+    (isCurrent&&next?' Switches to <strong>'+esc(next.name)+'</strong>.':'')+'</p>'+
+    '<div class="bulk-counts">'+
+    '<div class="bc-row"><span>Students</span><strong>'+students.length+
+      (students.length!==activeStudents?' ('+activeStudents+' active)':'')+'</strong></div>'+
+    '<div class="bc-row"><span>Subjects</span><strong>'+subjects+'</strong></div>'+
+    '<div class="bc-row"><span>Lectures</span><strong>'+lectures+'</strong></div></div>'+
+    '<label class="small" style="display:flex;gap:10px;align-items:center;margin:14px 0;font-weight:600">'+
+    '<input type="checkbox" id="delSemSealed" style="width:22px;height:22px;flex:none;margin:0">'+
+    '<span>Also delete sealed final snapshot</span></label>'+
+    '<div class="field"><label for="delSemConfirm">Type DELETE to confirm</label>'+
+    '<input type="text" id="delSemConfirm" placeholder="DELETE" autocomplete="off" autocapitalize="characters"></div>'+
+    '<p class="small" id="delSemError" style="color:var(--absent);min-height:20px"></p>'+
+    '<div class="actions">'+
+    '<button class="btn" type="button" id="delSemBackup">Save backup first</button>'+
+    '<button class="btn danger" type="button" id="delSemOk" disabled>Delete '+esc(sem.name)+'</button>'+
+    '<button class="btn" type="button" id="delSemCancel">Cancel</button></div>');
+  markConfirmSheet();
+  $('delSemBackup').onclick=function(){ $('downloadBackupBtn').click(); };
+  $('delSemCancel').onclick=closeModal;
+  $('delSemConfirm').addEventListener('input',function(){
+    $('delSemOk').disabled=this.value.trim().toUpperCase()!=='DELETE';
+    $('delSemError').textContent='';
+  });
+  $('delSemOk').onclick=function(){
+    if($('delSemConfirm').value.trim().toUpperCase()!=='DELETE'){
+      $('delSemError').textContent='Type DELETE exactly.';
+      return;
+    }
+    doDeleteSemester(sem,$('delSemSealed').checked);
+  };
+}
+function removeSealedSnapshot(sem){
+  var list=readBrowserSnapshots().filter(function(s){
+    return s.id!==sealedSnapshotId(sem.id)&&
+      s.id!=='semester-'+sem.id+'-final';
+  });
+  writeSnapshots(list);
+  /* Native sealed copies live in app files; delete them too when the
+     APK bridge offers it (older bridges simply keep the sealed copy,
+     which is the safe direction). Both the current short key and
+     the legacy long key are requested. */
+  try{ if(bridgeFn('deleteSealedSnapshot')) callBridge('deleteSealedSnapshot',sealedSnapshotId(sem.id)); }catch(e){}
+  try{ if(bridgeFn('deleteSnapshot')) callBridge('deleteSnapshot',sealedSnapshotId(sem.id)); }catch(e){}
+  try{ if(bridgeFn('deleteSnapshot')) callBridge('deleteSnapshot','semester-'+sem.id+'-final'); }catch(e){}
+}
+function doDeleteSemester(sem,deleteSealed){
+  /* Recovery lock first, before snapshot/mutation/save: the typed
+     DELETE must never let saveGuardBypass overwrite a stored copy
+     that failed to load or failed its integrity check. The stored
+     copy stays untouched and no "deleted" toast is shown. */
+  if(loadProblem||integrityProblem){
+    var msg='Records need recovery first — restore a snapshot/backup or confirm the records look right (warning at the top). Nothing was deleted.';
+    var err=$('delSemError');
+    if(err) err.textContent=msg; else toast(''+msg);
+    return;
+  }
+  var studentsCountForLog=state.students.filter(function(x){return x.semesterId===sem.id;}).length;
+  var subjectsCountForLog=state.subjects.filter(function(x){return x.semesterId===sem.id;}).length;
+  var lecturesCountForLog=state.lectures.filter(function(x){return x.semesterId===sem.id;}).length;
+  var hasRecords=state.students.some(function(x){return x.semesterId===sem.id;})||
+    state.subjects.some(function(x){return x.semesterId===sem.id;})||
+    state.lectures.some(function(x){return x.semesterId===sem.id;});
+  /* Safety snapshot first; if it cannot be saved and records would be
+     lost, stop rather than delete without a way back. */
+  var snapped=false;
+  try{ snapped=takeSnapshotVerified(JSON.stringify(state),'Before deleting '+sem.name); }catch(e){}
+  if(hasRecords&&!snapped){
+    $('delSemError').textContent='The safety snapshot could not be saved, so nothing was deleted. Save a backup first, then try again.';
+    return;
+  }
+  var stateSnap=snapshotStateJson();
+  var wasCurrent=sem.id===state.currentSemesterId;
+  var wasSelected=sem.id===state.selectedSemesterId;
+  var lectureGone=currentLectureId&&state.lectures.some(function(l){
+    return l.id===currentLectureId&&l.semesterId===sem.id;
+  });
+  state.semesters=state.semesters.filter(function(x){return x.id!==sem.id;});
+  state.students=state.students.filter(function(x){return x.semesterId!==sem.id;});
+  state.subjects=state.subjects.filter(function(x){return x.semesterId!==sem.id;});
+  state.lectures=state.lectures.filter(function(x){return x.semesterId!==sem.id;});
+  state.timetable=state.timetable.filter(function(x){return x.semesterId!==sem.id;});
+  state.skipped=state.skipped.filter(function(x){return x.semesterId!==sem.id;});
+  state.undoOps=undoOpsList().filter(function(x){return x.semesterId!==sem.id;});
+  if(wasCurrent){
+    var next=mostRecentSemester(state.semesters);
+    state.currentSemesterId=next.id; state.selectedSemesterId=next.id;
+    state.semesters.forEach(function(x){ x.archived=x.id!==next.id; });
+  }else if(wasSelected){
+    state.selectedSemesterId=state.currentSemesterId;
+  }
+  if(state.settings.lastSubjectId&&
+     !state.subjects.some(function(x){return x.id===state.settings.lastSubjectId;}))
+    state.settings.lastSubjectId=null;
+  auditEntry({kind:'semester-delete',via:'delete',semesterId:sem.id,
+    detail:'Semester deleted: '+sem.name+' ('+plural(studentsCountForLog,'student record')+', '+
+      plural(subjectsCountForLog,'subject')+', '+plural(lecturesCountForLog,'lecture')+')'});
+  if(lectureGone){
+    currentLectureId=null; initialLectureId=null; draftLecture=null;
+    $('markingArea').hidden=true; $('setupCard').hidden=false; document.body.classList.remove('roster-open'); $('todayCard').hidden=false; paintTitleCollapse(appScrollY());
+  }
+  /* The user typed DELETE with the counts in front of them, so this
+     save is confirmed — don't let the overwrite guard ask again. */
+  saveGuardBypass=true;
+  var ok=commitOrRollback(stateSnap);
+  saveGuardBypass=false;
+  if(ok===false){
+    renderAll();
+    var err2=$('delSemError');
+    if(err2) err2.textContent='Deleting could not be saved — nothing was deleted. See the warning at the top.';
+    toast('Delete not saved — unchanged','error');
+    return;
+  }
+  /* Sealed copy goes only AFTER the delete commit succeeds: a
+     failed/rolled-back delete must keep its sealed final. */
+  if(deleteSealed) removeSealedSnapshot(sem);
+  closeModal(); renderAll();
+  toast('Semester deleted'+(hasRecords?' · snapshot saved':''));
+}
+function semesterFormModal(sem,draft){
+  if(recoveryLocked('changed')) return;
+  draft=draft||formDrafts['semester:'+sem.id]||
+    {name:sem.name,start:sem.startDate||'',end:sem.endDate||''};
+  var cal=calendarOf(sem);
+  openModal('<h2 id="modalTitle">Edit semester</h2>'+
+    '<div class="student-form-group">'+
+    '<div class="field"><label for="semName">Name</label><input type="text" id="semName" value="'+esc(draft.name)+'" autocomplete="off"></div>'+
+    '<div class="field"><label for="semStart">Start date</label>'+pf('semStart','date',draft.start,{label:'Start date',rangeWith:'semEnd',rangeRole:'from'})+'</div>'+
+    '<div class="field"><label for="semEnd">End date</label>'+pf('semEnd','date',draft.end,{label:'End date',placeholder:'Optional',rangeWith:'semStart',rangeRole:'to'})+'</div></div>'+
+    '<p class="sheet-section">Calendar</p>'+
+    '<button class="sem-row" type="button" id="semCalendarBtn" '+
+    'aria-haspopup="dialog">'+
+    '<span class="sem-row-main"><span class="sem-row-title">Academic calendar</span></span>'+
+    '<span class="sem-row-value">'+
+    esc(cal?calendarSummary(cal)||'Dates saved':'Not added')+
+    '</span><span class="sr-chev" aria-hidden="true">\u203a'+
+    '</span></button>'+
+    '<p class="sheet-footer">Optional. Add when the department releases dates.'+
+    (sem.id!==state.currentSemesterId?' Archived \u00b7 Read-only.':'')+'</p>'+
+    '<p class="small" id="semError" style="color:var(--absent);min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="semCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="semSave">Save</button></div>');
+  $('modalBox').classList.add('semester-sheet');
+  $('semCancel').onclick=closeModal;
+  guardModalForm('semester:'+sem.id,function(){
+    return {name:$('semName').value,start:$('semStart').value,
+      end:$('semEnd').value};
+  },{name:sem.name,start:sem.startDate||'',end:sem.endDate||''});
+  $('semCalendarBtn').onclick=function(){
+    var kept={name:$('semName').value,start:$('semStart').value,
+      end:$('semEnd').value};
+    openAcademicCalendar({sem:sem,
+      onCancel:function(){ semesterFormModal(sem,kept); },
+      onDone:function(savedCal){
+        if(savedCal&&savedCal.commence) kept.start=savedCal.commence;
+        if(savedCal&&savedCal.semesterEnd)
+          kept.end=savedCal.semesterEnd;
+        semesterFormModal(sem,kept);
+      }});
+  };
+  $('semSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var rawSemName=$('semName').value;
+    var name=rawSemName===sem.name?sem.name:cleanName(rawSemName);
+    if(!name){ $('semError').textContent='Give the semester a name.'; return; }
+    var stateSnap=snapshotStateJson();
+    sem.name=name; sem.startDate=$('semStart').value; sem.endDate=$('semEnd').value;
+    if(commitOrRollback(stateSnap)===false){
+      $('semError').textContent='Saving could not be completed — nothing was changed. See the warning at the top, then try again.';
+      return;
+    }
+    closeModal(); renderAll(); toast('Semester updated');
+  };
+}
+/* Semester rollover is structured, never a textarea roundtrip:
+   the app must never generate text its own parser rejects.
+   Summary row → grouped review list (include switch, tap to edit
+   name/roll) → confirm. Identity carries by previous student id,
+   so edits/exclusions never collapse two people into one. */
+$('startSemesterBtn').addEventListener('click',function(){
+  if(recoveryLocked('changed')) return;
+  var prev=currentSemester();
+  var prevStudents=state.students.filter(function(x){
+      return prev&&x.semesterId===prev.id&&x.status==='active';})
+    .sort(function(a,b){return rollCmp(a.roll,b.roll);});
+  var carry=prevStudents.map(function(x){
+    return {prevId:x.id,roll:x.roll,name:x.name,include:true};
+  });
+  var added=[]; /* new students joining the carry-forward list */
+  var draft={name:'Semester '+(state.semesters.length+1),start:todayISO(),calendar:null};
+  /* Process-death draft: name/start/calendar, exclusions and
+     added students refill; stale prevIds are dropped. */
+  var savedDraft=formDrafts['semester:new'];
+  if(savedDraft&&typeof savedDraft==='object'){
+    if(savedDraft.name) draft.name=savedDraft.name;
+    if(savedDraft.start) draft.start=savedDraft.start;
+    if(savedDraft.calendar)
+      draft.calendar=normalizeAcademicCalendar(savedDraft.calendar);
+    var excludedIds={};
+    (savedDraft.excluded||[]).forEach(function(id){
+      excludedIds[id]=true; });
+    var editedById={};
+    (savedDraft.edited||[]).forEach(function(r){
+      if(r&&r.prevId) editedById[r.prevId]=r; });
+    carry.forEach(function(c){
+      if(excludedIds[c.prevId]) c.include=false;
+      var ed=editedById[c.prevId];
+      if(ed){ c.roll=ed.roll||c.roll; c.name=ed.name||c.name; }
+    });
+    (savedDraft.added||[]).forEach(function(r){
+      if(r&&r.roll&&r.name) added.push({prevId:null,
+        roll:r.roll,name:r.name,include:true,added:true});
+    });
+  }
+  function collectNewSemester(){
+    return {name:$('newSemName')?$('newSemName').value:draft.name,
+      start:$('newSemStart')?$('newSemStart').value:draft.start,
+      calendar:draft.calendar,
+      excluded:carry.filter(function(c){return !c.include;})
+        .map(function(c){return c.prevId;}),
+      edited:carry.filter(function(c){
+        var orig=prevStudents.find(function(x){
+          return x.id===c.prevId; });
+        return orig&&(orig.roll!==c.roll||orig.name!==c.name);
+      }).map(function(c){
+        return {prevId:c.prevId,roll:c.roll,name:c.name}; }),
+      added:added.map(function(r){
+        return {roll:r.roll,name:r.name}; })};
+  }
+  function included(){ return carry.filter(function(c){return c.include;}); }
+  function excludedCount(){ return carry.length-included().length; }
+  function totalCarry(){ return included().length+added.length; }
+  function summaryText(){
+    var parts=[totalCarry()+' carry forward'];
+    if(excludedCount()) parts.push(excludedCount()+' removed');
+    if(added.length) parts.push(added.length+' added');
+    return parts.join(' · ');
+  }
+  function backupValueText(savedHere){
+    if(savedHere) return 'Saved \u2713';
+    var at=state.settings.lastBackupAt;
+    return at?new Date(at).toLocaleDateString(undefined,
+      {day:'numeric',month:'short',year:'numeric'}):'Not saved';
+  }
+  function wireBackupRow(btnId,valId){
+    var btn=$(btnId); if(!btn) return;
+    btn.onclick=function(){
+      var before=state.settings.lastBackupAt||0;
+      $('downloadBackupBtn').click();
+      var tries=0;
+      var timer=setInterval(function(){
+        tries++;
+        var val=$(valId);
+        if(!val||tries>70){ clearInterval(timer); return; }
+        if((state.settings.lastBackupAt||0)>before){
+          val.textContent=backupValueText(true);
+          clearInterval(timer);
+        }
+      },500);
+    };
+  }
+  function mainSheet(){
+    var exc=excludedCount();
+    var carrySub=[];
+    if(exc) carrySub.push(exc+' removed');
+    if(added.length) carrySub.push(added.length+' added');
+    openModal('<h2 id="modalTitle">New semester</h2>'+
+      '<p class="muted small" style="margin-bottom:6px">'+
+        esc(prev?prev.name:'Current semester')+
+        ' will be archived. Subjects and lecture slots start fresh.</p>'+
+      '<p class="sheet-section">Semester</p>'+
+      '<div class="student-form-group new-sem-group">'+
+      '<div class="field"><label for="newSemName">Name</label>'+
+      '<input type="text" id="newSemName" value="'+esc(draft.name)+'" autocomplete="off"></div>'+
+      '<div class="field"><label for="newSemStart">Start date</label>'+
+      pf('newSemStart','date',draft.start,{label:'Start date'})+'</div></div>'+
+      '<p class="sheet-section">Students</p>'+
+      '<div class="sem-list">'+
+      '<div class="sem-list-row"><span class="sem-row-main">'+
+        '<span class="sem-row-title">Carrying forward</span>'+
+        (carrySub.length?'<span class="sem-row-sub">'+
+          esc(carrySub.join(' \u00b7 '))+'</span>':'')+'</span>'+
+        '<span class="sem-value">'+totalCarry()+'</span></div>'+
+      '<button class="sem-list-row" type="button" id="carryRemove">'+
+        '<span class="sem-row-main"><span class="sem-row-title">Remove students</span>'+
+        (exc?'<span class="sem-row-sub">'+exc+' removed</span>':'')+'</span>'+
+        '<span class="sr-chev" aria-hidden="true">\u203a</span></button>'+
+      '<button class="sem-list-row" type="button" id="carryAdd">'+
+        '<span class="sem-row-main"><span class="sem-row-title">Add students</span>'+
+        (added.length?'<span class="sem-row-sub">'+added.length+' added</span>':'')+'</span>'+
+        '<span class="sr-chev" aria-hidden="true">\u203a</span></button>'+
+      '</div>'+
+      '<p class="sheet-section">Calendar</p>'+
+      '<button class="sem-row" type="button" id="newSemCalendarBtn" '+
+        'aria-haspopup="dialog">'+
+        '<span class="sem-row-main"><span class="sem-row-title">Academic calendar</span></span>'+
+        '<span class="sem-row-value">'+esc(draft.calendar
+          ?calendarSummary(draft.calendar)||'Dates saved'
+          :'Not added')+'</span>'+
+        '<span class="sr-chev" aria-hidden="true">\u203a</span></button>'+
+      '<p class="sheet-footer">Optional. Add when the department releases dates.</p>'+
+      '<p class="sheet-section">Backup</p>'+
+      '<button class="sem-row" type="button" id="semBackupBtn">'+
+        '<span class="sem-row-main"><span class="sem-row-title">Save backup first</span></span>'+
+        '<span class="sem-row-value" id="semBackupValue">'+
+          esc(backupValueText(false))+'</span>'+
+        '<span class="sr-chev" aria-hidden="true">\u203a</span></button>'+
+      '<p class="form-footer" id="newSemError" role="alert" style="color:var(--absent);font-weight:600"></p>'+
+      '<div class="actions"><button class="btn" type="button" id="newSemCancel">Cancel</button>'+
+      '<button class="btn primary" type="button" id="newSemSave">Start semester</button></div>');
+    $('modalBox').classList.add('semester-sheet');
+    guardModalForm('semester:new',collectNewSemester,
+      {name:'Semester '+(state.semesters.length+1),
+       start:todayISO(),calendar:null,excluded:[],edited:[],
+       added:[]});
+    wireBackupRow('semBackupBtn','semBackupValue');
+    $('newSemCancel').onclick=closeModal;
+    function saveDraft(){
+      draft.name=$('newSemName').value;
+      draft.start=$('newSemStart').value||todayISO();
+    }
+    $('newSemCalendarBtn').onclick=function(){
+      saveDraft();
+      openAcademicCalendar({draft:draft.calendar,
+        semesterName:cleanName(draft.name)||'New semester',
+        commenceDefault:draft.start,
+        cancelLabel:draft.calendar?'Cancel':'Skip for now',
+        onCancel:mainSheet,
+        onClear:function(){ draft.calendar=null; mainSheet(); },
+        onSave:function(cal){
+          draft.calendar=cal;
+          if(cal&&cal.commence) draft.start=cal.commence;
+          mainSheet();
+        }});
+    };
+    $('carryRemove').onclick=function(){ saveDraft(); removeSheet(); };
+    $('carryAdd').onclick=function(){
+      saveDraft();
+      addStudentsModal(null,{
+        intercept:function(list){
+          var taken={};
+          included().concat(added).forEach(function(c){
+            taken[rollKey(c.roll)]=c;
+          });
+          for(var i=0;i<list.length;i++){
+            if(taken[rollKey(list[i].roll)])
+              return 'Roll number '+list[i].roll+
+                ' is already carrying forward.';
+          }
+          list.forEach(function(x){
+            added.push({prevId:null,roll:x.roll,name:x.name,
+              include:true,added:true});
+          });
+          return null;
+        },
+        onDone:mainSheet});
+    };
+    $('newSemSave').onclick=function(){
+      draft.name=$('newSemName').value;
+      draft.start=$('newSemStart').value||todayISO();
+      confirmSheet();
+    };
+  }
+  var removeQuery='';
+  function removeSheet(focusKey){
+    var q=norm(removeQuery);
+    var visible=carry.map(function(c,i){return {c:c,i:i};})
+      .filter(function(x){
+        return !q||norm(x.c.name).indexOf(q)>=0||
+          norm(x.c.roll).indexOf(q)>=0;
+      });
+    var visibleIncluded=visible.filter(function(x){
+      return x.c.include;
+    }).length;
+    var rows=visible.map(function(x){
+      var c=x.c;
+      return '<div class="carry-row'+(c.include?'':' is-excluded')+'">'+
+        '<input type="checkbox" class="carry-check" data-carry-toggle="'+x.i+'" '+
+          (c.include?'checked ':'')+
+          'aria-label="Carry forward '+esc(c.name)+'">'+
+        '<button class="carry-main" type="button" data-carry-edit="'+x.i+'" '+
+          'aria-label="Edit '+esc(c.name)+'">'+
+          '<span class="carry-name">'+esc(c.name)+'</span>'+
+          '<span class="carry-roll">'+esc(c.roll)+'</span></button></div>';
+    }).join('');
+    openModal('<h2 id="modalTitle">Remove students</h2>'+
+      '<p class="form-footer" style="margin:0 4px 10px">'+
+        'Removed students stay in the archived semester.</p>'+
+      '<input type="search" id="carrySearch" placeholder="Search students" '+
+        'value="'+esc(removeQuery)+'" autocomplete="off" '+
+        'aria-label="Search students">'+
+      '<div class="carry-tools">'+
+        '<button class="link-btn" type="button" id="carryAll"'+
+          (!visible.length||visibleIncluded===visible.length
+            ?' disabled':'')+'>Select all shown</button>'+
+        '<button class="link-btn" type="button" id="carryInvert" '+
+          'aria-label="Invert selection"'+
+          (!visible.length?' disabled':'')+'>Invert</button>'+
+        '<button class="link-btn" type="button" id="carryNone" '+
+          'aria-label="Clear shown selection"'+
+          (!visible.length||!visibleIncluded?' disabled':'')+
+          '>Clear</button>'+
+        '<span class="carry-count" aria-live="polite">'+
+        included().length+' of '+
+        plural(carry.length,'student')+' carry forward</span></div>'+
+      '<div class="carry-list">'+(rows||
+        '<p class="muted small" style="padding:12px 16px">No students match.</p>')+'</div>'+
+      '<div class="actions"><button class="btn primary" type="button" id="carryDone">Done</button></div>',
+      focusKey?{preserveScroll:true}:null);
+    $('modalBox').classList.add('semester-sheet');
+    $('carryDone').onclick=mainSheet;
+    /* Toolbar scope is exactly the shown (searched) students:
+       hidden carry-forward ticks are never flipped, selected
+       or cleared from behind a search. */
+    $('carryAll').onclick=function(){
+      visible.forEach(function(x){ x.c.include=true; });
+      haptic('tick'); removeSheet('carryAll');
+    };
+    $('carryInvert').onclick=function(){
+      if(!visible.length) return;
+      visible.forEach(function(x){ x.c.include=!x.c.include; });
+      haptic('tick'); removeSheet('carryInvert');
+    };
+    $('carryNone').onclick=function(){
+      visible.forEach(function(x){ x.c.include=false; });
+      haptic('tick'); removeSheet('carryNone');
+    };
+    var search=$('carrySearch');
+    search.addEventListener('input',function(){
+      removeQuery=this.value;
+      var pos=this.selectionStart;
+      removeSheet();
+      var next=$('carrySearch');
+      next.focus();
+      try{ next.setSelectionRange(pos,pos); }catch(e){}
+    });
+    $('modalBox').querySelectorAll('[data-carry-toggle]').forEach(function(b){
+      b.addEventListener('change',function(){
+        carry[+b.dataset.carryToggle].include=b.checked;
+        haptic('tick');
+        removeSheet('toggle:'+b.dataset.carryToggle);
+      });
+    });
+    $('modalBox').querySelectorAll('[data-carry-edit]').forEach(function(b){
+      b.addEventListener('click',function(){
+        editSheet(carry[+b.dataset.carryEdit]);
+      });
+    });
+    if(focusKey){
+      var focusEl=focusKey.indexOf('toggle:')===0
+        ?$('modalBox').querySelector(
+          '[data-carry-toggle="'+focusKey.slice(7)+'"]')
+        :$(focusKey);
+      if(!focusEl||focusEl.disabled) focusEl=$('carryInvert');
+      if(focusEl&&!focusEl.disabled)
+        focusWithoutScroll(focusEl);
+    }
+  }
+  function editSheet(c){
+    openModal('<h2 id="modalTitle">Edit student</h2>'+
+      '<div class="student-form-group">'+
+      '<div class="field"><label for="carryRoll">Roll number</label>'+
+      '<input type="text" id="carryRoll" value="'+esc(c.roll)+'" autocomplete="off" autocapitalize="characters"></div>'+
+      '<div class="field"><label for="carryName">Full name</label>'+
+      '<input type="text" id="carryName" value="'+esc(c.name)+'" autocomplete="off"></div></div>'+
+      '<p class="form-footer" id="carryEditError" role="alert" style="color:var(--absent);font-weight:600"></p>'+
+      '<div class="actions"><button class="btn" type="button" id="carryEditCancel">Cancel</button>'+
+      '<button class="btn primary" type="button" id="carryEditSave">Save</button></div>');
+    $('modalBox').classList.add('semester-sheet');
+    $('carryEditCancel').onclick=function(){ removeSheet(); };
+    $('carryEditSave').onclick=function(){
+      var parsed=parseRollInput($('carryRoll').value,null,
+        {allowFullRollDigits:true});
+      var name=cleanName($('carryName').value);
+      if(parsed.error){
+        $('carryEditError').textContent=parsed.error; return;
+      }
+      if(!name){
+        $('carryEditError').textContent='The student’s full name is needed.';
+        return;
+      }
+      var dup=carry.some(function(x){
+        return x!==c&&x.include&&rollKey(x.roll)===rollKey(parsed.roll);
+      });
+      if(c.include&&dup){
+        $('carryEditError').textContent=
+          'Roll number '+parsed.roll+' is already carrying forward.';
+        return;
+      }
+      c.roll=parsed.roll; c.name=name;
+      removeSheet();
+    };
+  }
+  function confirmSheet(){
+    var name=cleanName(draft.name), start=draft.start||todayISO();
+    if(!name){
+      mainSheet();
+      $('newSemError').textContent='Give the new semester a name.';
+      return;
+    }
+    var rows=included().concat(added);
+    var seen={}, dup=null;
+    rows.forEach(function(r){
+      var k=rollKey(r.roll);
+      if(seen[k]&&!dup) dup=r.roll;
+      seen[k]=true;
+    });
+    if(dup){
+      mainSheet();
+      $('newSemError').textContent='Roll number '+dup+
+        ' appears twice in the carry-forward list. Exclude or edit one.';
+      return;
+    }
+    /* Explicit confirmation with counts before the active semester
+       is cleared: the finished semester is archived read-only and
+       stays viewable/exportable, never silently destroyed. A
+       pre-rollover snapshot is taken automatically. */
+    var prevCounts=prev?semesterCounts(prev.id)
+      :{students:0,subjects:0,lectures:0};
+    openModal('<h2 id="modalTitle">Start '+esc(name)+'?</h2>'+
+      '<div class="sem-list">'+
+      '<div class="sem-list-row"><span class="sem-row-main">'+
+        '<span class="sem-row-title">'+esc(prev?prev.name:'Current semester')+'</span>'+
+        '<span class="sem-row-sub">Archived read-only</span></span>'+
+        '<span class="sem-row-value">'+plural(prevCounts.students,'student')+
+        ' \u00b7 '+plural(prevCounts.subjects,'subject')+
+        ' \u00b7 '+plural(prevCounts.lectures,'lecture')+'</span></div>'+
+      '<div class="sem-list-row"><span class="sem-row-main">'+
+        '<span class="sem-row-title">Carrying forward</span>'+
+        '<span class="sem-row-sub">Subjects and slots start empty</span></span>'+
+        '<span class="sem-value">'+rows.length+'</span></div>'+
+      (draft.calendar
+        ?'<div class="sem-list-row"><span class="sem-row-main">'+
+          '<span class="sem-row-title">Academic calendar</span></span>'+
+          '<span class="sem-row-value">'+
+          esc(calendarSummary(draft.calendar)||'Dates saved')+
+          '</span></div>'
+        :'')+
+      '</div>'+
+      '<p class="sheet-footer">Safety snapshot first. If it cannot save, '+
+        'you will be asked before anything changes.</p>'+
+      '<button class="sem-row" type="button" id="rolloverBackup" '+
+        'style="margin-top:14px">'+
+        '<span class="sem-row-main"><span class="sem-row-title">Save backup first</span></span>'+
+        '<span class="sem-row-value" id="rolloverBackupValue">'+
+          esc(backupValueText(false))+'</span>'+
+        '<span class="sr-chev" aria-hidden="true">\u203a</span></button>'+
+      '<div class="actions"><button class="btn" type="button" id="rolloverBack">Back</button>'+
+      '<button class="btn primary" type="button" id="rolloverConfirm">Start semester</button></div>');
+    $('modalBox').classList.add('semester-sheet');
+    markConfirmSheet();
+    $('rolloverBack').onclick=mainSheet;
+    wireBackupRow('rolloverBackup','rolloverBackupValue');
+    $('rolloverConfirm').onclick=function(){ doStartSemester(name,start,rows,draft.calendar,false); };
+  }
+  function doStartSemester(name,start,rows,calendar,forceNoSnapshot){
+    if(recoveryLocked('changed')) return;
+    var preJson=JSON.stringify(state);
+    var prevCounts2=prev?semesterCounts(prev.id)
+      :{students:0,subjects:0,lectures:0};
+    var prevHasRecords=prevCounts2.students>0||
+      prevCounts2.subjects>0||prevCounts2.lectures>0;
+    var snapped=!prevHasRecords||
+      takeSnapshotVerified(preJson,'Before new semester');
+    var sealedOk=true;
+    if(prev&&prevHasRecords){
+      try{ sealedOk=takeSealedSnapshot(prev.id,prev.name,preJson)!==false; }
+      catch(e){ sealedOk=false; }
+    }
+    if(prevHasRecords&&(!snapped||!sealedOk)&&!forceNoSnapshot){
+      /* Honest warn + explicit proceed: never claim a snapshot
+         that did not save. The archived semester itself stays
+         in the records either way. */
+      confirmModal({title:'Safety snapshot could not be saved',
+        ok:'Start anyway',cancel:'Back',danger:true,
+        body:'The pre-rollover snapshot did not save. '+
+          '<strong>'+esc(prev?prev.name:'Current semester')+
+          '</strong> will still be archived read-only in your '+
+          'records, but there is no extra snapshot copy. '+
+          'Save a backup first if you can.',
+        onCancel:function(){ confirmSheet(); },
+        onOk:function(){
+          doStartSemester(name,start,rows,calendar,true);
+        }});
+      return;
+    }
+    var stateSnap=snapshotStateJson();
+    var leavingLecture=lectureById(currentLectureId);
+    if(leavingLecture) finaliseLecture(leavingLecture);
+    initialLectureId=null;
+    var sem={id:uid(),name:name,startDate:start,
+      endDate:calendar&&calendar.semesterEnd?calendar.semesterEnd:'',
+      archived:false,createdAt:Date.now()};
+    if(calendar) sem.calendar=deepCopy(calendar);
+    if(prev){
+      prev.archived=true;
+      var prevCal=calendarOf(prev);
+      if(!prev.endDate&&prevCal&&prevCal.semesterEnd)
+        prev.endDate=prevCal.semesterEnd;
+      if(!prev.endDate&&start>prev.startDate){
+        var end=new Date(start+'T00:00:00'); end.setDate(end.getDate()-1);
+        prev.endDate=isoOf(end);
+      }
+    }
+    state.semesters.push(sem);
+    rows.forEach(function(r){
+      /* Identity by previous student id: the same person carries
+         forward with history/medical periods, even if name or
+         roll was edited in review. */
+      var match=prevStudents.find(function(x){return x.id===r.prevId;})||null;
+      var history=[];
+      if(match&&match.roll!==r.roll) history.push({field:'roll',old:match.roll,new:r.roll,date:start});
+      if(match&&match.name!==r.name) history.push({field:'name',old:match.name,new:r.name,date:start});
+      state.students.push(stampNewStudent({id:uid(),
+        personId:match?match.personId:(r.added?uid():findPersonId(r.roll,r.name)),
+        semesterId:sem.id,roll:r.roll,name:r.name,status:'active',
+        joinedDate:'',leftDate:'',history:history,
+        medicalLeaves:match?deepCopy(match.medicalLeaves||[]):[]}));
+    });
+    state.currentSemesterId=sem.id; state.selectedSemesterId=sem.id;
+    currentLectureId=null;
+    if(commitOrRollback(stateSnap)===false){
+      closeModal(); renderAll();
+      toast('Semester not started — unchanged','error');
+      return;
+    }
+    /* New semester, clean context (search/selection/drafts/
+       export choices from the old semester do not carry). */
+    resetTransientContext();
+    closeModal(); renderAll(); openSubjectsPage(null);
+    setAppScrollY(0);
+    if(typeof persistUiState==='function') persistUiState();
+    toast('Semester started');
+    confirmModal({title:'Take a backup of the new semester?',ok:'Save backup now',cancel:'Later',
+      body:'<strong>'+esc(name)+'</strong> started.',
+      onOk:function(){ $('downloadBackupBtn').click(); }});
+  }
+  mainSheet();
+});
+/* Same name/roll rules as bulk-add (either order, multi-word names),
+   without the duplicate-against-current-semester checks. */
+function parseBulkLines(text){
+  var rows=[];
+  String(text||'').split(/\r?\n/).forEach(function(line,idx){
+    /* Carry-forward lines are existing students: a full roll from an
+       older format is kept exactly; bare numbers use the new format. */
+    var row=parseBulkLine(line,{allowFullRollDigits:true});
+    if(!row) return;
+    row.lineNo=idx+1;
+    rows.push(row);
+  });
+  return rows;
+}
+
+/* ---------- student status + medical leave ----------
+   Status (left / dropped / repeating / section) and medical-leave
+   periods live together here. Medical leave is excused: lectures in
+   a period show M, locked, and never count in percentages or
+   warnings. The underlying marks are untouched, so deleting a
+   period restores exactly what was marked. */
+function studentStatusModal(student){
+  if(!student) return;
+  if(recoveryLocked('changed')) return;
+  var editable=!isReadOnly();
+  var periods=(student.medicalLeaves||[]).slice()
+    .sort(function(a,b){return a.from<b.from?-1:a.from>b.from?1:0;});
+  var periodRows=periods.length?periods.map(function(p){
+    return '<li class="list-item"><div class="grow"><div class="title">'+
+      fmtDate(p.from)+' – '+fmtDate(p.to)+'</div>'+
+      '<div class="muted small">Medical leave'+(p.note?' · '+esc(p.note):'')+'</div></div>'+
+      (editable?'<button class="btn small-btn icon-only" type="button" data-med-edit="'+p.id+'" aria-label="Edit medical leave" data-tip="Edit medical leave|From–To dates">'+icon('edit')+'</button>'+
+      '<button class="btn small-btn danger icon-only" type="button" data-med-delete="'+p.id+'" aria-label="Delete medical leave" data-tip="Delete medical leave|Marks underneath return">'+icon('trash')+'</button>':'')+'</li>';
+  }).join(''):'<li class="list-item empty-row">No medical leave recorded.</li>';
+  openModal(sheetHeadX(student.name+' — status','stCancel')+
+    '<p class="muted small" style="margin-bottom:14px">'+
+      '<span class="roll-nowrap">'+esc(student.roll)+'</span> · '+
+      esc(studentStatusLabel(student.status))+
+      (student.leftDate?' from '+fmtDate(student.leftDate):'')+'</p>'+
+    (editable?
+    '<h3 style="margin:0 0 6px">Class status</h3>'+
+    ''+
+    '<div class="field"><label for="stStatus">New status</label>'+pf('stStatus','select','',{label:'New status',options:(student.status==='active'?'':'<option value="active">Active (reactivate)</option>')+'<option value="left">Left the class</option><option value="dropped">Dropped</option><option value="repeating">Repeating</option><option value="section">Section changed</option><option value="inactive">Inactive (other)</option>'})+'</div>'+
+    '<div class="field"><label for="stDate">Effective from</label>'+pf('stDate','date',todayISO(),{label:'Effective from'})+'</div>'+
+    '<div class="actions" style="margin:4px 0 18px"><button class="btn primary" type="button" id="stSave">Save status</button></div>'
+    :'<p class="muted small">Archived semester — read only.</p>')+
+    '<h3 style="margin:0 0 4px">Medical leave</h3>'+
+    '<p class="muted small" style="margin-bottom:10px">Excused · excluded from %</p>'+
+    '<ul class="list" style="margin-bottom:12px">'+periodRows+'</ul>'+
+    (editable?
+    '<div class="grid2 med-range">'+
+    '<div class="field"><label for="medFrom">From</label>'+pf('medFrom','date','',{label:'Medical leave from',rangeWith:'medTo',rangeRole:'from'})+'</div>'+
+    '<div class="field"><label for="medTo">To</label>'+pf('medTo','date','',{label:'Medical leave to',rangeWith:'medFrom',rangeRole:'to'})+'</div></div>'+
+    '<div class="field"><label for="medNote">Note <span class="muted">(optional)</span></label>'+
+    '<input type="text" id="medNote" placeholder="e.g. hospital, certificate seen" autocomplete="off"></div>'+
+    '<p class="small" id="medError" role="alert" style="color:var(--absent);font-weight:700;min-height:18px;margin:2px 0 6px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="medCancelEdit" hidden>Cancel edit</button>'+
+    '<button class="btn primary" type="button" id="medSave" disabled>Add medical leave</button></div>'
+    :''));
+  $('stCancel').onclick=closeModalAccidental;
+  if(!editable) return;
+  $('stSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var newStatus=$('stStatus').value, newLeft=$('stDate').value||todayISO();
+    if(newStatus==='active'&&duplicateRoll(student.roll,student.id)){
+      toast('Roll '+student.roll+' already used — edit one');
+      return;
+    }
+    var oldStatus=student.status, oldLeft=student.leftDate||'';
+    var needsGate=statusChangeNeedsPin(oldStatus,oldLeft,
+      newStatus,newLeft);
+    requireRetroPin('change this student status',needsGate,function(){
+      var fresh=studentById(student.id); if(!fresh) return;
+      var stateSnap=snapshotStateJson();
+      preserveStudentStatuses(fresh,function(){
+        fresh.status=newStatus;
+        fresh.leftDate=newStatus==='active'?'':newLeft;
+      });
+      auditEntry({kind:'student-status',via:'status',
+        semesterId:fresh.semesterId,roll:fresh.roll,name:fresh.name,
+        date:newStatus==='active'?todayISO():newLeft,
+        detail:'Student status: '+fresh.name+' ('+fresh.roll+') '+
+          studentStatusLabel(oldStatus)+
+          (oldStatus==='active'?'':' effective '+
+            (oldLeft?fmtDate(oldLeft):'(unknown date)'))+
+          ' -> '+studentStatusLabel(newStatus)+
+          ' effective '+fmtDate(newStatus==='active'
+            ?todayISO():newLeft)});
+      if(commitOrRollback(stateSnap)===false){
+        toast('Status not saved — unchanged','error');
+        studentStatusModal(studentById(student.id));
+        return;
+      }
+      closeModal(); renderAll();
+      toast(fresh.status==='active'
+        ? 'Student reactivated'
+        : 'Marked '+studentStatusLabel(fresh.status));
+    },function(){ studentStatusModal(studentById(student.id)); });
+  };
+  var editingId=null;
+  /* Add medical leave stays visibly disabled until both dates are
+     chosen; the picker fields fire input/change when a date is
+     picked, and edit/cancel below re-sync after setting values. */
+  function syncMedSave(){
+    $('medSave').disabled=!($('medFrom').value&&$('medTo').value);
+  }
+  ['medFrom','medTo'].forEach(function(id){
+    $(id).addEventListener('change',syncMedSave);
+    $(id).addEventListener('input',syncMedSave);
+  });
+  /* Restored draft (process death / confirm replacement) refills
+     status + medical fields; guard initial is the pristine form. */
+  var statusInitial={status:$('stStatus').value,date:todayISO(),
+    medFrom:'',medTo:'',medNote:'',editingId:null};
+  var statusDraft=formDrafts['status:'+student.id];
+  if(statusDraft){
+    if(statusDraft.status) $('stStatus').value=statusDraft.status;
+    if(statusDraft.date) $('stDate').value=statusDraft.date;
+    $('medFrom').value=statusDraft.medFrom||'';
+    $('medTo').value=statusDraft.medTo||'';
+    $('medNote').value=statusDraft.medNote||'';
+    if(statusDraft.editingId&&(student.medicalLeaves||[])
+        .some(function(p){return p.id===statusDraft.editingId;})){
+      editingId=statusDraft.editingId;
+      $('medSave').textContent='Save period';
+      $('medCancelEdit').hidden=false;
+    }
+  }
+  syncMedSave();
+  guardModalForm('status:'+student.id,function(){
+    return {status:$('stStatus').value,date:$('stDate').value,
+      medFrom:$('medFrom').value,medTo:$('medTo').value,
+      medNote:$('medNote').value,editingId:editingId};
+  },statusInitial);
+  function medAudit(action,p){
+    auditEntry({kind:'medical-leave',via:'medical-leave',
+      semesterId:student.semesterId,roll:student.roll,name:student.name,
+      date:p.from,from:'M',to:'M',
+      detail:'Medical leave '+action+': '+student.name+' ('+student.roll+'), '+
+        fmtDate(p.from)+' – '+fmtDate(p.to)+' (excused)'+(p.note?' — '+p.note:'')});
+  }
+  function medCommit(stateSnap,action,p){
+    if(commitOrRollback(stateSnap)===false){
+      var medErr=$('medError');
+      if(medErr) medErr.textContent='Saving could not be completed — nothing was changed. See the warning at the top, then try again.';
+      else toast('Medical leave not saved — unchanged','error');
+      return false;
+    }
+    renderAll();
+    delete formDrafts['status:'+student.id];
+    modalGuard=null;
+    studentStatusModal(studentById(student.id));
+    toast('Medical leave '+action);
+    return true;
+  }
+  $('medSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var from=$('medFrom').value, to=$('medTo').value;
+    var note=cleanText($('medNote').value,200);
+    var err=medicalLeaveError(student,from,to,editingId);
+    if(err){ $('medError').textContent=err; return; }
+    var oldPeriod=editingId
+      ? (student.medicalLeaves||[]).find(function(x){
+          return x.id===editingId; }) : null;
+    if(editingId&&!oldPeriod){
+      $('medError').textContent='That period no longer exists — close and reopen.';
+      return;
+    }
+    var needsGate=from<=todayISO()||
+      (oldPeriod&&oldPeriod.from<=todayISO());
+    var editId=editingId;
+    requireRetroPin(editId?'edit this medical leave'
+      :'add this medical leave',needsGate,function(){
+      var fresh=studentById(student.id); if(!fresh) return;
+      var stateSnap=snapshotStateJson();
+      if(!fresh.medicalLeaves) fresh.medicalLeaves=[];
+      var p;
+      if(editId){
+        p=fresh.medicalLeaves.find(function(x){return x.id===editId;});
+        if(!p){ toast('That period no longer exists','error'); return; }
+        p.from=from; p.to=to; p.note=note;
+        fresh.medicalLeaves.sort(function(a,b){return a.from<b.from?-1:a.from>b.from?1:0;});
+        medAudit('updated',p);
+        medCommit(stateSnap,'updated',p);
+      }else{
+        p={id:uid(),from:from,to:to,note:note};
+        fresh.medicalLeaves.push(p);
+        fresh.medicalLeaves.sort(function(a,b){return a.from<b.from?-1:a.from>b.from?1:0;});
+        medAudit('added',p);
+        medCommit(stateSnap,'added',p);
+      }
+    },function(){ studentStatusModal(studentById(student.id)); });
+  };
+  $('medCancelEdit').onclick=function(){
+    editingId=null;
+    $('medFrom').value=''; $('medTo').value=''; $('medNote').value='';
+    $('medError').textContent='';
+    $('medSave').textContent='Add medical leave';
+    $('medCancelEdit').hidden=true;
+    syncMedSave();
+  };
+  document.querySelectorAll('[data-med-edit]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var p=(student.medicalLeaves||[]).find(function(x){return x.id===b.dataset.medEdit;});
+      if(!p) return;
+      editingId=p.id;
+      $('medFrom').value=p.from; $('medTo').value=p.to; $('medNote').value=p.note||'';
+      $('medError').textContent='';
+      $('medSave').textContent='Save period';
+      $('medCancelEdit').hidden=false;
+      syncMedSave();
+      $('medFrom').focus();
+    });
+  });
+  document.querySelectorAll('[data-med-delete]').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(recoveryLocked('changed')) return;
+      var p=(student.medicalLeaves||[]).find(function(x){return x.id===b.dataset.medDelete;});
+      if(!p) return;
+      confirmModal({title:'Delete this medical leave?',danger:true,ok:'Delete period',
+        body:'<strong>'+esc(student.name)+'</strong> · '+fmtDate(p.from)+' – '+fmtDate(p.to)+
+          '<br>Original marks count again.',
+        onCancel:function(){
+          studentStatusModal(studentById(student.id)); },
+        onOk:function(){
+          if(recoveryLocked('changed')) return;
+          requireRetroPin('delete this medical leave',
+            p.from<=todayISO(),function(){
+          var fresh=studentById(student.id); if(!fresh) return;
+          var gone=(fresh.medicalLeaves||[]).find(function(x){return x.id===p.id;});
+          if(!gone) return;
+          var stateSnap=snapshotStateJson();
+          fresh.medicalLeaves=fresh.medicalLeaves.filter(function(x){return x.id!==p.id;});
+          auditEntry({kind:'medical-leave',via:'medical-leave',
+            semesterId:fresh.semesterId,roll:fresh.roll,name:fresh.name,
+            date:gone.from,from:'M',to:'M',
+            detail:'Medical leave deleted: '+fresh.name+' ('+fresh.roll+'), '+
+              fmtDate(gone.from)+' – '+fmtDate(gone.to)+' — original marks restored'});
+          if(commitOrRollback(stateSnap)===false){
+            toast('Delete not saved — unchanged','error');
+            return;
+          }
+          renderAll();
+          delete formDrafts['status:'+fresh.id];
+          studentStatusModal(studentById(fresh.id));
+          toast('Medical leave deleted');
+          },function(){
+            studentStatusModal(studentById(student.id)); });
+        }});
+    });
+  });
+}
+
+/* ---------- storage awareness ---------- */
+function renderStorageInfo(){
+  var el=$('storageInfo'); if(!el) return;
+  if(openPopupName!=='backup'&&el.textContent) return;
+  var bytes=storageBytes();
+  var pct=isFinite(bytes)?Math.min(100,Math.max(0,Math.round(bytes/STORAGE_QUOTA_CHARS*100))):0;
+  /* Defect 140: no debug-feeling counts on Backup; only warn
+     when storage is genuinely filling. Data status keeps detail. */
+  el.textContent=bytes>STORAGE_QUOTA_CHARS*0.6
+    ?'Storage filling up — back up now.':'';
+  var row=el.closest?el.closest('.backup-row'):null;
+  if(row) row.hidden=!el.textContent;
+}
+</script>
+
+

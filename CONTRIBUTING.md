@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for looking. Class Attendance is deliberately narrow:
-offline attendance records a class can defend, instructor Excel,
+attendance records a class can defend, instructor Excel,
 per-subject eligibility. Depth over scope.
 
 ## Ground rules
@@ -11,9 +11,15 @@ per-subject eligibility. Depth over scope.
   repository. QA data is generated in memory with generic labels.
 - **No secrets**: never commit keystores, passwords, `.env` files,
   backups or diagnostics.
-- **Offline core stays offline.** Attendance must never require an
-  account, a server or an update check. Any future network feature
-  is opt-in, documented, and reviewed as a threat-model change.
+- **Core works without internet.** Marking, viewing, warnings,
+  backup and Excel must never require an account, a server or an
+  update check. Internet is native-only: the built-in updater
+  checks GitHub for stable releases and downloads the verified
+  update file, sending no student records; the WebView cannot
+  network. The app requests exactly five Android permissions, all
+  for the updater: INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and REQUEST_INSTALL_PACKAGES. Any new permission or network use is
+  a threat-model change: documented, privacy-reviewed, and
+  approved before it is built.
 - **Excel matches records.** No hidden overrides or special
   treatment for anyone, ever.
 - **Atelligance is not AI.** Deterministic, explainable maths only;
@@ -30,10 +36,11 @@ per-subject eligibility. Depth over scope.
 
 ## Build cadence
 
-Packaging is decided by need, to avoid compute waste. The
-v2.9.9-beta Attendance Viewer phone-polish milestone (current
-candidate, superseding v2.9.6-beta and earlier) gets the full
-treatment once: signed APK, staging tree and full QA. After that,
+Packaging is decided by need, to avoid compute waste. Releases
+are stable-only from v3.0.1 (v2.9.9-beta was the public beta; it
+has no updater, so v3.0.1 installs manually over it once). A
+release candidate gets the full treatment once: signed APK,
+staging tree, full QA and phone drill. After that,
 default to direct source fixes plus lightweight targeted tests
 only — no APK, no staging zip and no full QA run for every batch.
 Package an APK only when one of these is true: an explicit
@@ -48,7 +55,7 @@ is not approved or finished until the phone verdict passes.
 ## Before a pull request
 
 ```sh
-cd qa && npm install && npm test && npm run final && cd ..
+cd qa && npm install && npm test && npm run final && npm run viewer && npm run updater && cd ..
 ./build.sh
 ```
 
@@ -58,9 +65,9 @@ required at the packaging points in the cadence above (explicit
 Build, 10-task milestone, blocker/data/security, external QA,
 phone verdict, release candidate) — not for every batch. When
 they run, both suites must pass against the bundled asset, and the
-unsigned build must keep zero Android permissions unless the change
-is an explicitly approved permission change with updated privacy
-docs. Describe phone testing honestly: automated QA does not prove
+unsigned build must declare exactly the five updater permissions
+(INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and REQUEST_INSTALL_PACKAGES) and nothing else, unless the change is an explicitly
+approved permission change with updated privacy docs. Describe phone testing honestly: automated QA does not prove
 touch, share intents, folder pickers or haptics. Every blocker fix
 needs a regression test that fails on the old behaviour.
 

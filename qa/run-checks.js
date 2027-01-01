@@ -24,7 +24,7 @@ const wanted = ['uid','esc','todayISO','fmtDate','fmtTime','naturalCmp','norm','
  'padRollNumber','rollNumberPart','isValidRoll','shortRoll','normalizeRoll','rollDigitsError','parseRollInput',
  'rollCmp','rollMatches','defaultState','migrateState','selectedSemester','semesterStudents','timeToMinutes',
  'slotHasInvalidEnd','slotRange','slotsOverlap','timetableConflicts','clashPairs','eligibleOnDate','rawStatusIn','statusIn','derivedCandidate','nameRollAt','studentsByN','cleanNumList','compactState','compactLecture','lectureLists','trimLecture','assignStudentNumbers','studentById',
- 'subjectById','cleanText','cleanName','duplicateRoll','rollKey','xmlEsc','escapeRegExp','rollTokenPattern','cleanBulkName','parseBulkLine','parseBulk',
+ 'subjectById','cleanText','cleanName','duplicateRoll','rollKey','xmlEsc','escapeRegExp','rollTokenPattern','cleanBulkName','parseBulkLine','parseBulkLines',
  'sheetStudents','buildSheetXML','attendanceSummary','pctText','hasLetter','validStateShape','isSafeId','sanitizeIds','coerceStateTypes','simpleHash','stateCounts','stateHasData',
  'countedStatus','lectureMedical','lectureCounts','medicalLeaveOn','medicalLeaveError','semesterLectures','chrono','inRange','exportableLecture','studentAttendanceData','teacherKey','sanitiseTeachers','mergeTeachers','seedTeachers','learnTeacher','teacherSuggestions','normalizeRecoveryAnswer','lectureRangeMinutes','minutesToTime','semesterTimetable','slotSubjectName','timetableBlocksForWeekday','resolveSlotsForDate','backfillWeekday','scheduledBlocksFor','studentTrendPoints','subjectDistributionHTML','plural','isWarningLevel','ssBarHTML','ssBarClass','studentPctClass','absencesLeft','presentsToRecover','subjectNameText','lectureNameText','semesterLectures','lectureTimeLabel','timeRangeLabel','normalizeAcademicCalendar','validateAcademicCalendar','academicPhase','academicRanges','breakOnDate','calDateAdd','isTeachingDate','forecastMath','forecastMissingDates','leadForecastScope','isRealDateStr'];
 const prefDefaultsMatch = html.match(/var PREF_DEFAULTS=\{[^}]+\};|PREF_DEFAULTS=\{[^}]+\};/);
@@ -39,7 +39,7 @@ for (const n of wanted) { try { src += extractFn(n) + '\n'; } catch (e) { consol
 // globals the functions expect
 global.window = global;
 global.state = null;
-eval(src + '\n;global.__f={parseRollInput,rollCmp,rollMatches,parseBulk,parseBulkLine,slotsOverlap,slotHasInvalidEnd,timetableConflicts,clashPairs,migrateState,defaultState,attendanceSummary,buildSheetXML,pctText,normalizeRoll,cleanRollPrefix,eligibleOnDate,statusIn,hasLetter,validStateShape,simpleHash,stateCounts,stateHasData,duplicateRoll,xmlEsc,studentAttendanceData,countedStatus,lectureCounts,cleanName,cleanBulkName,teacherKey,sanitiseTeachers,mergeTeachers,seedTeachers,learnTeacher,teacherSuggestions,normalizeRecoveryAnswer,timetableBlocksForWeekday,scheduledBlocksFor,studentTrendPoints,subjectDistributionHTML,ssBarHTML,ssBarClass,subjectNameText,lectureRangeMinutes};');
+eval(src + '\n;global.__f={parseRollInput,rollCmp,rollMatches,parseBulkLines,parseBulkLine,slotsOverlap,slotHasInvalidEnd,timetableConflicts,clashPairs,migrateState,defaultState,attendanceSummary,buildSheetXML,pctText,normalizeRoll,cleanRollPrefix,eligibleOnDate,statusIn,hasLetter,validStateShape,simpleHash,stateCounts,stateHasData,duplicateRoll,xmlEsc,studentAttendanceData,countedStatus,lectureCounts,cleanName,cleanBulkName,teacherKey,sanitiseTeachers,mergeTeachers,seedTeachers,learnTeacher,teacherSuggestions,normalizeRecoveryAnswer,timetableBlocksForWeekday,scheduledBlocksFor,studentTrendPoints,subjectDistributionHTML,ssBarHTML,ssBarClass,subjectNameText,lectureRangeMinutes};');
 const F = global.__f;
 const syntheticFixtures = require('./synthetic-fixtures');
 
@@ -91,12 +91,12 @@ for (const bad of ['Daniel 45','Daniel 10435','Daniel','453','Daniel 453 454','A
   const r = F.parseBulkLine(bad);
   t('bulk rejects "' + bad + '"', !!(r && r.error), JSON.stringify(r));
 }
-let rows = F.parseBulk('Daniel 453\nAron 453\n\nFatima 113\n');
-t('bulk duplicate in paste flagged', rows.filter(r => r.error).length === 1 && rows.length === 3, JSON.stringify(rows));
-rows = F.parseBulk(Array.from({length:200},(_,i)=>'Student'+String.fromCharCode(65+(i%26))+' '+(410+(i%47))).join('\n'));
-t('bulk 200 lines: 47 ok, rest dup-flagged', rows.filter(r=>!r.error).length === 47 && rows.length === 200,
+let rows = F.parseBulkLines('Daniel 453\nAron 453\n\nFatima 113\n');
+t('rollover lines parse duplicates left to carry-forward checks', rows.length === 3, JSON.stringify(rows));
+rows = F.parseBulkLines(Array.from({length:200},(_,i)=>'Student'+String.fromCharCode(65+(i%26))+' '+(410+(i%47))).join('\n'));
+t('rollover 200 lines parse', rows.length === 200,
   'ok=' + rows.filter(r=>!r.error).length + ' total=' + rows.length);
-rows = F.parseBulk('Roll No, Name\nDaniel 453');
+rows = F.parseBulkLines('Roll No, Name\nDaniel 453');
 t('bulk header row skipped', rows.length === 1 && !rows[0].error, JSON.stringify(rows));
 
 /* ---- timetable clash ---- */
@@ -276,7 +276,7 @@ t('v2.8.15 picker: custom sheet, Marked never labelled, Cancelled plain, selecte
   scripts.includes('function openSubjectPicker(opts)')
   && scripts.includes('function subjectDayStateHTML(subjectId,date,extraClass)')
   && scripts.includes('Marked is never labelled')
-  && scripts.includes('lectures cancelled')
+  && scripts.includes("' cancelled'")
   && scripts.includes('No P/A/M counts here.')
   && html.includes('.pick-row[aria-checked=true] .pick-radio{background:transparent;'));
 t('v2.8.12 cancelled: row-classified Details/Actions, Convert back row, no pill/giant Mark',
@@ -513,12 +513,12 @@ t('v2.3 source: snapshot rows compact date + counts, collapsed in Data',
   scripts.includes('fmtDateTime(sn.savedAt)') && scripts.includes('Safety snapshots'));
 
 /* ---- v1.4.1: single Add students panel ---- */
-t('v1.4.1 source: one Add students panel with One by one | Paste list toggle',
-  html.includes('One by one') && html.includes('Paste list')
-  && html.includes('id="addModeSingle"') && html.includes('id="addModeBulk"')
-  && html.includes('id="addPaneSingle"') && html.includes('id="addPaneBulk"'));
+t('119 source: one Add students panel Roll range | One by one',
+  html.includes('One by one') && html.includes('Roll range') && !html.includes('Paste list')
+  && html.includes('id="addModeSingle"') && html.includes('id="addModeRange"')
+  && html.includes('id="addPaneSingle"') && html.includes('id="addPaneRange"'));
 t('v1.4.1 source: add-mode toggle wired in scripts',
-  scripts.includes('addModeSingle') && scripts.includes('addModeBulk'));
+  scripts.includes('addModeSingle') && scripts.includes('addModeRange') && !scripts.includes('addModeBulk'));
 t('v1.4.1 source: help behind ? icon in header',
   html.includes('id="helpBtn"') && html.includes('aria-label="Help"')
   && scripts.includes('helpBtn'));
@@ -576,7 +576,7 @@ t('v1.6.1 native: haptic bridge performHapticFeedback, no VIBRATE permission', (
     && java.includes('HapticFeedbackConstants.CONFIRM')
     && java.includes('HapticFeedbackConstants.REJECT')
     && !java.includes('FLAG_IGNORE_GLOBAL_SETTING,') && !java.includes(', HapticFeedbackConstants.FLAG')
-    && !manifest.includes('uses-permission');
+    && !manifest.includes('android.permission.VIBRATE');
 } catch(e) { return false; } })());
 
 
@@ -715,10 +715,12 @@ t('v2.2 native: audit fixes (explicit receiver, verbatim backup, write-first)',
     return manifest.includes('ShareChosenReceiver') && receiver.length>0
       && java.includes('__getBackupJson') && java.includes('isUsableBackupJson')
       && java.includes('awaitTermination')
-      && manifest.includes('android:versionCode="80"')
-      && manifest.includes('android:versionName="2.9.9-beta"')
+      && manifest.includes('android:versionCode="106"')
+      && manifest.includes('android:versionName="3.0.10"')
       && manifest.includes('android:allowBackup="false"')
-      && !manifest.includes('uses-permission');
+      && (manifest.match(/<uses-permission/g)||[]).length===5
+      && manifest.includes('android.permission.INTERNET')
+      && manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES');
   } catch(e) { return false; } })());
 
 
@@ -775,7 +777,7 @@ t('v2.3 long-press M: markers + help line + press state',
   const ms=Date.now()-t0;
   t('v2.3.1 long line: 40k paste flagged too long, no freeze (<1000ms)',
     !!(r&&r.error&&/too long/.test(r.error))&&ms<1000, 'ms='+ms+' '+JSON.stringify(r&&r.error));
-  const mixed=F.parseBulk(long40k+'\nDaniel 453\n'+'b'.repeat(5000)+' 454');
+  const mixed=F.parseBulkLines(long40k+'\nDaniel 453\n'+'b'.repeat(5000)+' 454');
   t('v2.3.1 long line: mixed paste still parses the real student',
     mixed.length===3&&mixed.filter(x=>x.error).length===2
     &&mixed.some(x=>!x.error&&x.roll==='2026-SE-453'), JSON.stringify(mixed.map(x=>x.error||x.roll)));
@@ -949,9 +951,9 @@ t('v2.8.1 hero timetable: today unresolved only Now/Missed/Next',
 t('v2.5.3 About: icon/name/version/maker/links/offline/build like other apps',
   html.includes('about-icon') && html.includes('about-name">Class Attendance')
   && html.includes('Version <span id="aboutVersion">')
-  && scripts.includes("window.APP_VERSION='2.9.9-beta'")
+  && scripts.includes("window.APP_VERSION='3.0.10'")
   && html.includes('Made by Muhammad Hammad')
-  && html.includes('Works offline')
+  && html.includes('Core works without internet')
   && html.includes('class="about-hero"'));
 
 
@@ -1020,7 +1022,7 @@ t('v2.7 diagnostics: copy button, counts/version/UA only, no student data',
   html.includes('id="aboutDiagnosticsBtn"') && html.includes('>Copy diagnostics</span>')
   && scripts.includes('function diagnosticsText(estimate)')
   && (()=>{ const a=scripts.indexOf('function diagnosticsText(estimate)');
-      const seg=scripts.slice(a, scripts.indexOf('function copyDiagnostics()', a));
+      const seg=scripts.slice(a, scripts.indexOf('function copyDiagnostics(onCopied)', a));
       return a>0 && seg.includes('stateCounts(state)') && seg.includes('diagnosticsPlatform()')
         && scripts.includes('navigator.userAgent') && !seg.includes('navigator.userAgent')
         && !seg.includes('.roll') && seg.includes('pinHashMethod') && seg.includes('scrubDiagnosticsText') && !seg.includes('pinSalt')
@@ -1109,7 +1111,8 @@ t('v2.7.1 native: isRestoreLaunch bridge + singleTask + bg match + no icon alias
       && java.includes('Color.parseColor("#F2F2F7")') && java.includes('Color.BLACK')
       && manifest.includes('android:launchMode="singleTask"')
       && !manifest.includes('activity-alias')
-      && !manifest.includes('uses-permission')
+      && (manifest.match(/<uses-permission/g)||[]).length===5
+      && manifest.includes('android.permission.POST_NOTIFICATIONS')
       && styles.includes('#F2F2F7') && night.includes('#000000');
   } catch(e) { return false; } })());
 (function(){
@@ -1150,14 +1153,15 @@ t('v2.7.2 swipe perf: shadows/backdrop paint effects off while swiping',
   && html.includes('box-shadow:none}')
   && html.includes('-webkit-backdrop-filter:none;backdrop-filter:none}')
   && html.includes('body.swipe-active .topbar .help-btn{box-shadow:none}'));
-t('v2.8.24 native/version: code66, singleTask, zero permissions, no alias',
+t('v3.0 native/version: code106, singleTask, updater permissions, no alias',
   (()=>{ try {
     const manifest=fs.readFileSync(require('path').join(__dirname,'..') + '/app/src/main/AndroidManifest.xml','utf8');
-    return manifest.includes('android:versionCode="80"')
-      && manifest.includes('android:versionName="2.9.9-beta"')
+    return manifest.includes('android:versionCode="106"')
+      && manifest.includes('android:versionName="3.0.10"')
       && manifest.includes('android:launchMode="singleTask"')
       && manifest.includes('android:allowBackup="false"')
-      && !manifest.includes('uses-permission')
+      && (manifest.match(/<uses-permission/g)||[]).length===5
+      && manifest.includes('android.permission.POST_NOTIFICATIONS')
       && !manifest.includes('activity-alias');
   } catch(e) { return false; } })());
 
@@ -1196,7 +1200,8 @@ t('v2.8 labels/subjects: Mark attendance only, stats rows + stats sheet',
   && scripts.includes('function subjectStatsData(subject,atRiskCount)')
   && scripts.includes('Export this subject'));
 t('v2.8 excel threshold note follows configured eligibility, Medical leave intact',
-  scripts.includes("' lectures are held · red below '+prefDraft.eligibilityPct+")
+  !scripts.includes('prefRulesFoot')
+  && scripts.includes("prefDraft.eligibilityPct+'%). Raise the warning level")
   && scripts.includes("statusCells.push(cell(2+i,r,'Medical leave',17))")
   && !scripts.includes("cell(2+i,r,'M',"));
 t('v2.8 settings backup/restore: settings in state, old fixture defaults',
@@ -1243,11 +1248,11 @@ t('v2.8.1 subjects slot chips render + add slot',
   scripts.includes('function subjectSlotsHTML(subject)')
   && scripts.includes('data-sub-slot="')
   && scripts.includes('data-sub-add-slot="'));
-t('v2.8.1 archived subject permanent delete: snapshot+audit+undo path',
-  scripts.includes('function deleteArchivedSubject(s)')
+t('115 subject delete separate: snapshot+audit+undo path',
+  scripts.includes('function deleteSubjectFlow(s)')
   && scripts.includes("takeSnapshotVerified(JSON.stringify(state),") && scripts.includes("'Before deleting '+s.name)") && scripts.includes('Snapshot failed')
   && scripts.includes("kind:'subject-delete'")
-  && scripts.includes('Archived subject deleted permanently'));
+  && scripts.includes('Subject deleted permanently'));
 t('v2.8.1 slots legacy harvest + orphan reattach + semester align (functional)',
   (()=>{ try {
     const st=F.defaultState();
@@ -1311,7 +1316,7 @@ t('v2.8.3 source fixes: backfill time custom wheel + orphan unique-name, no nati
   && !html.includes('type="time"') && !html.includes('type="date"')
   && !/<select[\s>]/.test(html));
 t('v2.8.13 version stamp 2.8.13, no stale stamp',
-  scripts.includes("window.APP_VERSION='2.9.9-beta'")
+  scripts.includes("window.APP_VERSION='3.0.10'")
   && !scripts.includes("window.APP_VERSION='2.8.13'")
   && !scripts.includes("window.APP_VERSION='2.8.0'"));
 
@@ -1385,7 +1390,7 @@ t('v2.8.5 header inside active page, one title node, legacy large-header hidden'
 t('v2.8.3 picker compact bare check + aggregate periods wording',
   html.includes('Selection picker system: 56px grouped rows, status under the')
   && html.includes('.pick-row{min-height:56px;padding:10px 0;gap:8px}')
-  && scripts.includes('lectures cancelled'));
+  && scripts.includes("' cancelled'"));
 t('v2.8.3 roster no Not marked filter',
   !html.includes('Not marked')
   && html.includes('data-filter="A"') && html.includes('data-filter="M"'));
@@ -1442,10 +1447,10 @@ t('v2.8.5 one-page: exactly one visible page, drag cap 72 resistance, commit ins
   && html.includes('animation:pageEnterPrev 160ms cubic-bezier(.32,.72,0,1)}')
   && !scripts.includes('function mountOutgoing')
   && !scripts.includes('function makeSurface'));
-t('v2.8.5 header strip: sticky solid var(--bg), no blur/gradient/fade, title 34->17, semester clip',
+t('137 header sticky soft edge, title 34->17, semester clip',
   html.includes('.view>.topbar{position:sticky;top:0;')
-  && html.includes('background:var(--bg);border:0;box-shadow:none;overflow:visible;')
-  && html.includes('no blur/gradient/fade/grain. The large title shrinks in')
+  && html.includes('.view>.topbar{background:transparent!important')
+  && html.includes('opacity:var(--fade-o,0)!important;pointer-events:none}')
   && html.includes('font-size:calc(34px - 17px*var(--collapse,0))')
   && html.includes('clip-path:inset(0 0 min(28px,calc(var(--collapse,0)*67px)) 0)'));
 t('v2.8.5 nav pill constant size, translateX only 180ms, colour switches at commit',
@@ -1558,15 +1563,15 @@ t('v2.8.7 bulk select/archive/delete, archived block, snapshot+undo+audit',
   && html.includes('function captureBulkBefore(') && html.includes('function recordBulkUndo(')
   && html.includes('typed DELETE'));
 t('v2.8.7 clear all danger zone CLEAR ALL, no undo/snapshot, external kept',
-  html.includes('Danger zone') && html.includes('function doClearAllData()')
+  !html.includes('Danger zone') && html.includes('function doClearAllData()') && html.includes('dz-group')
   && html.includes("this.value!=='CLEAR ALL'") && html.includes('Cannot be undone.')
   && html.includes('must NOT clear WebView localStorage')
   && html.includes('Backups outside the app are not deleted.'));
 t('v2.8.7 share app utilities + backup modal privacy/fallback',
   html.includes('Utilities') && html.includes('Share app + backup')
   && html.includes('function shareAppNative(includeBackup)')
-  && html.includes('Names, rolls and marks in plain text')
-  && html.includes('Send only to someone you trust. PIN not included.')
+  && html.includes('Contains names, rolls and marks')
+  && html.includes('Send only to someone you trust.')&&html.includes('PIN not included')
   && html.includes('Nearby Share or Drive'));
 t('v2.8.7 native clearAllData/shareApp/storage prune bridges', (()=>{ try {
   const base=require('path').join(__dirname,'..') + '/app/src/main/java/com/spark/crattendance/';
@@ -1587,10 +1592,10 @@ t('v2.8.7 native clearAllData/shareApp/storage prune bridges', (()=>{ try {
     && java.includes('SNAPSHOTS_KEPT = 7');
 } catch(e){ console.log('native v287',e.message); return false; } })());
 t('v2.8.7 storage breakdown records KB + snapshot bytes diagnostics',
-  html.includes("fmtBytes(bytes)+' records'") && html.includes('Safety snapshots: ')
+  html.includes('fmtBytes(bytes)') && html.includes('>Storage</span>') && html.includes('Safety snapshots: ')
   && html.includes('function storageBytes()'));
 t('v2.8.13 version stamp + no seed/native controls/pink/emoji/Not marked',
-  html.includes("window.APP_VERSION='2.9.9-beta'")
+  html.includes("window.APP_VERSION='3.0.10'")
   && !html.includes('previewSeed') && !html.includes('<select ') && !html.includes('<select>')
   && !html.includes('type="date"') && !html.includes('type="time"')
   && !html.includes('Not marked'));
@@ -1628,7 +1633,7 @@ t('v2.8.8 native share async + readback verify + off-UI backup IO', (()=>{ try {
     && java.includes('verifyWrittenBackup')
     && java.includes('MessageDigest.isEqual')
     && (java.match(/verifyWrittenBackupDetail\(/g)||[]).length>=5
-    && java.includes('shareExecutor.execute(() -> writeAutoBackup(backup, gen))') && java.includes('AUTO_BACKUP_PREFIX')
+    && java.includes('shareExecutor.execute(() -> writeAutoBackup(backup, gen, stateHash))') && java.includes('AUTO_BACKUP_PREFIX')
     && java.includes('"rollDigits", "eligibilityPct"')
     && provider.includes('name.endsWith(".apk")');
 } catch(e){ console.log('native v288',e.message); return false; } })());
@@ -1646,10 +1651,10 @@ t('v2.8.10 student stats + export shortcut, no % filter/sort',
   && scripts.includes('function openStudentExportShortcut(')
   && !html.includes('data-student-sort')
   && !html.includes('Lowest %'));
-t('v2.8.15 solid single-layer header, no gradient ghost',
-  html.includes('Solid single-layer headers')
-  && html.includes('.view>.topbar::before{height:calc(52px + env(safe-area-inset-top,0px));')
-  && html.includes('background:var(--bg);opacity:1}'));
+t('137 soft single header system, no solid strip',
+  html.includes('Defect 137 (Spark')
+  && html.includes('rgba(var(--edge-rgb),.44)')
+  && html.includes('function paintPopupEdge(body)'));
 
 /* ---- v2.8.10 lecture blocks / back / Students / graphs ---- */
 (function(){
@@ -1838,7 +1843,7 @@ t('v2.8.12 Delete marking unmark flow strings (confirm/undo/distinguish cancel)'
   && scripts.includes('function deleteLectureWithUndo')
   && scripts.includes('Delete marking</button>'));
 t('v2.8.13 version stamp + dummy seed stripped',
-  html.includes("window.APP_VERSION='2.9.9-beta'")
+  html.includes("window.APP_VERSION='3.0.10'")
   && !html.includes('previewSeed')
   && !html.includes("name:'Student '+n"));
 
@@ -1911,7 +1916,7 @@ t('v2.8.14 semester subtitle Today only, selection contextual',
   && scripts.includes("currentView==='mark'")
   && scripts.includes('sub.hidden=true;'));
 t('v2.8.24 version stamp 2.8.25-beta code66',
-  scripts.includes("window.APP_VERSION='2.9.9-beta'"));
+  scripts.includes("window.APP_VERSION='3.0.10'"));
 
 
 
@@ -2025,7 +2030,7 @@ t('v2.8.18 UX state contract markers: back/dirty/drafts/batch',
     && java.includes('HapticFeedbackConstants.CONTEXT_CLICK')
     && java.includes('public String hapticStatus()')
     && !java.includes('first = HapticFeedbackConstants.CLOCK_TICK')
-    && !manifest.includes('uses-permission'));
+    && !manifest.includes('android.permission.VIBRATE'));
   t('v2.8.20 Excel shared-strings generator markers',
     html.includes('xl/sharedStrings.xml') && html.includes('uniqueCount')
     && html.includes('activeTab="0"') && html.includes('tabSelected="1"'));

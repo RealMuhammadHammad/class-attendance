@@ -1,0 +1,95 @@
+<script>
+/* Launch rule + restore-before-paint.
+   - Fresh cold/launcher open lands on Today, always: splash,
+     then the Today landing, whatever tab/popup/roster was open
+     when the app was last left. Persisted popup/roster UI state
+     is cleared on that landing (records and autosaved marks are
+     untouched; drafts and Students search survive).
+   - Recents / process restore returns the exact previous screen
+     with no flicker: no splash frame, no Today-then-roster jump,
+     no white flash. Native signals this with
+     AndroidBridge.isRestoreLaunch() (or window.__nativeRestoreLaunch
+     set before load): true only when the process is being
+     restored from recents/saved state, false on a fresh launcher
+     cold start. That signal is trusted whenever present.
+   - No native signal (web preview): an ordinary reload is a cold
+     open and lands Today. An explicit restore simulation —
+     window.__nativeRestoreLaunch=true before load, or
+     sessionStorage 'cr-attendance-restore-sim'='1' set before
+     reload (consumed once) — restores the exact screen instead.
+   This runs in <head>, before the body exists: on a restore it
+   marks the exact screen (tab / popup / roster) on <html> and
+   holds the app invisible on the exact app background with all
+   transitions/animations suppressed until restoreUiState has
+   rebuilt that screen and reveals it once via rAF. A cold start
+   holds the app behind the icon+bar splash the same way. A 2.5s
+   failsafe reveals regardless, so a script error can never
+   blank the app.
+   PACKAGING NOTE: the native window / WebView background and
+   launch theme must match #f2f2f7 (light) / #000000 (dark)
+   exactly, or the OS frame before this document paints will
+   flash a different colour no web code can prevent. */
+(function(){
+  var root=document.documentElement;
+  root.classList.add('boot-hold');
+  var restoring=false,ui=null,nativeRestore=null,simRestore=false;
+  try{
+    simRestore=sessionStorage.getItem('cr-attendance-restore-sim')==='1';
+    if(simRestore) sessionStorage.removeItem('cr-attendance-restore-sim');
+  }catch(e){}
+  try{
+    if(window.__nativeRestoreLaunch!=null)
+      nativeRestore=!!window.__nativeRestoreLaunch;
+    else if(window.AndroidBridge&&
+            typeof AndroidBridge.isRestoreLaunch==='function')
+      nativeRestore=!!AndroidBridge.isRestoreLaunch();
+  }catch(e){}
+  try{ ui=JSON.parse(localStorage.getItem('cr-attendance-ui-v1')||'null'); }
+  catch(e){}
+  var recent=!!(ui&&ui.v===1&&typeof ui.savedAt==='number'&&
+     Date.now()-ui.savedAt<48*60*60*1000);
+  /* Native signal wins; without it only an explicit simulation
+     restores. Recent UI state alone never turns a cold open
+     into a restore — that was the "reopens on More" defect. */
+  restoring=recent&&(nativeRestore!==null?nativeRestore:simRestore);
+  /* Preview replay trigger: #splash forces the loading screen
+     even on a restore launch. Non-APK only — the packaged app
+     never loads with a hash and AndroidBridge disables this,
+     so APK cold/restore behaviour is unchanged. */
+  var splashHash=false;
+  try{ splashHash=!window.AndroidBridge&&location.hash==='#splash'; }catch(e){}
+  if(splashHash) restoring=false;
+  window.__splashHash=splashHash;
+  if(restoring){
+    root.dataset.bootView=ui.view||'mark';
+    if(ui.popup&&ui.popup.top) root.dataset.bootPopup=ui.popup.top;
+    if(ui.lecture) root.dataset.bootRoster='1';
+    root.classList.add('boot-restoring');
+  }
+  window.__bootRestoring=restoring;
+  var revealed=false;
+  /* Cold start: content stays hidden behind the solid splash
+     until the splash itself starts fading (its dismiss calls
+     __bootReveal(true,true)) — Today never sits visible under
+     the icon/bar. Restore reveals at once; embedded preview
+     shows the splash on a fresh load like a cold start.
+     The 2.5s failsafe forces reveal so nothing can blank. */
+  window.__bootReveal=function(force,instant){
+    if(revealed) return;
+    var splashPending=!restoring;
+    if(splashPending&&!force){ window.__bootRevealPending=true; return; }
+    revealed=true;
+    var done=false;
+    var reveal=function(){
+      if(done) return; done=true;
+      root.classList.remove('boot-hold');
+      root.classList.add('boot-ready');
+    };
+    if(instant){ reveal(); return; }
+    if(window.requestAnimationFrame)
+      requestAnimationFrame(function(){ requestAnimationFrame(reveal); });
+    setTimeout(reveal,150);
+  };
+  setTimeout(function(){ window.__bootReveal(true); },2500);
+})();
+</script>

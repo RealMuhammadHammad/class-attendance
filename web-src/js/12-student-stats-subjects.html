@@ -1,0 +1,1651 @@
+function renderStudentStats(){
+  var body=$('studentStatsBody'); if(!body) return;
+  var student=currentStudentStatsId?studentById(currentStudentStatsId):null;
+  var title=$('popup-student-stats-title');
+  var more=$('studentStatsMoreBtn');
+  if(!student||student.semesterId!==state.selectedSemesterId){
+    if(title) title.textContent='Student';
+    if(more) more.disabled=true;
+    body.innerHTML='<div class="student-stats-hero"><h3 class="student-stats-name">Student</h3></div>'+
+      '<div class="ss-card"><p class="ss-empty">This student is not in the selected semester.</p></div>';
+    syncStatsCollapse($('popup-student-stats'));
+    return;
+  }
+  if(title){ title.textContent=student.name; title.title=student.name; }
+  if(more){
+    more.disabled=false;
+    more.setAttribute('aria-label','Actions for '+student.name);
+  }
+  if(typeof syncPopupBackLabel==='function')
+    syncPopupBackLabel($('popup-student-stats'));
+  var stats=studentStatsData(student), data=stats.data;
+  var rules=attendanceRules(), lowest=stats.lowest;
+  /* Item 29: until the first marked lecture there is exactly
+     one calm empty state — no repeated per-subject message, no
+     empty bars, forecast, trend or recent-lecture scaffolding.
+     Install-over records are untouched; this is display only. */
+  if(!stats.heldRows.length){
+    body.innerHTML=
+      '<div class="student-stats-hero"><h3 class="student-stats-name">'+
+      esc(student.name)+'</h3>'+
+      '<p class="student-stats-subtitle"><span class="roll-nowrap">'+
+      esc(student.roll)+'</span> · '+esc(studentStatusText(student))+
+      (isReadOnly()&&selectedSemester()
+        ?' · '+esc(selectedSemester().name)+' · Archived · Read-only':'')+
+      '</p></div>'+
+      '<section class="ss-card ss-calm-empty" aria-label="No lectures yet">'+
+      '<div class="ss-empty-icon" aria-hidden="true">'+icon('calendar',34)+'</div>'+
+      '<h4>No lectures yet</h4>'+
+      '<p>Attendance appears after the first marked lecture.</p></section>';
+    syncStatsCollapse($('popup-student-stats'));
+    return;
+  }
+  var atRiskCount=stats.atRiskSubjects.length;
+  /* Hero: the lowest subject and the one action that matters.
+     Overall % is omitted — eligibility is per subject, and an
+     overall number only hides the subject that needs attention. */
+  var heroHTML;
+  if(lowest){
+    var action, actionCls='';
+    var heroForecast=null;
+    var heroScope=(typeof leadForecastScope==='function')
+      ?leadForecastScope(selectedCalendar(),todayISO()):null;
+    var heroSubject=subjectById(lowest.id);
+    if(heroScope&&heroSubject){
+      var hf=studentSubjectForecast(student,heroSubject,heroScope);
+      if(hf.available) heroForecast=hf;
+    }
+    if(heroForecast){
+      action=forecastGuidanceText(heroForecast,lowest.name);
+      actionCls=!heroForecast.possible||lowest.below?' is-red'
+        :(heroForecast.mustAttend>0&&
+          heroForecast.mustAttend>=heroForecast.remaining)||
+          isWarningLevel(lowest.present,lowest.held)
+          ?' is-amber':'';
+    }else if(lowest.below){
+      var recover=presentsToRecover(lowest.present,lowest.held);
+      action=isFinite(recover)
+        ? 'Attend next '+plural(recover,'lecture')+' in '+
+          lowest.name+' to reach '+rules.eligibility+'%'
+        : 'Below '+rules.eligibility+'% in '+lowest.name+
+          ' — cannot recover';
+      actionCls=' is-red';
+    }else{
+      var left=absencesLeft(lowest.present,lowest.held);
+      action=left===0
+        ? 'No absences left in '+lowest.name+
+          ' — attend to stay eligible'
+        : 'Can miss '+plural(left,'lecture')+' in '+lowest.name+
+          ' and stay eligible';
+      if(isWarningLevel(lowest.present,lowest.held))
+        actionCls=' is-amber';
+    }
+    heroHTML='<section class="ss-card" aria-label="Lowest subject: '+
+      esc(lowest.name)+' '+pctText(lowest.pct)+'">'+
+      '<div class="ss-eyebrow">Lowest eligible subject</div>'+
+      '<div class="ss-hero-main"><span class="ss-hero-name">'+
+      esc(lowest.name)+'</span>'+
+      '<span class="ss-hero-pct '+
+      studentPctClass(lowest.present,lowest.held)+'">'+
+      pctText(lowest.pct)+'</span></div>'+
+      '<p class="ss-action'+actionCls+'">'+esc(action)+'</p>'+
+      '<p class="ss-counts">'+lowest.present+' Present · '+
+      lowest.absent+' Absent'+
+      (lowest.medical?' · '+lowest.medical+' Medical leave':'')+
+      '</p></section>';
+  }else{
+    heroHTML='<section class="ss-card">'+
+      '<div class="ss-eyebrow">Lowest subject</div>'+
+      '<div class="ss-hero-main"><span class="ss-hero-name">'+
+      'No lectures yet</span>'+
+      '</div>'+
+      '<p class="ss-counts">Attendance appears after the first '+
+      'marked lecture.</p></section>';
+  }
+  /* Subjects: worst first, name | bar | %, one eligibility line. */
+  var subjectsHTML;
+  if(!stats.subjects.length){
+    subjectsHTML='<div class="ss-card"><p class="ss-empty">'+
+      'No subjects yet.</p></div>';
+  }else{
+    subjectsHTML='<div class="ss-card ss-subjects" style="--elig:'+
+      rules.eligibility+'" role="img" aria-label="Subjects, worst '+
+      'first. Eligibility '+rules.eligibility+'%. '+
+      esc(stats.subjects.map(function(g){
+        return g.name+' '+(g.held?pctText(g.pct):g.medical?'medical leave':'no lectures yet');
+      }).join(', '))+'.">'+
+      '<div class="ss-bars-legend" aria-hidden="true">'+
+      '<span class="lg">Bar = cumulative %</span>'+
+      '<span class="lg"><span class="lg-dash"></span>'+
+      rules.eligibility+'% eligibility</span></div>'+
+      '<div class="ss-subj-grid" aria-hidden="true">'+
+      stats.subjects.map(function(g){
+        /* Name in full above its bar — a long name wraps, it is
+           never squeezed into a fixed column or ellipsised.
+           Item 29: a subject with no lectures yet is a name and
+           a dash only — no empty bar, no repeated message. */
+        if(!g.held&&!g.medical)
+          return '<div class="ss-subj-row is-empty">'+
+            '<div class="ss-subj-head"><span class="ss-subj-name">'+
+            esc(g.name)+'</span>'+
+            '<span class="ss-subj-pct">—</span></div></div>';
+        return '<div class="ss-subj-row">'+
+          '<div class="ss-subj-head"><span class="ss-subj-name">'+
+          esc(g.name)+'</span>'+
+          (g.held
+            ? '<span class="ss-subj-pct '+
+              studentPctClass(g.present,g.held)+'">'+
+              pctText(g.pct)+'</span>'
+            : '<span class="ss-subj-pct ss-subj-none">'+
+              'Medical leave</span>')+'</div>'+
+          (g.held?'<div class="ss-bar-wrap">'+
+            ssBarHTML(g.present,g.held)+'</div>':'')+'</div>';
+      }).join('')+'</div>'+
+      (stats.subjects.some(function(g){return !g.held&&!g.medical;})
+        ?'<p class="ss-subjects-note">Subjects with — have no '+
+         'lectures yet and are excluded.</p>':'')+
+      '<span class="ss-elig-label">'+rules.eligibility+
+      '% eligibility</span></div>';
+  }
+  /* Atelligance forecast: per subject, lead scope first
+     (till mid-term before exams, full semester during/after),
+     inputs on every row so the maths is explainable. Missing
+     dates = one quiet row; no timetable = no invented count. */
+  var forecastHTML='';
+  (function buildForecast(){
+    var cal=selectedCalendar();
+    var scopes=['mid','full'].filter(function(scope){
+      return !!academicRanges(cal,scope);
+    });
+    var head='<h4 class="student-stats-section">Atelligance</h4>';
+    if(!scopes.length){
+      forecastHTML=head+'<div class="forecast-group">'+
+        forecastCalendarRowHTML(
+          forecastMissingDates(cal,'mid'))+'</div>';
+      return;
+    }
+    var lead=leadForecastScope(cal,todayISO());
+    var scope=scopes.indexOf(studentForecastScope)>=0
+      ?studentForecastScope:lead;
+    studentForecastScope=scope;
+    var remainingMap=remainingOccurrences(scope);
+    var rows=stats.subjects.map(function(g){
+      var sub=subjectById(g.id);
+      if(!sub) return null;
+      return {g:g,sub:sub,
+        f:studentSubjectForecast(student,sub,scope,remainingMap)};
+    }).filter(Boolean);
+    rows.sort(function(a,b){
+      var am=a.f.available?a.f.margin:999,
+          bm=b.f.available?b.f.margin:999;
+      if(am!==bm) return am-bm;
+      var ap=a.g.pct===null?2:a.g.pct,
+          bp=b.g.pct===null?2:b.g.pct;
+      return ap-bp||naturalCmp(a.g.name,b.g.name);
+    });
+    var toggle=scopes.length>1
+      ? '<div class="segmented forecast-scope" role="group" '+
+        'aria-label="Forecast period">'+
+        scopes.map(function(sc){
+          return '<button type="button" data-forecast-scope="'+
+            sc+'" aria-pressed="'+(sc===scope)+'">'+
+            forecastScopeLabel(sc)+'</button>';
+        }).join('')+'</div>'
+      : '<p class="forecast-note" style="margin:0 4px 10px">'+
+        forecastScopeLabel(scope)+'</p>';
+    forecastHTML=head+toggle+'<div class="forecast-group">'+
+      rows.map(function(row){
+        var f=row.f;
+        if(!f.available&&f.reason==='timetable'){
+          return '<button class="forecast-empty-row" type="button" '+
+            'data-forecast-timetable="'+esc(row.sub.id)+'" '+
+            'aria-haspopup="dialog" aria-label="'+
+            esc(row.g.name)+
+            '. Add timetable to calculate possible lectures">'+
+            '<span class="forecast-main">'+
+            '<span class="forecast-name">'+esc(row.g.name)+
+            '</span><span class="forecast-sub">'+
+            'Add timetable to calculate possible lectures'+
+            '</span></span><span class="forecast-value">—</span>'+
+            '</button>';
+        }
+        if(!f.available){
+          return '<div class="forecast-row">'+
+            '<span class="forecast-main">'+
+            '<span class="forecast-name">'+esc(row.g.name)+
+            '</span><span class="forecast-sub">'+
+            'No possible lectures '+forecastScopePhrase(scope)+
+            '</span></span><span class="forecast-value">—</span>'+
+            '</div>';
+        }
+        var cls=!f.possible?' is-red'
+          :(f.mustAttend>0&&f.mustAttend>=f.remaining)
+            ?' is-amber':'';
+        return '<div class="forecast-row" role="img" aria-label="'+
+          esc(row.g.name+'. '+forecastInputsText(f)+'. '+
+            forecastGuidanceText(f,''))+'">'+
+          '<span class="forecast-main">'+
+          '<span class="forecast-name">'+esc(row.g.name)+'</span>'+
+          '<span class="forecast-sub">'+
+          esc(forecastInputsText(f))+'</span></span>'+
+          '<span class="forecast-value'+cls+'">'+
+          esc(forecastValueText(f))+'</span></div>';
+      }).join('')+'</div>'+
+      '<p class="forecast-note">Scheduled possible · updates '+
+      'if a lecture is cancelled</p>';
+  })();
+  /* Trend: cumulative % in the selected subject, worst by default. */
+  var trendSubjects=stats.subjects.filter(function(g){
+    return g.held>0||g.medical>0;
+  });
+  var trendSubject=trendSubjects.filter(function(g){
+    return g.id===studentTrendSubjectId;
+  })[0]||lowest||trendSubjects[0]||null;
+  if(trendSubject) studentTrendSubjectId=trendSubject.id;
+  var trendHTML='';
+  if(!trendSubject){
+    trendHTML='<p class="stats-graph-empty">'+
+      'Not enough lectures for a trend yet.</p>';
+  }else{
+    var points=studentTrendPoints(stats,trendSubject.id);
+    var counted=points.filter(function(pt){
+      return pt.kind==='P'||pt.kind==='A';
+    }).length;
+    trendHTML='<button class="trend-picker-row" type="button" '+
+      'id="trendSubjectPicker" aria-haspopup="dialog" '+
+      'aria-label="Trend subject: '+esc(trendSubject.name)+
+      '. Choose subject">'+
+      '<span class="trend-picker-main">'+
+      '<span class="trend-picker-label">Subject</span>'+
+      '<span class="trend-picker-name">'+esc(trendSubject.name)+
+      '</span></span>'+
+      '<span class="trend-picker-chev" aria-hidden="true">›</span>'+
+      '</button>';
+    if(counted<3){
+      trendHTML+='<p class="stats-graph-empty">'+
+        'Not enough lectures for a trend yet.</p>';
+    }else{
+      var pcts=points.map(function(pt){ return pt.pct; });
+      trendHTML+=statsTrendSVG(points,
+        'Cumulative attendance trend for '+trendSubject.name+
+        ', after each lecture: '+counted+' held lectures, current '+
+        pctText(pcts[pcts.length-1])+', lowest point '+
+        pctText(Math.min.apply(null,pcts))+'. Scale 0 to 100%. '+
+        'Eligibility '+rules.eligibility+'%. Absent lectures '+
+        'marked red, medical leave grey and excluded.',false,
+        {endWord:'Current'})+
+        trendLegendHTML('student')+
+        '<p class="stats-graph-note">Cumulative after each lecture · '+
+        esc(fmtDayMonth(points[0].date))+' – '+
+        esc(fmtDayMonth(points[points.length-1].date))+' · '+
+        plural(counted,'lecture')+' · Scale 0–100%</p>';
+    }
+  }
+  /* Insights: three plain rows at most, and only once there is
+     something to say. */
+  function insightRow(label,value,cls,stacked){
+    return '<li class="list-item insight-row'+
+      (stacked?' insight-row-stacked':'')+'"><div class="grow">'+
+      '<div class="title">'+esc(label)+'</div></div>'+
+      '<span class="insight-value'+(cls?' '+cls:'')+'">'+
+      esc(value)+'</span></li>';
+  }
+  /* Count in the row label only ("Below 75% · 7 subjects");
+     the subject sits under a small Worst caption with its %,
+     so a count never reads as part of the subject name. */
+  function insightRiskRow(label,list,cls,filter){
+    var worst=list[0]||null;
+    if(!list.length)
+      return '<li class="list-item insight-row"><div class="grow">'+
+        '<div class="title">'+esc(label)+' · '+
+        '<span class="insight-none">None</span></div></div></li>';
+    return '<li class="list-item" style="padding:0">'+
+      '<button class="insight-btn insight-risk-btn" type="button" '+
+      'data-insight-warnings="'+filter+'" aria-label="'+
+      esc(label)+', '+plural(list.length,'subject')+
+      '. Worst subject '+esc(worst.name)+', '+pctText(worst.pct)+
+      '. View warnings">'+
+      '<span class="insight-risk-main">'+
+      '<span class="insight-risk-label">'+esc(label)+' · '+
+      '<span class="insight-risk-count '+cls+'">'+
+      plural(list.length,'subject')+'</span></span>'+
+      '<span class="insight-risk-caption">Worst</span>'+
+      '<span class="insight-risk-subject">'+esc(worst.name)+
+      ' · <span class="insight-risk-pct '+cls+'">'+
+      pctText(worst.pct)+'</span></span></span>'+
+      '<span class="student-row-chev" aria-hidden="true">›</span>'+
+      '</button></li>';
+  }
+  var belowSubjects=stats.atRiskSubjects.filter(function(g){
+    return g.below;
+  });
+  var warningSubjects=stats.atRiskSubjects.filter(function(g){
+    return !g.below;
+  });
+  var insightsHTML='';
+  if(data.held){
+    insightsHTML='<h4 class="student-stats-section">Insights</h4>'+
+      '<ul class="list student-stats-group">'+
+      insightRow('Present streak',
+        plural(stats.streak,'lecture'),
+        stats.streak?'':'is-none')+
+      insightRow('Last absent',
+        stats.lastAbsent
+          ? fmtDayMonth(stats.lastAbsent.lecture.date)+' · '+
+            lectureNameText(stats.lastAbsent.lecture)
+          : 'None',
+        stats.lastAbsent?'':'is-none',true)+
+      insightRiskRow('Below '+rules.eligibility+'%',
+        belowSubjects,'is-red','below')+
+      insightRiskRow('Warning '+rules.eligibility+'–'+
+        rules.warning+'%',warningSubjects,'is-amber','warning')+
+      '</ul>';
+  }
+  var recent=stats.heldRows.slice(0,3);
+  var recentRows=recent.length
+    ? recent.map(studentLectureRowHTML).join('')+
+      (stats.heldRows.length>3
+        ? '<li class="list-item" style="padding:0"><button class="student-view-all" id="studentViewAllBtn" type="button"><span class="grow">View all lectures</span><span class="student-row-chev" aria-hidden="true">›</span></button></li>'
+        : '')
+    :'<li class="list-item empty-row">No lectures recorded yet.</li>';
+  body.innerHTML=
+    '<div class="student-stats-hero"><h3 class="student-stats-name">'+esc(student.name)+'</h3>'+
+    '<p class="student-stats-subtitle"><span class="roll-nowrap">'+
+    esc(student.roll)+'</span> · '+
+    esc(studentStatusText(student))+
+    (isReadOnly()&&selectedSemester()
+      ?' · '+esc(selectedSemester().name)+' · Archived · Read-only':'')+
+    '</p></div>'+
+    heroHTML+
+    '<h4 class="student-stats-section">Subjects</h4>'+
+    subjectsHTML+
+    forecastHTML+
+    '<h4 class="student-stats-section">Trend</h4>'+
+    '<div class="stats-graph-card">'+trendHTML+'</div>'+
+    insightsHTML+
+    '<h4 class="student-stats-section">Recent lectures</h4>'+
+    '<ul class="list student-stats-group">'+recentRows+'</ul>'+
+    '<button class="student-stats-export" type="button" '+
+    'data-view-attendance-student="'+esc(student.id)+'">'+
+    '<span class="grow">View attendance</span><span class="student-row-chev" aria-hidden="true">›</span></button>'+
+    '<button class="student-stats-export" id="studentStatsExportBtn" type="button" data-export-mode="student">'+
+    '<span class="grow">Export this student</span><span class="student-row-chev" aria-hidden="true">›</span></button>';
+  wireStudentLectureRows(body);
+  var exportBtn=$('studentStatsExportBtn');
+  if(exportBtn) exportBtn.addEventListener('click',function(){
+    openStudentExportShortcut(student,exportBtn);
+  });
+  wireForecastCalendarRows(body);
+  body.querySelectorAll('[data-forecast-scope]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      if(btn.dataset.forecastScope===studentForecastScope) return;
+      studentForecastScope=btn.dataset.forecastScope;
+      var y=body.scrollTop;
+      renderStudentStats();
+      body.scrollTop=y;
+      var next=body.querySelector(
+        '[data-forecast-scope="'+studentForecastScope+'"]');
+      if(next){
+        try{ next.focus({preventScroll:true}); }
+        catch(e){ next.focus(); }
+      }
+    });
+  });
+  body.querySelectorAll('[data-forecast-timetable]')
+    .forEach(function(btn){
+      btn.addEventListener('click',function(){
+        if(isReadOnly()){ toast('Archived semester — read only'); return; }
+        var sub=subjectById(btn.dataset.forecastTimetable);
+        if(sub) subjectFormModal(sub,{focusSlots:true,
+          onDone:function(){ renderStudentStats(); }});
+      });
+    });
+  var viewAll=$('studentViewAllBtn');
+  if(viewAll) viewAll.addEventListener('click',function(){
+    openPopup('student-lectures',viewAll);
+  });
+  var trendPicker=$('trendSubjectPicker');
+  if(trendPicker) trendPicker.addEventListener('click',function(){
+    openTrendSubjectPicker(trendSubjects,trendSubject.id,body);
+  });
+  body.querySelectorAll('[data-insight-warnings]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      if(typeof warningsFilter!=='undefined')
+        warningsFilter=btn.dataset.insightWarnings;
+      openPopup('warnings',btn);
+    });
+  });
+  syncStatsCollapse($('popup-student-stats'));
+}
+/* Trend subject picker: one grouped list, full one-name subjects
+   wrapping, worst first, % right, bare check on the selected row.
+   No chips/bricks, no horizontal scroll. Scroll behind the sheet
+   is preserved exactly on close and on selection. */
+function openTrendSubjectPicker(subjects,selectedId,body){
+  var check='<svg width="20" height="20" viewBox="0 0 24 24" '+
+    'fill="none" stroke="currentColor" stroke-width="2.6" '+
+    'stroke-linecap="round" stroke-linejoin="round" '+
+    'aria-hidden="true" focusable="false">'+
+    '<path d="m4.5 12.5 5 5 10-11"/></svg>';
+  openModal('<h2 id="modalTitle">Subject</h2>'+
+    '<div class="trend-pick-list" role="radiogroup" '+
+    'aria-label="Trend subject">'+
+    subjects.map(function(g){
+      var on=g.id===selectedId;
+      return '<button class="trend-pick-row" type="button" '+
+        'role="radio" aria-checked="'+on+'" '+
+        'data-trend-pick="'+esc(g.id)+'" aria-label="Trend for '+
+        esc(g.name)+(g.held?', '+pctText(g.pct)
+          :', no lectures yet')+'">'+
+        '<span class="trend-pick-name">'+esc(g.name)+'</span>'+
+        '<span class="trend-pick-pct '+
+        studentPctClass(g.present,g.held)+'">'+
+        (g.held?pctText(g.pct):'No lectures yet')+'</span>'+
+        '<span class="trend-pick-check" aria-hidden="true">'+
+        check+'</span></button>';
+    }).join('')+'</div>'+
+    '<div class="sheet-cancel"><button class="btn" type="button" '+
+    'id="trendPickClose">Cancel</button></div>');
+  $('trendPickClose').onclick=closeModal;
+  document.querySelectorAll('[data-trend-pick]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var id=btn.dataset.trendPick;
+      var y=body?body.scrollTop:0;
+      closeModal();
+      if(id===studentTrendSubjectId) return;
+      studentTrendSubjectId=id;
+      renderStudentStats();
+      if(body) body.scrollTop=y;
+      var picker=$('trendSubjectPicker');
+      if(picker){
+        try{ picker.focus({preventScroll:true}); }
+        catch(e){ picker.focus(); }
+      }
+    });
+  });
+}
+function renderStudentLectures(){
+  var body=$('studentLecturesBody'); if(!body) return;
+  var student=currentStudentStatsId?studentById(currentStudentStatsId):null;
+  var backLabel=$('studentLecturesBackLabel');
+  if(!student||student.semesterId!==state.selectedSemesterId){
+    if(backLabel) backLabel.textContent='Student';
+    body.innerHTML='<div class="student-stats-hero"><h3 class="student-stats-name">All lectures</h3></div>'+
+      '<ul class="list student-stats-group"><li class="list-item empty-row">This student is not in the selected semester.</li></ul>';
+    syncStatsCollapse($('popup-student-lectures'));
+    return;
+  }
+  if(backLabel) backLabel.textContent=student.name;
+  var rows=studentStatsData(student).heldRows;
+  var html='<div class="student-stats-hero"><h3 class="student-stats-name">All lectures</h3>'+
+    '<p class="student-stats-subtitle">'+esc(student.name)+
+    ' · <span class="roll-nowrap">'+esc(student.roll)+'</span></p></div>';
+  if(!rows.length){
+    html+='<ul class="list student-stats-group"><li class="list-item empty-row">No lectures recorded yet.</li></ul>';
+  }else{
+    var month='', open=false;
+    rows.forEach(function(row){
+      var key=(row.lecture.date||'').slice(0,7);
+      if(key!==month){
+        if(open) html+='</ul>';
+        month=key; open=true;
+        var p=key.split('-');
+        var label=new Date(+p[0],+p[1]-1,1).toLocaleDateString(undefined,
+          {month:'long',year:'numeric'});
+        html+='<h4 class="student-lectures-month">'+esc(label)+'</h4>'+
+          '<ul class="list student-stats-group">';
+      }
+      html+=studentLectureRowHTML(row);
+    });
+    if(open) html+='</ul>';
+  }
+  body.innerHTML=html;
+  wireStudentLectureRows(body);
+  syncStatsCollapse($('popup-student-lectures'));
+}
+function openStudentStats(id,opener){
+  var student=studentById(id);
+  if(!student||student.semesterId!==state.selectedSemesterId) return;
+  if(currentStudentStatsId!==id){
+    studentTrendSubjectId=null; studentForecastScope=null;
+  }
+  currentStudentStatsId=id;
+  openPopup('student-stats',opener);
+  if(typeof persistUiState==='function') persistUiState();
+}
+function openStudentExportShortcut(student,opener){
+  if(!student) return;
+  /* Same Export hub, same period/subject/download flow — only the
+     segment and student are preselected. Batch mode is turned off
+     so the single-student sheet is the one that opens. */
+  batchMode=false;
+  var search=$('studentAttSearch');
+  if(search) search.value='';
+  var sel=$('studentAttSelect');
+  if(sel) sel.value=student.id;
+  if(typeof setStudentPreset==='function') setStudentPreset('semester');
+  openPopup('export',opener);
+}
+function openStudentStatsActions(){
+  var student=currentStudentStatsId?studentById(currentStudentStatsId):null;
+  if(!student) return;
+  haptic('tick');
+  var ro=isReadOnly();
+  openModal('<h2 id="modalTitle">'+esc(student.name)+'</h2>'+
+    (ro?'<p class="muted small" style="margin-bottom:12px"><strong>Archived · Read-only.</strong> Editing is off in this semester — stats and export still work. Return to the current semester to edit.</p>':'')+
+    '<div class="sheet-actions">'+
+    (ro?'':'<button class="btn" type="button" id="studentStatsEditBtn">'+icon('edit')+' Edit student</button>'+
+    '<button class="btn" type="button" id="studentStatsStatusBtn">'+icon('status')+' Status &amp; medical leave</button>')+
+    '<button class="btn" type="button" id="studentStatsHelpBtn">'+icon('help')+' Help</button>'+
+    '</div><div class="sheet-cancel"><button class="btn" type="button" id="studentStatsActionsCancel">Cancel</button></div>');
+  $('studentStatsActionsCancel').onclick=closeModal;
+  if(!ro){
+    $('studentStatsEditBtn').onclick=function(){
+      closeModal(); studentFormModal(studentById(student.id));
+    };
+    $('studentStatsStatusBtn').onclick=function(){
+      closeModal(); studentStatusModal(studentById(student.id));
+    };
+  }
+  $('studentStatsHelpBtn').onclick=function(){
+    closeModal(); openHelp($('studentStatsMoreBtn'));
+  };
+}
+$('studentStatsMoreBtn').addEventListener('click',openStudentStatsActions);
+['popup-student-stats','popup-student-lectures'].forEach(function(id){
+  var popup=$(id), body=popup?popup.querySelector('.popup-body'):null;
+  if(body) body.addEventListener('scroll',function(){
+    syncStatsCollapse(popup);
+  },{passive:true});
+});
+$('view-students').addEventListener('click',function(e){
+  if(studentSelectMode||e.shiftKey) return;
+  /* Row tap opens stats; in selection mode row taps toggle instead. */
+  if(e.target.closest&&e.target.closest('button,input,select,textarea,a')) return;
+  var row=e.target.closest?e.target.closest('[data-student-row]'):null;
+  if(row) openStudentStats(row.dataset.studentRow,row);
+});
+$('view-students').addEventListener('keydown',function(e){
+  if(studentSelectMode) return;
+  if(e.key!=='Enter'&&e.key!==' ') return;
+  var row=e.target.closest?e.target.closest('[data-student-row]'):null;
+  if(!row||e.target!==row) return;
+  e.preventDefault();
+  openStudentStats(row.dataset.studentRow,row);
+});
+
+function renderStudents(){
+  renderRollPrefix();
+  var semester=semesterStudents();
+  var q=$('studentSearch').value.trim();
+  var list=shownStudents();
+  if(currentStudentStatsId&&
+     !semester.some(function(s){ return s.id===currentStudentStatsId; })&&
+     openPopupName!=='student-stats'&&openPopupName!=='student-lectures')
+    currentStudentStatsId=null;
+  var activeCount=semester.filter(function(s){
+    return s.status==='active';
+  }).length;
+  $('studentCount').textContent=!semester.length||studentSelectMode?''
+    :q?list.length+' result'+(list.length===1?'':'s')+' for \u201c'+q+'\u201d'
+    :activeCount+' active student'+(activeCount===1?'':'s')+
+      (isReadOnly()&&selectedSemester()
+        ?' in '+selectedSemester().name:'');
+  var rollCounts={};
+  semester.forEach(function(s){ var k=rollKey(s.roll); rollCounts[k]=(rollCounts[k]||0)+1; });
+  var dupStudents=semester.filter(function(s){ return rollCounts[rollKey(s.roll)]>1; });
+  $('duplicateRollWarning').innerHTML=dupStudents.length
+    ? '<div class="notice warn" role="alert"><strong>Duplicate roll numbers in this semester:</strong> '+
+      dupStudents.map(function(s){ return esc(s.name)+' ('+esc(s.roll)+')'; }).join(', ')+
+      '. Edit one to fix.</div>'
+    : '';
+  syncHeaderAdd();
+  /* One hint above the list, never per row; selection mode and an
+     empty roster need no direction. */
+  /* One list, roll order. Browsing: active only (medical leave
+     included). Searching: every status, subtitle tells them apart.
+     No match is one grouped row, never a bare blank. */
+  $('studentList').innerHTML=list.length
+    ? list.map(function(s){
+        return studentDirectoryRowHTML(s,rollCounts);
+      }).join('')
+    : (semester.length
+        ? '<li class="list-item empty-row">'+
+          (q?'No students match \u201c'+esc(q)+'\u201d.'
+            :'No active students \u2014 search by name or roll to find left / inactive students.')+
+          '</li>'
+        : '');
+  $('studentsEmpty').hidden=semester.length>0||studentSelectMode;
+  var studentsEmptyBtn=$('studentsEmpty').querySelector('[data-action="add-students"]');
+  if(studentsEmptyBtn) studentsEmptyBtn.hidden=isReadOnly();
+  if(studentSelectMode){
+    document.querySelectorAll('#view-students [data-select-row]')
+      .forEach(function(row){
+        row.addEventListener('click',function(){
+          toggleStudentSelected(row.dataset.selectRow);
+        });
+      });
+    document.querySelectorAll('#view-students [data-select-student]')
+      .forEach(function(b){
+        b.addEventListener('click',function(e){
+          e.stopPropagation();
+          toggleStudentSelected(b.dataset.selectStudent);
+        });
+      });
+  }
+  paintStudentSelect();
+}
+$('studentSearch').addEventListener('input',debouncedRender(function(){
+  renderStudents(); topMainList();
+}));
+
+/* ---------- SUBJECTS ---------- */
+/* Compact slot range: one meridiem when start/end share it —
+   "9:00–10:00 AM", never "9:00 AM–10:00" wrapping AM alone. */
+function slotRangeLabel(start,end){
+  if(!end) return fmtTime(start);
+  var s=fmtTime(start), e=fmtTime(end);
+  if(s.slice(-2)===e.slice(-2)) s=s.slice(0,-3);
+  return s+'–'+e;
+}
+function slotChipLabel(t){
+  var DAY_SHORT=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  return DAY_SHORT[t.day]+' '+slotRangeLabel(t.start,t.end);
+}
+/* The numbers the Subjects row and stats sheet show. Lectures =
+   held (cancelled counted separately, never in the class %);
+   class % is aggregate Present ÷ held across students, the same
+   maths as the Today ring; at-risk is the Warnings rule
+   (at/below the warning % in this subject, minimum held met). */
+function subjectStatsData(subject,atRiskCount){
+  var lectures=state.lectures.filter(function(l){
+    return l.subjectId===subject.id;
+  }).slice().sort(function(a,b){
+    return (a.date+(a.time||'')).localeCompare(b.date+(b.time||''));
+  });
+  var heldList=lectures.filter(function(l){
+    return l.status!=='cancelled'&&l.date<=todayISO(); });
+  var pct=null;
+  if(typeof attendanceSummary==='function'&&heldList.length){
+    var present=0,held=0;
+    attendanceSummary(lectures,{from:'',to:''}).forEach(function(r){
+      present+=r.present; held+=r.held;
+    });
+    if(held>0) pct=present/held;
+  }
+  if(atRiskCount==null){
+    atRiskCount=0;
+    if(typeof warningRows==='function')
+      warningRows().warn.forEach(function(row){
+        if(row.subjects.some(function(g){return g.id===subject.id;}))
+          atRiskCount++;
+      });
+  }
+  return {lectures:lectures,held:heldList.length,
+    cancelled:lectures.filter(function(l){
+      return l.status==='cancelled'; }).length,pct:pct,
+    atRisk:atRiskCount,
+    last:heldList.length?heldList[heldList.length-1]:null};
+}
+function subjectSlotsHTML(subject){
+  var slots=state.timetable.filter(function(t){return t.subjectId===subject.id;})
+    .sort(function(a,b){return DAY_ORDER.indexOf(a.day)-DAY_ORDER.indexOf(b.day)||(a.start||'').localeCompare(b.start||'');});
+  return '<div class="field"><label>Time slots</label>'+
+    '<div class="slot-rows">'+
+    slots.map(function(t){
+      var clash=timetableConflicts(t,t.id).length>0||slotHasInvalidEnd(t);
+      return '<div class="slot-row">'+
+        '<button class="slot-row-main" type="button" data-sub-slot="'+t.id+
+        '" aria-label="Edit '+esc(subjectNameText(subject))+' slot '+esc(slotChipLabel(t))+
+        (clash?'. Clash':'' )+'">'+
+        '<span class="slot-day">'+TT_DAY_SHORT[t.day]+'</span>'+
+        '<span class="slot-range">'+esc(slotRangeLabel(t.start,t.end))+'</span>'+
+        (clash?'<span class="slot-clash">Clash</span>':'')+
+        '<span class="subject-chev" aria-hidden="true">›</span></button>'+
+        '<button class="btn small-btn danger icon-only" type="button" '+
+        'data-sub-delete-slot="'+t.id+'" aria-label="Delete '+
+        esc(slotChipLabel(t))+' slot">'+icon('trash',18)+'</button></div>';
+    }).join('')+
+    '<button class="slot-add-row" type="button" data-sub-add-slot="'+
+    subject.id+'">'+icon('plus',18)+'<span>Add time slot</span></button>'+
+    '</div></div>';
+}
+
+/* Pending slots for a subject that does not exist yet (new
+   subject setup): day/start/end rows edited in place,
+   saved atomically with the subject. End defaults start+1h. */
+function pendingSlotRowHTML(slot,prefix){
+  return '<div class="pending-slot"><div class="grid2">'+
+    '<div class="field"><label>Day</label>'+
+    pf(prefix+'Day','select',String(slot.day),{label:'Day',
+      options:DAY_ORDER.map(function(d){
+        return '<option value="'+d+'"'+
+          (slot.day===d?' selected':'')+'>'+DAY_NAMES[d]+'</option>';
+      }).join('')})+'</div>'+
+    '<div class="field"><label>Start</label>'+
+    pf(prefix+'Start','time',slot.start,{label:'Start time'})+
+    '</div></div>'+
+    '<div class="grid2" style="align-items:end">'+
+    '<div class="field"><label>End</label>'+
+    pf(prefix+'End','time',slot.end,{label:'End time'})+'</div>'+
+    '<button class="slot-remove-row" type="button" '+
+    'data-pending-slot-delete="'+prefix+'">Remove time slot</button></div></div>';
+}
+function readPendingSlot(prefix){
+  var dayEl=$(prefix+'Day'),startEl=$(prefix+'Start'),
+      endEl=$(prefix+'End');
+  if(!dayEl||!startEl) return null;
+  return {day:+dayEl.value,start:startEl.value,
+    end:endEl?endEl.value:''};
+}
+function pendingSlotError(slots){
+  for(var i=0;i<slots.length;i++){
+    var sl=slots[i];
+    if(!sl.start) return 'Choose a start time for every slot.';
+    if(sl.end&&timeToMinutes(sl.end)<=timeToMinutes(sl.start))
+      return 'End must be after start.';
+  }
+  return '';
+}
+function subjectFormModal(subject,opts){
+  opts=opts||{};
+  if(recoveryLocked('changed')) return;
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var isNew=!subject;
+  /* An unsaved Add-subject draft survives process death (the modal
+     itself is never restored; reopening Add subject refills it). */
+  var draft=opts.preset||
+    (!isNew?formDrafts['subject:'+subject.id]:null)||
+    ((isNew&&typeof subjectDraft!=='undefined'&&subjectDraft)
+    ?subjectDraft:{name:'',instructor:''});
+  var hasDraft=!!(opts.preset||
+    (!isNew&&formDrafts['subject:'+subject.id]));
+  /* One name, exactly as typed — PF or Programming Fundamentals.
+     It is shown in full everywhere; there is no second form. */
+  var formName=subject&&!hasDraft?subject.name:(draft.name||'');
+  openModal('<h2 id="modalTitle">'+(isNew?'Add subject':'Edit subject')+'</h2>'+
+    '<div class="field"><label for="subName">Name</label><input type="text" id="subName" value="'+esc(formName)+'" placeholder="e.g. Programming Fundamentals" autocomplete="off"></div>'+
+    '<div class="field"><label for="subInstructor">Instructor</label>'+
+    '<input type="text" id="subInstructor" value="'+esc(subject&&!hasDraft?subject.instructor:(draft.instructor||''))+'" placeholder="" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="teacherSuggestions">'+
+    '<div class="teacher-suggestions" id="teacherSuggestions" role="listbox" aria-label="Teacher suggestions" hidden></div>'+
+    '</div>'+
+    (subject?subjectSlotsHTML(subject)
+      :'<div class="field"><label>Time slots</label>'+
+       '<div id="pendingSlots">'+
+       ((draft.pendingSlots||[]).map(function(sl,j){
+          return pendingSlotRowHTML(sl,'ps'+j);
+        }).join(''))+
+       '<button class="slot-add-row" type="button" '+
+       'id="pendingAddSlot">'+icon('plus',18)+
+       '<span>Add time slot</span></button></div></div>')+
+    '<p class="small" id="subError" role="alert" style="color:var(--absent);min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="subCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="subSave">'+(isNew?'Add subject':'Save changes')+'</button></div>',
+    opts.focusSlots?{noFocus:true}:null);
+  function capturePreset(){
+    var preset={name:$('subName').value,
+      instructor:$('subInstructor').value};
+    if(isNew){
+      var slots=[];
+      document.querySelectorAll('[data-pending-slot-delete]')
+        .forEach(function(b){
+          var sl=readPendingSlot(b.dataset.pendingSlotDelete);
+          if(sl) slots.push(sl);
+        });
+      preset.pendingSlots=slots;
+      if(typeof subjectDraft!=='undefined'&&subjectDraft){
+        subjectDraft.name=preset.name;
+        subjectDraft.instructor=preset.instructor;
+        subjectDraft.pendingSlots=slots;
+      }
+    }
+    return preset;
+  }
+  if(!isNew) guardModalForm('subject:'+subject.id,capturePreset,
+    {name:subject.name,instructor:subject.instructor},opts.onDone);
+  else if(opts.onDone) setModalReturn(opts.onDone);
+  function reopen(focusSlots){
+    subjectFormModal(subjectById(subject.id),
+      {preset:capturePreset(),focusSlots:focusSlots,onDone:opts.onDone});
+  }
+  $('subCancel').onclick=function(){
+    closeModal(); if(opts.onDone) opts.onDone();
+  };
+  if(isNew){
+    var addPending=$('pendingAddSlot');
+    if(addPending) addPending.onclick=function(){
+      var preset=capturePreset();
+      var d=defaultSlotTimes(DAY_ORDER[0],null);
+      preset.pendingSlots=(preset.pendingSlots||[]).concat([
+        {day:DAY_ORDER[0],start:d.start,end:d.end}]);
+      subjectFormModal(null,{preset:preset,focusSlots:true,
+        onDone:opts.onDone});
+    };
+    document.querySelectorAll('[data-pending-slot-delete]')
+      .forEach(function(b){ b.onclick=function(){
+        var preset=capturePreset();
+        var idx=parseInt(
+          b.dataset.pendingSlotDelete.replace('ps',''),10);
+        preset.pendingSlots.splice(idx,1);
+        subjectFormModal(null,{preset:preset,focusSlots:true,
+          onDone:opts.onDone});
+      };});
+    ['subName','subInstructor'].forEach(function(id){
+      $(id).addEventListener('input',function(){
+        if(typeof subjectDraft!=='undefined'&&subjectDraft){
+          subjectDraft.name=$('subName').value;
+          subjectDraft.instructor=$('subInstructor').value;
+        }
+      });
+    });
+  }
+  document.querySelectorAll('[data-sub-slot]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var preset=capturePreset();
+      timetableFormModal(timetableEntryById(b.dataset.subSlot),null,{
+        onDone:function(){
+          subjectFormModal(subjectById(subject.id),
+            {preset:preset,focusSlots:true,onDone:opts.onDone});
+        }});
+    });
+  });
+  document.querySelectorAll('[data-sub-add-slot]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var preset=capturePreset();
+      timetableFormModal(null,b.dataset.subAddSlot,{
+        onDone:function(){
+          subjectFormModal(subjectById(subject.id),
+            {preset:preset,focusSlots:true,onDone:opts.onDone});
+        }});
+    });
+  });
+  document.querySelectorAll('[data-sub-delete-slot]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var entry=timetableEntryById(b.dataset.subDeleteSlot);
+      if(!entry) return;
+      var preset=capturePreset();
+      confirmModal({title:'Delete this slot?',danger:true,ok:'Delete slot',
+        body:'<strong>'+esc(subjectNameText(subject))+'</strong> · '+esc(slotChipLabel(entry))+
+          '<br>Leaves the schedule. Attendance records stay.',
+        onCancel:function(){
+          subjectFormModal(subjectById(subject.id),
+            {preset:preset,focusSlots:true,onDone:opts.onDone});
+        },
+        onOk:function(){
+          if(recoveryLocked('deleted')) return;
+          var stateSnap=snapshotStateJson();
+          state.timetable=state.timetable.filter(function(x){return x.id!==entry.id;});
+          state.skipped=state.skipped.filter(function(x){return x.timetableId!==entry.id;});
+          var ok=commitOrRollback(stateSnap);
+          renderAll();
+          toast(ok===false?'Slot not deleted':'Slot deleted');
+          subjectFormModal(subjectById(subject.id),
+            {preset:preset,focusSlots:true,onDone:opts.onDone});
+        }});
+    });
+  });
+  if(opts.focusSlots){
+    var slotBox=$('modalBox').querySelector('.slot-rows');
+    if(slotBox) setTimeout(function(){
+      var box=$('modalBox');
+      if(box) box.scrollTop=Math.max(0,box.scrollTop+
+        slotBox.getBoundingClientRect().top-
+        box.getBoundingClientRect().top-80);
+    },60);
+  }
+  /* Teacher directory autocomplete: substring suggestions as he
+     types (recent/frequent first), tap fills the field. */
+  var instrInput=$('subInstructor'),suggBox=$('teacherSuggestions');
+  function renderTeacherSuggestions(){
+    var list=teacherSuggestions(instrInput.value,6);
+    if(!list.length){
+      suggBox.hidden=true; suggBox.innerHTML='';
+      instrInput.setAttribute('aria-expanded','false');
+      return;
+    }
+    suggBox.innerHTML=list.map(function(t){
+      return '<button class="teacher-suggestion" type="button" role="option" data-teacher="'+esc(t.name)+'">'+
+        esc(t.name)+
+        (t.uses>1?'<span class="ts-meta">taught '+t.uses+' subjects</span>':'')+
+        '</button>';
+    }).join('');
+    suggBox.hidden=false;
+    instrInput.setAttribute('aria-expanded','true');
+    suggBox.querySelectorAll('[data-teacher]').forEach(function(b){
+      b.addEventListener('click',function(){
+        instrInput.value=b.dataset.teacher;
+        suggBox.hidden=true; suggBox.innerHTML='';
+        instrInput.setAttribute('aria-expanded','false');
+        instrInput.focus();
+      });
+    });
+  }
+  instrInput.addEventListener('input',renderTeacherSuggestions);
+  instrInput.addEventListener('focus',renderTeacherSuggestions);
+  instrInput.addEventListener('keydown',function(e){
+    if(e.key==='Escape'&&!suggBox.hidden){
+      suggBox.hidden=true;
+      instrInput.setAttribute('aria-expanded','false');
+      e.stopPropagation();
+    }
+  });
+  var dupNameWarned=false;
+  ['subName','subInstructor'].forEach(function(id){
+    $(id).addEventListener('input',function(){ dupNameWarned=false; });
+  });
+  $('subSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var rawSubName=$('subName').value,
+        rawInstructor=$('subInstructor').value;
+    var name=(subject&&rawSubName===subject.name)
+      ?subject.name:cleanText(rawSubName,200);
+    var instructor=(subject&&rawInstructor===subject.instructor)?subject.instructor:cleanName(rawInstructor);
+    if(!name){ $('subError').textContent='Name is needed.'; return; }
+    if(!(subject&&rawSubName===subject.name)){
+      var subNameErr=nameLengthError(rawSubName,
+        SUBJECT_NAME_LIMIT,'Subject name');
+      if(subNameErr){ $('subError').textContent=subNameErr; return; }
+    }
+    if(!(subject&&rawInstructor===subject.instructor)){
+      var instrErr=nameLengthError(rawInstructor,NAME_LIMIT,
+        'Instructor name');
+      if(instrErr){ $('subError').textContent=instrErr; return; }
+    }
+    if(!instructor){ $('subError').textContent='Instructor is needed.'; return; }
+    var dup=semesterSubjects().find(function(s){
+      return !s.archived && (!subject||s.id!==subject.id) && norm(s.name)===norm(name) && norm(s.instructor)===norm(instructor);
+    });
+    if(dup){ $('subError').textContent='This subject with this instructor already exists.'; return; }
+    /* Exact same name, different instructor: warn once, then allow
+       (two sections can share a subject name). AICT and AICTL are
+       different names and never warn. */
+    var dupName=semesterSubjects().find(function(s){
+      return !s.archived && (!subject||s.id!==subject.id) &&
+        norm(s.name)===norm(name);
+    });
+    if(dupName&&!dupNameWarned){
+      dupNameWarned=true;
+      $('subError').textContent='Another subject already uses this name ('+
+        dupName.instructor+'). Tap '+
+        (isNew?'Add subject':'Save changes')+' again to keep both.';
+      return;
+    }
+    var pendingSlots=isNew?capturePreset().pendingSlots||[]:[];
+    var slotErr=pendingSlotError(pendingSlots);
+    if(slotErr){ $('subError').textContent=slotErr; return; }
+    var instructorChanged=!subject||teacherKey(subject.instructor)!==teacherKey(instructor);
+    var stateSnap=snapshotStateJson();
+    learnTeacher(instructor,instructorChanged);
+    if(isNew){
+      var newSub={id:uid(),semesterId:state.selectedSemesterId,
+        name:name,instructor:instructor,archived:false};
+      state.subjects.push(newSub);
+      pendingSlots.forEach(function(sl){
+        state.timetable.push({id:uid(),
+          semesterId:state.selectedSemesterId,
+          subjectId:newSub.id,subjectName:name,day:sl.day,
+          start:sl.start,end:sl.end||''});
+      });
+    }else{
+      subject.name=name; delete subject.fullName;
+      subject.instructor=instructor;
+      /* Renames propagate to this subject's snapshots so Today,
+         Past and Excel never show two names for one subject. */
+      state.lectures.forEach(function(l){
+        if(l.subjectId===subject.id){
+          l.subjectName=name; delete l.subjectFullName;
+        }
+      });
+      state.timetable.forEach(function(t){
+        if(t.subjectId===subject.id) t.subjectName=name;
+      });
+    }
+    if(commitOrRollback(stateSnap)===false){
+      $('subError').textContent='Saving could not be completed — nothing was changed. See the warning at the top, then try again.';
+      return;
+    }
+    if(isNew&&typeof subjectDraft!=='undefined'){
+      subjectDraft.name=''; subjectDraft.instructor='';
+      subjectDraft.pendingSlots=[];
+    }
+    closeModal(); renderAll();
+    /* result row is visible: no redundant toast */
+    if(opts.onDone) opts.onDone();
+  };
+}
+$('addSubjectBtn').addEventListener('click',function(){ haptic('tick'); subjectFormModal(null); });
+/* Subjects | Lectures segment + By day | By subject view.
+   Switching any of segment/view/weekday is a new list: it lands
+   at the top, while search stays exactly as typed. Main-tab
+   entry resets segment + weekday; explicit Lectures entry
+   resets weekday to today. Detail Back and process restore
+   preserve the exact Lectures origin; search/view survive. */
+function syncSubjectsSegment(){
+  var tt=subjectsSegment==='timetable';
+  document.querySelectorAll('[data-subjects-segment]')
+    .forEach(function(b){
+      b.setAttribute('aria-pressed',
+        String(b.dataset.subjectsSegment===subjectsSegment));
+    });
+  var viewBtn=$('timetableViewBtn');
+  if(viewBtn){
+    viewBtn.hidden=!tt;
+    var viewLabel=timetableView==='subject'
+      ?'By subject':'By day';
+    var lbl=$('timetableViewLabel');
+    if(lbl) lbl.textContent=viewLabel;
+    viewBtn.setAttribute('aria-label',
+      'Lectures view: '+viewLabel);
+  }
+  var sp=$('subjectsPane'), tp=$('timetablePane');
+  if(sp) sp.hidden=tt;
+  if(tp) tp.hidden=!tt;
+  var days=$('timetableDays');
+  if(days) days.hidden=timetableView!=='day';
+  var search=$('subjectSearch');
+  if(search){
+    search.placeholder=tt?'Search lectures'
+      :'Search subjects';
+    search.setAttribute('aria-label',search.placeholder);
+  }
+}
+function setSubjectsSegment(segment,opts){
+  opts=opts||{};
+  var next=segment==='timetable'?'timetable':'subjects';
+  var changed=next!==subjectsSegment;
+  /* Explicit Lectures entry always starts on today — a weekday
+     picked in an earlier visit never greets the CR. Detail
+     Back does not come through here, so its exact weekday
+     survives; neither does process restore. */
+  if(next==='timetable'&&!opts.keepWeekday)
+    timetableDay=new Date().getDay();
+  subjectsSegment=next;
+  syncSubjectsSegment();
+  renderSubjects();
+  if(typeof renderTimetable==='function') renderTimetable();
+  if((changed||next==='timetable')&&!opts.keepScroll)
+    topMainList();
+  if(typeof persistUiState==='function') persistUiState();
+}
+function setTimetableView(view){
+  var next=view==='subject'?'subject':'day';
+  var changed=next!==timetableView;
+  timetableView=next;
+  syncSubjectsSegment();
+  if(typeof renderTimetable==='function') renderTimetable();
+  if(changed) topMainList();
+  if(typeof persistUiState==='function') persistUiState();
+}
+function setTimetableDay(day){
+  day=+day;
+  if(!(day>=0&&day<=6)) return;
+  var changed=day!==timetableDay;
+  timetableDay=day;
+  if(typeof renderTimetable==='function') renderTimetable();
+  if(changed) topMainList();
+  if(typeof persistUiState==='function') persistUiState();
+}
+/* Canonical Timetable destination (More search, deep links):
+   Subjects tab, Lectures segment on today, remembered view/
+   search. From More search, Back returns to the exact query,
+   results and scroll; a deliberate tab switch ends that origin. */
+function openSubjectsPage(opener,opts){
+  if(typeof updateIsBlocked==='function'&&updateIsBlocked()){
+    if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+    return;
+  }
+  opts=opts||{};
+  subjectsSegment=opts.segment==='timetable'?'timetable':'subjects';
+  timetableDay=new Date().getDay();
+  if(openPopupName==='subjects'){
+    syncSubjectsSegment(); renderSubjects();
+    if(typeof renderTimetable==='function') renderTimetable();
+    topMainList();
+  }else{
+    openPopup('subjects',opener||null,opts.restore?{restore:true}:null);
+  }
+  if(typeof persistUiState==='function') persistUiState();
+}
+function openTimetableView(opener,opts){
+  openSubjectsPage(opener,{segment:'timetable'});
+}
+function returnFromTimetableOrigin(){ return false; }
+document.querySelectorAll('[data-subjects-segment]')
+  .forEach(function(b){
+    b.addEventListener('click',function(){
+      setSubjectsSegment(b.dataset.subjectsSegment);
+    });
+  });
+/* ---------- Subjects | Lectures segment swipe ----------
+   Swipe left = Lectures, swipe right = Subjects, anywhere in the
+   Subjects popup (segment, rows, header, empty space) — same
+   mechanics as Export/Add-students segment swipe. Main-tab swipe
+   stays suspended while this popup is open; this handler only
+   flips the segment and never touches history/Android back.
+   Edge starts are excluded so the system back gesture keeps the
+   screen edges; a focused search field keeps caret drags, and
+   vertical movement stays native popup scrolling. */
+(function(){
+  var popup=$('popup-subjects');
+  if(!popup) return;
+  var reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  var COMMIT_PX=18,FLICK_PX=12,FLICK_VELOCITY=0.15,EDGE_PX=24;
+  var start=null,suppressClickUntil=0;
+  function pane(){ return $(subjectsSegment==='timetable'
+    ?'timetablePane':'subjectsPane'); }
+  function eligible(t,x){
+    if(!t||!t.closest) return false;
+    if(x<EDGE_PX||x>window.innerWidth-EDGE_PX) return false;
+    if($('modalBackdrop').classList.contains('open')) return false;
+    var field=t.closest('input,textarea,[contenteditable="true"]');
+    if(field&&document.activeElement===field) return false;
+    var el=t.closest('.table-scroll,.preview,.sheet-scroll');
+    if(el&&(el.classList.contains('sheet-scroll')||el.scrollWidth>el.clientWidth+4)) return false;
+    return true;
+  }
+  function clearPane(el){
+    if(!el) return;
+    el.style.transition=''; el.style.transform=''; el.style.animation='';
+  }
+  function springBack(s){
+    var el=s.paneEl; if(!el) return;
+    if(reducedMotion.matches){ clearPane(el); return; }
+    el.style.transition='transform 240ms cubic-bezier(.32,.72,0,1)';
+    el.style.transform='translate3d(0,0,0)';
+    setTimeout(function(){
+      if(start&&start.paneEl===el) return;
+      clearPane(el);
+    },280);
+  }
+  function cancelStart(){
+    if(!start) return;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    if(Math.max(Math.abs(s.dx),Math.abs(s.dy))>=10)
+      suppressClickUntil=Date.now()+300;
+    springBack(s);
+  }
+  function touchById(list,id){
+    for(var i=0;i<list.length;i++)
+      if(list[i].identifier===id) return list[i];
+    return null;
+  }
+  function releaseVelocity(s,endX,endTime){
+    var best=null,bestDt=0;
+    for(var i=0;i<s.samples.length;i++){
+      var dt=endTime-s.samples[i].t;
+      if(dt>120) continue;
+      if(!best||Math.abs(dt-50)<Math.abs(bestDt-50)){
+        best=s.samples[i]; bestDt=dt;
+      }
+    }
+    var velocity=(!best||bestDt<10)?0:(endX-best.x)/bestDt;
+    var n=s.samples.length;
+    if(n>=2){
+      var last=s.samples[n-1],prev=s.samples[n-2];
+      var segDt=last.t-prev.t;
+      if(segDt>=10&&endTime-last.t<=90){
+        var segVelocity=(last.x-prev.x)/segDt;
+        if(Math.abs(segVelocity)>Math.abs(velocity))
+          velocity=segVelocity;
+      }
+    }
+    return velocity;
+  }
+  popup.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1){ if(start) cancelStart(); return; }
+    if(start) cancelStart();
+    if(openPopupName!=='subjects') return;
+    var t=e.touches[0];
+    if(!eligible(e.target,t.clientX)) return;
+    var body=popup.querySelector('.popup-body');
+    var el=pane(); if(el) clearPane(el);
+    start={id:t.identifier,x:t.clientX,y:t.clientY,dx:0,dy:0,
+      dragging:false,raf:0,paneEl:el,body:body,
+      scrollY0:body?body.scrollTop:0,
+      samples:[{x:t.clientX,t:e.timeStamp||Date.now()}]};
+  },{passive:true});
+  popup.addEventListener('touchmove',function(e){
+    if(!start) return;
+    var t=touchById(e.touches,start.id);
+    if(!t) return;
+    var now=e.timeStamp||Date.now();
+    start.dx=t.clientX-start.x; start.dy=t.clientY-start.y;
+    start.samples.push({x:t.clientX,t:now});
+    while(start.samples.length>2&&now-start.samples[0].t>150)
+      start.samples.shift();
+    if(!start.dragging){
+      if(Math.abs(start.dx)>6&&
+         Math.abs(start.dx)>Math.abs(start.dy)*0.6){
+        start.dragging=true;
+        if(start.paneEl) start.paneEl.style.transition='none';
+      }else return;
+    }
+    e.preventDefault();
+    if(start.paneEl&&!reducedMotion.matches&&!start.raf){
+      var s=start;
+      s.raf=requestAnimationFrame(function(){
+        s.raf=0;
+        if(start!==s||!s.paneEl) return;
+        var atEnd=(subjectsSegment==='subjects'&&s.dx>0)||
+                  (subjectsSegment==='timetable'&&s.dx<0);
+        s.paneEl.style.transform=
+          'translate3d('+(s.dx*(atEnd?0.16:0.45))+'px,0,0)';
+      });
+    }
+  },{passive:false});
+  function endSwipe(e){
+    if(!start) return false;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    var t=touchById(e.changedTouches,s.id);
+    var endX=s.x+s.dx,endTime=e.timeStamp||Date.now();
+    if(t){ s.dx=t.clientX-s.x; s.dy=t.clientY-s.y; endX=t.clientX; }
+    var velocity=releaseVelocity(s,endX,endTime);
+    var dist=Math.abs(s.dx);
+    var flick=dist>=FLICK_PX&&Math.abs(velocity)>FLICK_VELOCITY&&
+              (velocity>0)===(s.dx>0);
+    var scrolledMuch=!s.dragging&&s.body&&
+      Math.abs(s.body.scrollTop-s.scrollY0)>12;
+    var qualifies=!scrolledMuch&&(dist>=COMMIT_PX||flick)&&
+                  (s.dragging||dist>Math.abs(s.dy)*0.65);
+    var dragged=Math.max(dist,Math.abs(s.dy))>=10;
+    if(dragged) suppressClickUntil=Date.now()+300;
+    var target=s.dx<0?'timetable':'subjects';
+    if(qualifies&&target!==subjectsSegment){
+      clearPane(s.paneEl);
+      haptic('tick');
+      setSubjectsSegment(target);
+      var el=pane();
+      if(el&&!reducedMotion.matches){
+        el.style.animation=(s.dx<0?'addPaneNext':'addPanePrev')+
+          ' .28s var(--spring)';
+        setTimeout(function(){ clearPane(el); },340);
+      }
+    }else{
+      springBack(s);
+    }
+    return dragged;
+  }
+  popup.addEventListener('touchend',function(e){
+    if(endSwipe(e)) e.preventDefault();
+  },{passive:false});
+  popup.addEventListener('touchcancel',function(e){ endSwipe(e); },
+    {passive:true});
+  popup.addEventListener('click',function(e){
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+})();
+
+/* By day | By subject is a secondary grouping, not a second
+   switcher stacked under Subjects | Timetable: one bare
+   dropdown beside search opens a checkmarked sheet (the
+   Warnings / Past-lectures pattern). Selecting applies at
+   once; Cancel/Back leaves view, search and scroll exact. */
+function openTimetableViewSheet(){
+  var check='<svg width="20" height="20" viewBox="0 0 24 24" '+
+    'fill="none" stroke="currentColor" stroke-width="2.6" '+
+    'stroke-linecap="round" stroke-linejoin="round" '+
+    'aria-hidden="true" focusable="false">'+
+    '<path d="m4.5 12.5 5 5 10-11"/></svg>';
+  var slots=semesterTimetable().filter(function(t){
+    var sub=subjectById(t.subjectId);
+    return sub&&!sub.archived;
+  }).length;
+  function row(value,label,count){
+    var on=timetableView===value;
+    return '<button class="trend-pick-row" type="button" '+
+      'role="radio" aria-checked="'+on+'" '+
+      'data-tt-view-pick="'+value+'" aria-label="'+
+      esc(label+', '+count)+'">'+
+      '<span class="trend-pick-name">'+esc(label)+'</span>'+
+      '<span class="trend-pick-pct">'+esc(count)+'</span>'+
+      '<span class="trend-pick-check" aria-hidden="true">'+
+      check+'</span></button>';
+  }
+  openModal('<h2 id="modalTitle">Lectures view</h2>'+
+    '<div class="trend-pick-list" role="radiogroup" '+
+    'aria-label="Lectures view">'+
+    row('day','By day',plural(slots,'slot'))+
+    row('subject','By subject',
+      plural(activeSubjects().length,'subject'))+
+    '</div>'+
+    '<div class="sheet-cancel"><button class="btn" '+
+    'type="button" id="ttViewClose">Cancel</button></div>');
+  document.querySelectorAll('[data-tt-view-pick]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        var next=b.dataset.ttViewPick;
+        closeModal();
+        setTimetableView(next);
+      });
+    });
+  $('ttViewClose').onclick=closeModal;
+}
+if($('timetableViewBtn'))
+  $('timetableViewBtn').addEventListener('click',function(){
+    openTimetableViewSheet();
+  });
+if($('timetableDays'))
+  $('timetableDays').addEventListener('click',function(e){
+    var b=e.target.closest('[data-timetable-day]');
+    if(b) setTimetableDay(b.dataset.timetableDay);
+  });
+if($('subjectSearch'))
+  $('subjectSearch').addEventListener('input',
+    debouncedRender(function(){
+      renderSubjects();
+      if(typeof renderTimetable==='function') renderTimetable();
+      topMainList();
+    }));
+/* Clear (×) inside Students / Subjects / More search bars:
+   appears with text, clears and refocuses, the input event
+   re-renders the list exactly as typing the empty query does. */
+function syncSearchClears(){
+  document.querySelectorAll('.search-clear').forEach(function(btn){
+    var input=$(btn.dataset.clearFor);
+    btn.hidden=!(input&&input.value);
+  });
+}
+document.querySelectorAll('.search-clear').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var input=$(btn.dataset.clearFor); if(!input) return;
+    input.value='';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    syncSearchClears();
+    focusWithoutScroll(input);
+  });
+});
+document.querySelectorAll('.search-wrap input[type=search]')
+  .forEach(function(input){
+    input.addEventListener('input',syncSearchClears);
+  });
+syncSearchClears();
+attachLongPress($('popup-subjects'),'[data-subject-row]',function(el){
+  openSubjectMenu(el.dataset.subjectRow);
+});
+attachLongPress($('popup-subjects'),'[data-tt-block]',function(el){
+  if(typeof openTimetableBlockMenu==='function')
+    openTimetableBlockMenu(el);
+});
+attachLongPress($('popup-subjects'),'[data-tt-subject-row]',
+  function(el){
+    if(typeof openTimetableSubjectMenu==='function')
+      openTimetableSubjectMenu(el);
+  });
+attachLongPress($('popup-subjects'),'[data-tt-slot]',function(el){
+  if(typeof openTimetableBlockMenu==='function')
+    openTimetableBlockMenu(el);
+});
+/* Item 115: Archive and Delete are separate menu rows — no
+   archive-first hiding. No lectures: confirm, delete, Undo.
+   With lectures: counts named, edit PIN, safety snapshot first,
+   explicit destructive confirm deletes subject + lectures +
+   slots; audit entry either way. */
+function deleteSubjectFlow(s){
+  if(!s||isReadOnly()||recoveryLocked('deleted')) return;
+  var lectures=state.lectures.filter(function(l){return l.subjectId===s.id;});
+  var held=lectures.filter(function(l){
+    return l.status!=='cancelled'&&l.date<=todayISO(); }).length;
+  var cancelled=lectures.filter(function(l){
+    return l.status==='cancelled'; }).length;
+  var slots=state.timetable.filter(function(t){return t.subjectId===s.id;});
+  function doDelete(){
+    if(recoveryLocked('deleted')) return;
+    if(lectures.length&&
+       !takeSnapshotVerified(JSON.stringify(state),
+         'Before deleting '+s.name)){
+      toast('Snapshot failed — nothing deleted. Save a backup first','error');
+      return;
+    }
+    var stateSnap=snapshotStateJson();
+    var subjectCopy=deepCopy(s), slotCopies=deepCopy(slots);
+    var lectureIds={};
+    lectures.forEach(function(l){ lectureIds[l.id]=true; });
+    var slotIds={};
+    slots.forEach(function(t){ slotIds[t.id]=true; });
+    state.subjects=state.subjects.filter(function(x){return x.id!==s.id;});
+    state.lectures=state.lectures.filter(function(l){return !lectureIds[l.id];});
+    state.timetable=state.timetable.filter(function(t){return !slotIds[t.id];});
+    state.skipped=state.skipped.filter(function(x){return !slotIds[x.timetableId];});
+    /* Undo entries pointing at deleted lectures must not resurrect
+       subjectless records later. */
+    state.undoOps=undoOpsList().filter(function(op){
+      var touches=(op.createdIds||[]).some(function(id){return lectureIds[id];})||
+        (op.prior||[]).some(function(l){return lectureIds[l.id];});
+      return !touches;
+    });
+    if(state.settings.lastSubjectId===s.id) state.settings.lastSubjectId=null;
+    if(currentLectureId&&lectureIds[currentLectureId]) currentLectureId=null;
+    auditEntry({kind:'subject-delete',via:'delete',
+      semesterId:s.semesterId||'',subject:s.name,
+      detail:'Subject deleted permanently'+
+        (lectures.length?' with '+plural(lectures.length,'lecture'):' (no lectures)')+
+        (slots.length?' and '+plural(slots.length,'slot'):'')});
+    saveGuardBypass=true;
+    var ok=commitOrRollback(stateSnap);
+    saveGuardBypass=false;
+    renderAll();
+    if(ok===false){
+      toast('Delete not saved — unchanged','error');
+      return;
+    }
+    haptic('error');
+    if(!lectures.length){
+      toastAction('Subject deleted','Undo',function(){
+        if(recoveryLocked('changed')) return;
+        var snap2=snapshotStateJson();
+        if(!subjectById(subjectCopy.id)) state.subjects.push(subjectCopy);
+        slotCopies.forEach(function(t){
+          if(!timetableEntryById(t.id)) state.timetable.push(t);
+        });
+        var ok2=commitOrRollback(snap2);
+        renderAll();
+        toast(ok2===false?'Undo not saved':'Subject restored');
+      });
+    }else{
+      toast('Subject deleted · snapshot saved');
+    }
+  }
+  if(!lectures.length){
+    confirmModal({title:'Delete '+subjectNameText(s)+' permanently?',ok:'Delete subject',danger:true,
+      body:'<strong>'+esc(subjectNameText(s))+'</strong> · '+esc(s.instructor)+
+        ' · no lectures'+(slots.length?' · '+plural(slots.length,'slot'):'')+
+        '<br>Undo available.',
+      onOk:doDelete});
+  }else{
+    confirmModal({title:'Delete '+subjectNameText(s)+' and its lectures?',
+      ok:'Delete subject + '+plural(lectures.length,'lecture'),danger:true,
+      body:'<strong>'+esc(subjectNameText(s))+'</strong> · '+esc(s.instructor)+
+        '<br>'+plural(lectures.length,'lecture')+' ('+held+' held'+
+        (cancelled?', '+cancelled+' cancelled':'')+')'+
+        (slots.length?' · '+plural(slots.length,'slot'):'')+
+        '<br>Safety snapshot first — delete stops if it cannot save.',
+      onOk:function(){ requireRetroPin(
+        'delete this subject and its lectures',true,doDelete); }});
+  }
+}
+/* Timetable block summary for a subject row: consecutive periods
+   merge, so AICTL reads "Thu 9:00–12:00 PM", never three slots. */
+function subjectBlockSummary(subject){
+  var parts=[];
+  DAY_ORDER.forEach(function(day){
+    timetableBlocksForWeekday(day).forEach(function(b){
+      if(b.t.subjectId===subject.id)
+        parts.push(TT_DAY_SHORT[day]+' '+slotRangeLabel(b.t.start,b.t.end));
+    });
+  });
+  return parts.join(', ');
+}
+function exportSubjectExcel(subject,btn){
+  if(!subject) return;
+  var lectures=chrono(state.lectures.filter(function(l){
+    return l.subjectId===subject.id&&exportableLecture(l);
+  }));
+  if(!lectures.length){
+    toast('No lectures yet');
+    return;
+  }
+  var instructors={};
+  lectures.forEach(function(l){instructors[l.instructor]=true;});
+  downloadWorkbook([{
+    name:subject.name,
+    title:(selectedSemester()?selectedSemester().name+'  •  ':'')+
+      subjectNameText(subject)+'  •  '+
+      Object.keys(instructors).join(', '),
+    lectures:lectures, range:{from:'',to:''}, showSubjectInHeader:false}],
+    instructorExcelName(subjectNameText(subject),subject.instructor,
+      {from:'',to:''},lectures),
+    'Excel ready',btn||null);
+}
+function archiveSubjectFlow(subject,opts){
+  opts=opts||{};
+  if(!subject||isReadOnly()||recoveryLocked('changed')) return;
+  var n=state.lectures.filter(function(l){return l.subjectId===subject.id;}).length;
+  confirmModal({title:'Archive '+subjectNameText(subject)+'?',ok:'Archive subject',
+    body:'<strong>'+esc(subjectNameText(subject))+'</strong> · '+esc(subject.instructor)+
+      ' · '+plural(n,'past lecture')+
+      '<br>Hidden from marking. Restore in Archived subjects.',
+    onCancel:opts.onCancel,
+    onOk:function(){
+      if(recoveryLocked('changed')) return;
+      var stateSnap=snapshotStateJson();
+      subject.archived=true;
+      var ok=commitOrRollback(stateSnap);
+      renderAll();
+      if(ok===true) toast('Subject archived');
+      else if(ok===false) toast('Archive not saved — unchanged','error');
+      if(opts.onDone) opts.onDone();
+    }});
+}
+function restoreSubjectFlow(subject){
+  if(!subject||isReadOnly()||recoveryLocked('changed')) return;
+  var stateSnap=snapshotStateJson();
+  subject.archived=false;
+  var ok=commitOrRollback(stateSnap);
+  renderAll();
+  if(ok===true) toast('Subject restored');
+  else if(ok===false) toast('Restore not saved — unchanged','error');
+}
+/* Hold a subject row: the actions that used to repeat as icons on
+   every row live here, grouped, bare icons, destructive red last. */
+function openSubjectMenu(subjectId,opts){
+  opts=opts||{};
+  var subject=subjectById(subjectId);
+  if(!subject) return;
+  var ro=isReadOnly();
+  var rows='';
+  if(ro){
+    rows+='<p class="context-menu-sub">Archived semester — view and export only.</p>';
+  }else if(subject.archived){
+    rows+='<button class="btn" type="button" data-subject-action="restore">'+
+      icon('restore')+' Restore subject</button>'+
+      '<button class="btn" type="button" data-subject-action="edit">'+
+      icon('edit')+' Edit subject</button>';
+  }else{
+    rows+='<button class="btn" type="button" data-subject-action="edit">'+
+      icon('edit')+' Edit subject</button>'+
+      '<button class="btn" type="button" data-subject-action="slots">'+
+      icon('calendar')+' Add / edit slots</button>';
+  }
+  rows+='<button class="btn" type="button" data-subject-action="export">'+
+    icon('download')+' Export this subject</button>';
+  if(!ro&&!subject.archived)
+    rows+='<button class="btn" type="button" data-subject-action="archive">'+
+      icon('layers')+' Archive subject</button>'+
+      '<button class="btn cancel" type="button" data-subject-action="delete">'+
+      icon('trash')+' Delete subject</button>';
+  if(!ro&&subject.archived)
+    rows+='<button class="btn cancel" type="button" data-subject-action="delete">'+
+      icon('trash')+' Delete permanently</button>';
+  openModal('<h2 id="modalTitle">'+esc(subjectNameText(subject))+'</h2>'+
+    '<p class="context-menu-sub">'+esc(subject.instructor)+
+    (subject.archived?' · Archived':'')+'</p>'+
+    '<div class="sheet-actions">'+rows+'</div>'+
+    '<div class="sheet-cancel"><button class="btn" type="button" '+
+    'id="subjectMenuClose">Close</button></div>');
+  $('subjectMenuClose').onclick=closeModal;
+  document.querySelectorAll('[data-subject-action]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var action=b.dataset.subjectAction;
+      closeModal();
+      if(action==='edit') subjectFormModal(subjectById(subjectId),
+        {onDone:opts.onDone});
+      else if(action==='slots')
+        subjectFormModal(subjectById(subjectId),
+          {focusSlots:true,onDone:opts.onDone});
+      else if(action==='export') openSubjectExportShortcut(subjectById(subjectId),null);
+      else if(action==='archive') archiveSubjectFlow(subjectById(subjectId));
+      else if(action==='restore') restoreSubjectFlow(subjectById(subjectId));
+      else if(action==='delete') deleteSubjectFlow(subjectById(subjectId));
+    });
+  });
+}
+function subjectRowHTML(subject){
+  var summary=subjectBlockSummary(subject);
+  /* Instructor + timetable wrap in full. A kept clash is named once
+     in the compact row above the list, not repeated on every row. */
+  var meta=subject.instructor+' · '+(summary||'No slots');
+  return '<li class="list-item subject-item">'+
+    '<button class="subject-open" type="button" data-subject-row="'+
+    subject.id+'" aria-haspopup="dialog" aria-label="View stats for '+
+    esc(subjectNameText(subject))+', '+
+    esc(subject.instructor)+(subject.archived?', archived':'')+
+    '. Hold for actions.">'+
+    '<span class="subject-text">'+
+    '<span class="subject-name">'+esc(subjectNameText(subject))+'</span>'+
+    '<span class="subject-meta">'+esc(meta)+'</span></span>'+
+    '<span class="subject-chev" aria-hidden="true">›</span>'+
+    '</button></li>';
+}
+
+if($('subjectsAddBtn')) $('subjectsAddBtn').addEventListener('click',function(){ var b=$('addSubjectBtn'); if(b) b.click(); });
+function renderSubjects(){
+  syncSubjectsSegment();
+  var addBtn=$('subjectsAddBtn');
+  if(addBtn) addBtn.hidden=isReadOnly()||
+    !semesterSubjects().length;
+  var subs=activeSubjects();
+  var archived=semesterSubjects().filter(function(s){return s.archived;})
+    .sort(function(a,b){return naturalCmp(a.name,b.name);});
+  var q=searchNorm($('subjectSearch')?$('subjectSearch').value:'');
+  function matches(sub){
+    if(!q) return true;
+    var text=subjectSearchText(sub);
+    /* Every token must hit the name or instructor, any order —
+       a long query narrows, never widens. Archived subjects stay
+       searchable in their own section. */
+    return q.split(' ').every(function(t){
+      return text.indexOf(t)>=0;
+    });
+  }
+  var shown=subs.filter(matches), shownArchived=archived.filter(matches);
+  syncHeaderAdd();
+  var hint=$('subjectsHint');
+  if(hint) hint.hidden=!(subs.length||archived.length);
+  /* One grouped no-results row, only when nothing matches at
+     all — an archived-only match shows its section, not this.
+     Clearing restores subject order and the archived section. */
+  $('subjectList').innerHTML=shown.length
+    ? shown.map(subjectRowHTML).join('')
+    : (q&&!shownArchived.length&&(subs.length||archived.length)
+        ?'<li class="list-item subjects-no-results">No subjects match “'+
+          esc($('subjectSearch').value.trim())+'”.</li>':'');
+  $('subjectsEmpty').hidden=subs.length>0||archived.length>0;
+  var subjectsEmptyBtn=$('subjectsEmpty').querySelector('[data-action="add-subject"]');
+  if(subjectsEmptyBtn) subjectsEmptyBtn.hidden=isReadOnly();
+  $('archivedSubjects').innerHTML=shownArchived.length
+    ? '<p class="subjects-section">Archived subjects</p>'+
+      '<ul class="list">'+shownArchived.map(subjectRowHTML).join('')+'</ul>'
+    : '';
+  document.querySelectorAll('#popup-subjects [data-subject-row]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        subjectSummaryModal(subjectById(b.dataset.subjectRow),b);
+      });
+    });
+}
+</script>

@@ -9,5 +9,8 @@
         <item name="android:windowSplashScreenBackground">#000000</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:textColorHighlight">#3A3A3C</item>
+        <item name="android:colorControlActivated">#FFFFFF</item>
     </style>
 </resources>

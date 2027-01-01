@@ -1,0 +1,488 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- attendance % summaries (Present / held while active) ---------- */
+function attendanceSummary(lectures,range){
+  return sheetStudents(lectures,range).map(function(st){
+    var present=0, absent=0, medical=0, held=0;
+    lectures.forEach(function(l){
+      /* Blank and medical-leave (excused) never count in the
+         denominator — only actual Present/Absent records do. */
+      var v=countedStatus(l,st);
+      if(v==='P'){ present++; held++; }
+      else if(v==='A'){ absent++; held++; }
+      else if(v==='M'){ medical++; }
+    });
+    var pct=held>0?present/held:null;
+    return {id:st.id,roll:st.rollDisplay||st.roll,name:st.name,present:present,absent:absent,medical:medical,held:held,
+            pct:pct,below:isBelowEligibility(present,held)};
+  });
+}
+function pctText(pct){
+  if(pct===null) return '—';
+  /* Truncate, never round up: 74.95% shows 74.9% (red), not 75.0%. */
+  return (Math.floor(pct*1000)/10).toFixed(1)+'%';
+}
+/* Class distribution: clean horizontal bars, student % bands
+   at the configured
+   thresholds. Rows are attendanceSummary() — the same eligible
+   students and counted P/A rule as the table below and Excel;
+   students with no held lectures in the subject are excluded and
+   counted in the note, never dropped silently. Band edges are
+   exact: below eligibility is red, eligibility..warning inclusive
+   is amber (exactly at the warning % is at risk), then grey to
+   90, then black. */
+function subjectDistributionHTML(rows){
+  var rules=attendanceRules(), E=rules.eligibility, W=rules.warning;
+  var bands=[
+    {label:'<'+E+'%',cls:'is-red',count:0},
+    {label:E+'–'+W+'%',cls:'is-amber',count:0}];
+  if(W<90) bands.push({label:W+'–90%',cls:'is-grey',count:0});
+  bands.push({label:(W<90?'90–100%':W+'–100%'),cls:'',count:0});
+  var counted=0, excluded=0;
+  rows.forEach(function(r){
+    if(!r.held){ excluded++; return; }
+    counted++;
+    if(isBelowEligibility(r.present,r.held)) bands[0].count++;
+    else if(isWarningLevel(r.present,r.held)) bands[1].count++;
+    else if(W<90&&r.present*100<90*r.held) bands[2].count++;
+    else bands[bands.length-1].count++;
+  });
+  var max=1;
+  bands.forEach(function(b){ if(b.count>max) max=b.count; });
+  return '<p class="stats-graph-note" style="margin:0 0 14px">'+
+    'Students by cumulative % in this subject · '+
+    'longest bar = '+plural(max,'student')+'</p>'+
+    '<div class="ss-dist-grid" role="img" aria-label="'+
+    esc('Class distribution: '+bands.map(function(b){
+      return b.label+' '+plural(b.count,'student');
+    }).join(', ')+'. Bar length scaled to the largest band, '+
+    plural(max,'student')+'. '+counted+
+    ' students with held lectures'+
+    (excluded?', '+excluded+' with no lectures yet, excluded':'')+'.')+'">'+
+    bands.map(function(b){
+      return '<span class="ss-dist-label" aria-hidden="true">'+
+        esc(b.label)+'</span>'+
+        '<div class="ss-bar" aria-hidden="true"><i class="'+b.cls+
+        '" style="width:'+(b.count/max*100).toFixed(1)+'%"></i></div>'+
+        '<span class="ss-dist-count" aria-hidden="true">'+b.count+'</span>';
+    }).join('')+'</div>'+
+    '<p class="stats-graph-note">'+
+    plural(counted,'student')+' with held lectures</p>'+
+    (excluded
+      ? '<p class="stats-graph-note">'+plural(excluded,'student')+
+        ' · no lectures yet · excluded</p>'
+      : '');
+}
+/* Class attendance % per held lecture: Present ÷ (Present+Absent)
+   among eligible students that lecture (lectureCounts — the same
+   counted-status rule as the roster counters). Cancelled lectures
+   never appear; a held lecture with nobody counted (all medical /
+   blank) has no % and is skipped, not plotted as 0. */
+function subjectLecturePoints(lectures){
+  var points=[];
+  chrono(lectures).forEach(function(l){
+    if(l.status==='cancelled') return;
+    var c=lectureCounts(l);
+    if(!c.total) return;
+    points.push({pct:c.P/c.total,present:c.P,held:c.total,
+      date:l.date,kind:'class',lecture:l});
+  });
+  return points;
+}
+/* Needs attention: only students below/at the warning level,
+   worst first, at most five compact rows into their stats page.
+   Nobody at risk = no section at all. */
+function needsAttentionHTML(rows){
+  var list=rows.filter(function(r){
+    return r.held>0&&isWarningLevel(r.present,r.held);
+  }).slice().sort(function(a,b){
+    var cross=a.present*b.held-b.present*a.held;
+    if(cross) return cross;
+    return (b.held-a.held)||rollCmp(a.roll,b.roll)||
+      naturalCmp(a.name,b.name);
+  }).slice(0,5);
+  if(!list.length) return '';
+  var rules=attendanceRules();
+  return '<h3 class="stats-graph-title">Needs attention</h3>'+
+    '<div class="ss-card attn-card">'+list.map(function(r){
+      var guidance;
+      if(r.below){
+        var recover=presentsToRecover(r.present,r.held);
+        guidance=isFinite(recover)
+          ? 'Attend next '+plural(recover,'lecture')+' to reach '+
+            rules.eligibility+'%'
+          : 'Below '+rules.eligibility+'% — cannot recover';
+      }else
+        guidance=plural(absencesLeft(r.present,r.held),'absence')+' left';
+      var inner='<span class="grow"><span class="worst-name">'+
+        esc(r.name)+'</span><span class="worst-roll">'+
+        '<span class="roll-nowrap">'+esc(r.roll)+'</span>'+
+        '</span></span><span class="worst-pct '+
+        studentPctClass(r.present,r.held)+'">'+pctText(r.pct)+
+        '</span><span class="student-row-chev" aria-hidden="true">›</span>';
+      var student=studentById(r.id);
+      if(student&&student.semesterId===state.selectedSemesterId)
+        return '<button class="attn-row" type="button" '+
+          'data-attn-student="'+esc(r.id)+'" aria-label="View stats for '+
+          esc(r.name)+', '+pctText(r.pct)+'. '+esc(guidance)+'">'+
+          inner+'</button>';
+      return '<div class="attn-row" role="img" aria-label="'+
+        esc(r.name)+', '+pctText(r.pct)+'. '+esc(guidance)+'">'+
+        inner+'</div>';
+    }).join('')+'</div>';
+}
+/* Subject stats page — what tapping a Subjects row opens.
+   Overview | Students segmented control kills the single-scroll
+   dump: Overview is hero, distribution, trend, three insights,
+   Needs attention, then View attendance / Export rows; Students is
+   search + threshold filters + spaced worst-first rows. Export
+   opens the Export hub with this subject preselected (same flow
+   as the student shortcut), View attendance opens Sheet filtered to this
+   subject — both stack over this page, so back returns here. */
+var currentSubjectStatsId=null;
+function subjectSummaryModal(subject,opener){
+  if(!subject) return;
+  /* Overview only — the full student directory lives on the
+     Students tab alone. Fresh entry lands at the top; scroll is
+     preserved only while this page is underneath Export/Past/
+     student stats in the popup stack. */
+  currentSubjectStatsId=subject.id;
+  openPopup('subject-stats',opener||null);
+}
+/* Canonical shortcut to More → Export Excel: no export form or
+   download logic lives on the subject page. Opens the hub on the
+   Instructor segment with this subject, the current/archived
+   semester context and Full semester preselected; subject and
+   range stay changeable there, Download only there, and back
+   returns to this page's exact segment and scroll. */
+function openSubjectExportShortcut(subject,opener){
+  if(!subject) return;
+  if(typeof renderSemesterBar==='function') renderSemesterBar();
+  if(typeof renderExport==='function') renderExport();
+  var sel=$('exportScope');
+  if(sel) sel.value='subj:'+subject.id;
+  if(typeof setExportPreset==='function') setExportPreset('semester');
+  openPopup('export',opener||null);
+  if(typeof updateExportPreview==='function') updateExportPreview();
+}
+function openSubjectPastLectures(subject,opener){
+  if(!subject) return;
+  if(typeof openAttendanceViewer==='function')
+    openAttendanceViewer('sheet',opener||null,
+      {subjectId:subject.id,studentId:'',inPopup:true});
+}
+function openSubjectStatsMenu(subject){
+  if(!subject) return;
+  openSubjectMenu(subject.id,{onDone:function(){
+    if(typeof renderSubjectStats==='function') renderSubjectStats();
+  }});
+}
+/* Filtered action list, opened only from the Below/Warning rows
+   when someone needs action — never a standing full roster.
+   Worst first; tap a student for their stats. */
+function subjectActionRows(rows,level){
+  return rows.filter(function(r){
+    return level==='below' ? r.below
+      : (r.held>0&&!r.below&&isWarningLevel(r.present,r.held));
+  }).slice().sort(function(a,b){
+    var cross=a.present*b.held-b.present*a.held;
+    if(cross) return cross;
+    return (b.held-a.held)||rollCmp(a.roll,b.roll)||
+      naturalCmp(a.name,b.name);
+  });
+}
+function openSubjectActionList(subject,level){
+  if(!subject) return;
+  var rules=attendanceRules();
+  var lectures=chrono(subjectStatsData(subject).lectures);
+  var rows=attendanceSummary(lectures,{from:'',to:''});
+  var list=subjectActionRows(rows,level);
+  var title=level==='below'
+    ? 'Below '+rules.eligibility+'%'
+    : 'Warning level';
+  openModal(sheetHeadX(title,'subjectActionClose')+
+    '<p class="context-menu-sub">'+esc(subjectNameText(subject))+
+    ' · '+plural(list.length,'student')+'</p>'+
+    (list.length
+      ? '<ul class="list student-stats-group">'+list.map(function(r){
+          var guidance=r.below
+            ? (isFinite(presentsToRecover(r.present,r.held))
+                ? 'Attend next '+
+                  plural(presentsToRecover(r.present,r.held),'lecture')+
+                  ' to reach '+rules.eligibility+'%'
+                : 'Below '+rules.eligibility+'% — cannot recover')
+            : plural(absencesLeft(r.present,r.held),'absence')+' left';
+          return '<li class="list-item" style="padding:0">'+
+            '<button class="ss-student-row" type="button" '+
+            'data-action-student="'+esc(r.id)+'" '+
+            'aria-label="View stats for '+esc(r.name)+', '+
+            esc(r.roll)+', '+pctText(r.pct)+'. '+esc(guidance)+'">'+
+            '<span class="grow"><span class="worst-name">'+
+            esc(r.name)+'</span><span class="worst-roll">'+
+            '<span class="roll-nowrap">'+esc(r.roll)+'</span> · '+
+            esc(guidance)+'</span></span>'+
+            '<span class="worst-pct '+
+            studentPctClass(r.present,r.held)+'">'+pctText(r.pct)+
+            '</span><span class="student-row-chev" '+
+            'aria-hidden="true">›</span></button></li>';
+        }).join('')+'</ul>'
+      : '<p class="muted small">No student is '+
+        (level==='below'?'below '+rules.eligibility+'%'
+          :'at the warning level')+'.</p>'));
+  $('subjectActionClose').onclick=closeModal;
+  document.querySelectorAll('[data-action-student]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var id=b.dataset.actionStudent;
+      closeModal();
+      openStudentStats(id,b);
+    });
+  });
+}
+var subjectStatsRenderedKey='';
+function renderSubjectStats(){
+  var body=$('subjectStatsBody'); if(!body) return;
+  /* Back from Export/Attendance re-renders this page; keep the
+     exact scroll the reader left. */
+  var renderKey=currentSubjectStatsId||'';
+  var keepScroll=renderKey===subjectStatsRenderedKey?body.scrollTop:0;
+  var subject=currentSubjectStatsId
+    ? subjectById(currentSubjectStatsId) : null;
+  var title=$('popup-subject-stats-title');
+  var more=$('subjectStatsMoreBtn');
+  if(!subject){
+    if(title) title.textContent='Subject';
+    if(more) more.disabled=true;
+    body.innerHTML='<div class="student-stats-hero">'+
+      '<h3 class="student-stats-name">Subject</h3></div>'+
+      '<div class="ss-card"><p class="ss-empty">'+
+      'This subject is no longer here.</p></div>';
+    syncStatsCollapse($('popup-subject-stats'));
+    return;
+  }
+  var subjectName=subjectNameText(subject);
+  if(title){ title.textContent=subjectName; title.title=subjectName; }
+  if(more){
+    more.disabled=false;
+    more.setAttribute('aria-label','Actions for '+subjectName);
+  }
+  var stats=subjectStatsData(subject);
+  var lectures=chrono(stats.lectures);
+  var rows=attendanceSummary(lectures,{from:'',to:''});
+  var rules=attendanceRules();
+  var belowCount=rows.filter(function(r){return r.below;}).length;
+  var warningCount=rows.filter(function(r){
+    return r.held>0&&!r.below&&isWarningLevel(r.present,r.held);
+  }).length;
+  var points=subjectLecturePoints(lectures);
+  var best=null, worstLecture=null;
+  points.forEach(function(pt){
+    if(!best||pt.present*best.held>best.present*pt.held) best=pt;
+    if(!worstLecture||
+       pt.present*worstLecture.held<worstLecture.present*pt.held)
+      worstLecture=pt;
+  });
+  function lecturePointText(pt){
+    return pt?pctText(pt.pct)+' · '+fmtDayMonth(pt.date):'—';
+  }
+  var heroCls=pctBelowEligibility(stats.pct)?' is-red':
+    pctWarningLevel(stats.pct)?' is-amber':
+    stats.pct===null?' is-none':'';
+  var heroHTML='<section class="ss-card" aria-label="Class attendance '+
+    (stats.pct===null?'no lectures yet':pctText(stats.pct))+'">'+
+    '<div class="ss-eyebrow">Class attendance</div>'+
+    '<div class="ss-hero-main">'+
+    (stats.pct===null
+      ? '<span class="ss-hero-none">No lectures yet</span>'
+      : '<span class="ss-hero-pct'+heroCls+'">'+pctText(stats.pct)+
+        '</span>')+
+    '</div>'+
+    '<p class="ss-counts">'+plural(stats.held,'lecture')+' held · '+
+    stats.cancelled+' cancelled · '+
+    plural(belowCount,'student')+' below '+rules.eligibility+'% · '+
+    plural(warningCount,'student')+' warning '+
+    rules.eligibility+'–'+rules.warning+'%</p></section>';
+  var trendHTML=points.length<3
+    ? '<p class="stats-graph-empty">'+
+      'Not enough lectures for a trend yet.</p>'
+    : statsTrendSVG(points,
+        'Class attendance per held lecture in '+subjectName+
+        ', present divided by eligible students: '+
+        plural(points.length,'lecture')+', latest lecture '+
+        pctText(points[points.length-1].pct)+', best '+
+        lecturePointText(best)+', worst '+lecturePointText(worstLecture)+
+        '. Scale 0 to 100%. Eligibility '+rules.eligibility+
+        '%. Cancelled lectures excluded.',true,{endWord:'Latest'})+
+      trendLegendHTML('subject')+
+      '<p class="stats-graph-note">Each point is one lecture '+
+      '(present ÷ eligible) · '+
+      esc(fmtDayMonth(points[0].date))+' – '+
+      esc(fmtDayMonth(points[points.length-1].date))+' · '+
+      plural(points.length,'lecture')+' · Scale 0–100%</p>';
+  function insightRow(label,value,cls){
+    return '<li class="list-item insight-row"><div class="grow">'+
+      '<div class="title">'+esc(label)+'</div></div>'+
+      '<span class="insight-value'+(cls?' '+cls:'')+'">'+
+      esc(value)+'</span></li>';
+  }
+  /* Atelligance: possible lectures till mid-term / full
+     semester from timetable blocks + academic calendar +
+     records. Shown even before the first held lecture. */
+  var subjectForecastHTML='';
+  (function buildSubjectForecast(){
+    var cal=selectedCalendar();
+    var head='<h3 class="stats-graph-title">Atelligance</h3>'+
+      '<p class="forecast-note" style="margin:0 4px 10px">'+
+      'Context-aware attendance forecast</p>';
+    var rowsHTML='', anyAvailable=false, calendarRowAdded=false;
+    ['mid','full'].forEach(function(scope){
+      var poss=subjectPossible(subject,scope);
+      if(poss.available){
+        anyAvailable=true;
+        rowsHTML+='<div class="forecast-row" role="img" '+
+          'aria-label="'+forecastScopeLabel(scope)+': '+
+          poss.total+' possible lectures. Held '+poss.held+
+          ', remaining '+poss.remaining+'">'+
+          '<span class="forecast-main">'+
+          '<span class="forecast-name">'+
+          forecastScopeLabel(scope)+'</span>'+
+          '<span class="forecast-sub">Held '+poss.held+
+          ' · Remaining '+poss.remaining+
+          ' · Scheduled possible</span></span>'+
+          '<span class="forecast-value">'+poss.total+
+          ' possible</span></div>';
+      }else if(poss.reason==='timetable'&&!rowsHTML){
+        rowsHTML+='<button class="forecast-empty-row" '+
+          'type="button" data-forecast-timetable="'+
+          esc(subject.id)+'" aria-haspopup="dialog" '+
+          'aria-label="Add timetable to calculate possible '+
+          'lectures"><span class="forecast-main">'+
+          '<span class="forecast-name">Add timetable</span>'+
+          '<span class="forecast-sub">Possible lectures need '+
+          'weekly slots</span></span>'+
+          '<span class="student-row-chev" aria-hidden="true">›'+
+          '</span></button>';
+      }else if(poss.reason==='calendar'&&!calendarRowAdded){
+        calendarRowAdded=true;
+        rowsHTML+=forecastCalendarRowHTML(poss.missing);
+      }
+    });
+    subjectForecastHTML=head+'<div class="forecast-group">'+
+      rowsHTML+'</div>'+
+      (anyAvailable
+        ? '<p class="forecast-note">From timetable, academic '+
+          'calendar and records · updates if a lecture is '+
+          'cancelled</p>' : '');
+  })();
+  var overviewHTML='<h3 class="stats-graph-title ss-first-title">Summary</h3>'+
+    heroHTML+subjectForecastHTML+(stats.held
+    ? '<h3 class="stats-graph-title">Distribution</h3>'+
+      '<div class="stats-graph-card">'+subjectDistributionHTML(rows)+'</div>'+
+      '<h3 class="stats-graph-title">Trend</h3>'+
+      '<div class="stats-graph-card">'+trendHTML+'</div>'+
+      '<h3 class="stats-graph-title">Insights</h3>'+
+      '<ul class="list student-stats-group">'+
+      insightRow('Best lecture',lecturePointText(best))+
+      insightRow('Worst lecture',lecturePointText(worstLecture),
+        worstLecture&&isBelowEligibility(worstLecture.present,
+          worstLecture.held)?'is-red':'')+
+      '</ul>'+needsAttentionHTML(rows)+
+      ((belowCount||warningCount)
+        ? '<h3 class="stats-graph-title">Action needed</h3>'+
+          '<div class="ss-actions-card">'+
+          (belowCount
+            ? '<button class="ss-action-row" type="button" '+
+              'data-subject-action-list="below">'+
+              '<span class="grow"><span class="ss-action-title">'+
+              'Below '+rules.eligibility+'%</span>'+
+              '<span class="ss-action-sub">'+
+              plural(belowCount,'student')+'</span></span>'+
+              '<span class="student-row-chev" aria-hidden="true">›</span>'+
+              '</button>' : '')+
+          (warningCount
+            ? '<button class="ss-action-row" type="button" '+
+              'data-subject-action-list="warning">'+
+              '<span class="grow"><span class="ss-action-title">'+
+              'Warning level</span>'+
+              '<span class="ss-action-sub">'+
+              plural(warningCount,'student')+' · '+rules.warning+
+              '% or below</span></span>'+
+              '<span class="student-row-chev" aria-hidden="true">›</span>'+
+              '</button>' : '')+
+          '</div>'
+        : '')
+    : '')+
+    '<h3 class="stats-graph-title">Actions</h3>'+
+    '<div class="ss-actions-card">'+
+    '<button class="ss-action-row" type="button" id="subjectPastBtn" '+
+    'data-view-attendance-subject="'+esc(subject.id)+'">'+
+    '<span class="grow"><span class="ss-action-title">View attendance</span>'+
+    '<span class="ss-action-sub">'+plural(lectures.length,'lecture')+
+    '</span></span>'+
+    '<span class="student-row-chev" aria-hidden="true">›</span></button>'+
+    '<button class="ss-action-row" type="button" '+
+    'id="subjectExportBtn" data-export-mode="instructor" '+
+    'aria-label="Export Excel for '+esc(subjectName)+'">'+
+    '<span class="grow"><span class="ss-action-title">Export Excel</span>'+
+    '<span class="ss-action-sub">'+
+    esc(subject.instructor)+' · Full semester</span></span>'+
+    '<span class="student-row-chev" aria-hidden="true">›</span></button>'+
+    '</div>';
+  body.innerHTML=
+    '<div class="student-stats-hero"><h3 class="subject-stats-name">'+
+    esc(subjectName)+'</h3>'+
+    '<p class="student-stats-subtitle">'+
+    esc(subject.instructor)+
+    (isReadOnly()&&selectedSemester()
+      ?' · '+esc(selectedSemester().name)+' · Archived · Read-only'
+      :subject.archived?' · Archived':'')+'</p></div>'+
+    overviewHTML;
+  body.querySelectorAll('[data-subject-action-list]').forEach(function(b){
+    b.addEventListener('click',function(){
+      openSubjectActionList(subjectById(subject.id),
+        b.dataset.subjectActionList);
+    });
+  });
+
+  var exportBtn=$('subjectExportBtn');
+  if(exportBtn) exportBtn.addEventListener('click',function(){
+    openSubjectExportShortcut(subjectById(subject.id),exportBtn);
+  });
+  wireAttnRows(body);
+  wireForecastCalendarRows(body);
+  body.querySelectorAll('[data-forecast-timetable]')
+    .forEach(function(btn){
+      btn.addEventListener('click',function(){
+        if(isReadOnly()){ toast('Archived semester — read only'); return; }
+        var sub=subjectById(btn.dataset.forecastTimetable);
+        if(sub) subjectFormModal(sub,{focusSlots:true,
+          onDone:function(){ renderSubjectStats(); }});
+      });
+    });
+  subjectStatsRenderedKey=renderKey;
+  if(keepScroll) body.scrollTop=keepScroll;
+  syncStatsCollapse($('popup-subject-stats'));
+}
+function wireAttnRows(body){
+  body.querySelectorAll('[data-attn-student]').forEach(function(b){
+    if(b.dataset.wired) return;
+    b.dataset.wired='1';
+    b.addEventListener('click',function(){
+      openStudentStats(b.dataset.attnStudent,b);
+    });
+  });
+}
+$('subjectStatsMoreBtn').addEventListener('click',function(){
+  var subject=currentSubjectStatsId
+    ? subjectById(currentSubjectStatsId) : null;
+  if(subject) openSubjectStatsMenu(subject);
+});
+(function(){
+  var popup=$('popup-subject-stats'),
+      body=popup?popup.querySelector('.popup-body'):null;
+  if(body) body.addEventListener('scroll',function(){
+    syncStatsCollapse(popup);
+  },{passive:true});
+})();
+</script>
+

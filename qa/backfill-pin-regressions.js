@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Targeted regressions: recording a missed past lecture
-   (backfill) PIN gate, v2.9.9-beta scope freeze.
+   (backfill) PIN gate, carried into v3.0.2 stable.
    Exact external-QA case: Mon 21 Dec 2026 backfill while
    today is Sat 26 Dec 2026. Source + extracted-function
    probes; no APK/package needed. */
@@ -24,8 +24,8 @@ function t(name,cond,detail){
 const has=s=>html.includes(s);
 const idx=s=>html.indexOf(s);
 
-t('version stamp v2.9.9-beta',
-  has("window.APP_VERSION='2.9.9-beta'"));
+t('version stamp v3.0.10',
+  has("window.APP_VERSION='3.0.10'"));
 t('scope freeze: no older-reason/archive-prompt/minor expansion',
   !has('correctionReason')&&!has('requireCorrectionGate')&&
   !has('4 teaching days')&&!has('Correction reason')&&
@@ -131,7 +131,7 @@ t('audit: missed past cancelled creation logged cancel/backfill',
 t('audit enums survive backup/restore coercion',
   has("'lecture-created':1")&&has('backfill:1'));
 t('create paths audit past only, today/future-cancelled unchanged',
-  has("if(date<todayISO())\n    auditLectureTransition(null,deepCopy(lec),'backfill');")&&
+  has("if(lec.date<todayISO())\n    auditLectureTransition(null,deepCopy(lec),'backfill');")&&
   has("date<todayISO()?'backfill':'cancel'"));
 t('copy: Privacy/Help/Whats new state PIN scope plainly',
   has('recording a missed past lecture')&&

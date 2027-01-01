@@ -28,17 +28,23 @@ import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
+import android.net.http.SslError;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -73,8 +79,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Class Attendance — fully offline WebView shell.
- * No INTERNET permission, no accounts, no sync. Records live in
+ * Class Attendance — local-first WebView shell.
+ * The native updater is the only network client; this WebView is
+ * blocked from the network. No accounts, no sync. Records live in
  * app-private storage, mirrored to an internal file on every save.
  * Once a day (when records exist) an automatic backup copy is also
  * written OUTSIDE the app folder, but ONLY to a folder the user has
@@ -88,6 +95,9 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
 
     private WebView webView;
+    private UpdateManager updateManager;
+    private volatile boolean pendingOpenUpdates;
+    private static final int NOTIFICATION_PERMISSION_REQUEST = 1003;
     private ValueCallback<Uri[]> filePathCallback;
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int SAF_TREE_REQUEST = 1002;
@@ -99,6 +109,10 @@ public class MainActivity extends Activity {
     private static final String PREF_LAST_AUTO_STATUS = "lastAutoBackupStatus";
     private static final String PREF_LAST_AUTO_STATUS_AT = "lastAutoBackupStatusAt";
     private static final String PREF_SAF_TREE_URI = "safTreeUri";
+    private static final String PREF_LAST_AUTO_REASON = "lastAutoBackupReason";
+    private static final String PREF_LAST_AUTO_HASH = "lastAutoBackupHash";
+    private static final String PREF_APP_LOG = "appLogV1";
+    private final Object appLogLock = new Object();
     private static final long WEEK_MS = 7L * 24 * 60 * 60 * 1000;
     private static final long RETRY_MS = 60L * 60 * 1000;
     private static final int AUTO_BACKUPS_KEPT = 7;
@@ -129,6 +143,10 @@ public class MainActivity extends Activity {
     private final Object backupFolderLock = new Object();
     private volatile long backupFolderGeneration;
     private volatile long pendingAutoBackupGeneration;
+    private volatile String pendingAutoBackupHash;
+    private volatile String pendingAutoStateJson;
+    private volatile String pendingAutoStateHash;
+    private ScheduledFuture<?> pendingAutoBackupTask;
     private volatile long folderPickerGeneration;
     // Clear-all-data guards: a queued/in-flight mirror write or the
     // onPause mirror flush must never resurrect wiped data.
@@ -185,6 +203,10 @@ public class MainActivity extends Activity {
             Executors.newSingleThreadExecutor();
     private final AtomicBoolean shareAppBusy = new AtomicBoolean(false);
     private final AtomicBoolean shareBackupBusy = new AtomicBoolean(false);
+    // Pre-install backup gate single-flight: re-entry (double tap,
+    // unknown-apps retry, installer cancel retry) never writes a
+    // second backup for the same verified snapshot.
+    private final AtomicBoolean installBackupBusy = new AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final SecureRandom secureRandom = new SecureRandom();
     // Last native haptic attempt, for Copy diagnostics. Counts/state
@@ -196,6 +218,10 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         restoreLaunch = savedInstanceState != null;
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        updateManager = UpdateManager.get(this);
+        pendingOpenUpdates = getIntent() != null
+                && getIntent().getBooleanExtra(
+                        UpdateManager.EXTRA_OPEN_UPDATES, false);
         pruneShareCache(10 * 60 * 1000L); // stale shared Excel/APK copies; fresh shares kept
         ShareChosenReceiver.setListener(this::onShareChosen);
 
@@ -229,9 +255,30 @@ public class MainActivity extends Activity {
         // Single bundled asset, nothing to HTTP-cache: keep the
         // WebView cache from growing (storage audit v2.8.7).
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setDatabaseEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
+        // Updater-build hardening: the page is one bundled asset and
+        // must never reach the network or arbitrary files, even
+        // though the native updater now holds INTERNET permission.
+        settings.setDatabaseEnabled(false);
+        // Defect 134 (code96): file access off. The bundled asset
+        // still loads: file:///android_asset (and android_res)
+        // remain accessible with file access disabled, per
+        // WebSettings docs; shouldInterceptRequest still only
+        // allows the bundled asset + data/blob. Updater, backup
+        // and share are native (SAF/content URIs), never file://
+        // in the WebView, so they are unaffected.
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setSavePassword(false);
+        settings.setSaveFormData(false);
+        if (Build.VERSION.SDK_INT >= 26) {
+            settings.setSafeBrowsingEnabled(true);
+        }
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setBuiltInZoomControls(false);
@@ -246,7 +293,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(
-                    WebView view, android.webkit.WebResourceRequest request) {
+                    WebView view, WebResourceRequest request) {
                 return shouldOverrideUrlLoading(view,
                         request == null || request.getUrl() == null
                                 ? null : request.getUrl().toString());
@@ -254,22 +301,81 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                // Fully offline: only the bundled asset may load in-app.
-                // The two credit links (LinkedIn/GitHub) open externally
-                // via ACTION_VIEW; every other external URL is blocked.
-                if (url != null && url.startsWith("file:///android_asset/")) {
-                    return false;
-                }
-                if (url != null && (url.startsWith("https://www.linkedin.com/in/mhammadpk")
-                        || url.startsWith("https://linkedin.com/in/mhammadpk")
-                        || url.startsWith("https://github.com/RealMuhammadHammad"))) {
+                // Only the bundled asset may load in-app. The two
+                // credit links open externally, matched by exact
+                // scheme/host/path segments — never by prefix, so a
+                // lookalike profile cannot ride the allowlist.
+                if (isBundledAssetUrl(url)) return false;
+                Uri uri = url == null ? null : Uri.parse(url);
+                if (uri != null
+                        && "https".equalsIgnoreCase(uri.getScheme())
+                        && uri.getUserInfo() == null
+                        && (uri.getPort() == -1 || uri.getPort() == 443)
+                        && isAllowedCreditLink(uri)) {
                     try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     } catch (Exception ignored) {
                         // No browser available: stay in the app.
                     }
                 }
                 return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView view, WebResourceRequest request) {
+                String url = request == null || request.getUrl() == null
+                        ? null : request.getUrl().toString();
+                return interceptWebRequest(url);
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView view, String url) {
+                return interceptWebRequest(url);
+            }
+
+            // Defect 131 (code96): renderer process death (OOM /
+            // GPU crash) must not crash the app or lose records.
+            // Records live in DOM storage + the native mirror, so
+            // recreating the activity reloads the bundled asset
+            // with records intact. A prefs-backed guard stops a
+            // crash loop: more than 2 recoveries in 60s ends the
+            // app plainly instead of recreating forever.
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                                               RenderProcessGoneDetail detail) {
+                long now = System.currentTimeMillis();
+                long windowStart = prefs.getLong(
+                        "renderGoneWindowStart", 0L);
+                int count = prefs.getInt("renderGoneCount", 0);
+                if (now - windowStart > 60_000L) {
+                    windowStart = now;
+                    count = 0;
+                }
+                count++;
+                prefs.edit()
+                        .putLong("renderGoneWindowStart", windowStart)
+                        .putInt("renderGoneCount", count)
+                        .apply();
+                if (count > 2) {
+                    Toast.makeText(MainActivity.this,
+                            "Class Attendance could not recover. "
+                                    + "Your records are saved on this phone.",
+                            Toast.LENGTH_LONG).show();
+                    finish();
+                    return true;
+                }
+                recreate();
+                return true;
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view,
+                                           SslErrorHandler handler,
+                                           SslError error) {
+                // Never proceed past a certificate error.
+                if (handler != null) handler.cancel();
             }
         });
 
@@ -313,8 +419,80 @@ public class MainActivity extends Activity {
         if (restored == null || restored.getSize() == 0) {
             webView.loadUrl("file:///android_asset/index.html");
         }
+        updateManager.setListener(this::pushUpdateState);
+        updateManager.onAppOpened();
+        if (pendingOpenUpdates) {
+            pendingOpenUpdates = false;
+            mainHandler.postDelayed(this::openUpdatesInPage, 700);
+        }
     }
 
+
+    private static boolean isBundledAssetUrl(String url) {
+        if (url == null) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            if (!"file".equalsIgnoreCase(uri.getScheme())) return false;
+            String path = uri.getPath();
+            return path != null
+                    && path.startsWith("/android_asset/")
+                    && !path.contains("..")
+                    && !path.contains("\\");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isAllowedCreditLink(Uri uri) {
+        String host = uri.getHost();
+        java.util.List<String> parts = uri.getPathSegments();
+        if (host == null || parts == null) return false;
+        if (("www.linkedin.com".equalsIgnoreCase(host)
+                || "linkedin.com".equalsIgnoreCase(host))
+                && parts.size() >= 2
+                && "in".equals(parts.get(0))
+                && "mhammadpk".equals(parts.get(1))) {
+            return true;
+        }
+        return "github.com".equalsIgnoreCase(host)
+                && !parts.isEmpty()
+                && "RealMuhammadHammad".equals(parts.get(0));
+    }
+
+    /** The WebView gets no network at all. Only the bundled asset
+        and in-page data/blob URLs (Excel generation) may load. */
+    private WebResourceResponse interceptWebRequest(String url) {
+        if (isBundledAssetUrl(url)
+                || (url != null && (url.startsWith("data:")
+                        || url.startsWith("blob:")))) {
+            return null;
+        }
+        return new WebResourceResponse(
+                "text/plain", "utf-8", 403, "Blocked",
+                null, new ByteArrayInputStream(new byte[0]));
+    }
+
+    private void pushUpdateState(String stateJson) {
+        if (webView == null) return;
+        String js = "(function(){try{if(window.__updateState)"
+                + "window.__updateState(" + JSONObject.quote(stateJson)
+                + ");}catch(e){}})()";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void openUpdatesInPage() {
+        if (webView == null) return;
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "(function(){try{if(window.__openUpdates)"
+                                + "window.__openUpdates();}catch(e){}})()",
+                        null);
+            }
+        });
+    }
 
     private boolean isNightMode() {
         int mode = getResources().getConfiguration().uiMode
@@ -396,6 +574,43 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* Privacy-safe on-phone log (defect 37): fixed action/result/
+       reason codes only, last 200, never names, rolls, records,
+       PIN/recovery or backup contents. Copy/share is user-chosen
+       in the web layer; nothing is sent automatically. */
+    private static String safeLogCode(String v, String fallback) {
+        if (v == null) return fallback;
+        String s = v.toLowerCase(Locale.US).replaceAll("[^a-z0-9-]", "-");
+        return s.length() > 48 ? s.substring(0, 48) : s;
+    }
+    private void logAppEvent(String action, String result, String reason) {
+        try {
+            synchronized (appLogLock) {
+                JSONArray arr;
+                try { arr = new JSONArray(prefs.getString(PREF_APP_LOG, "[]")); }
+                catch (Exception e) { arr = new JSONArray(); }
+                JSONObject e = new JSONObject();
+                e.put("t", System.currentTimeMillis());
+                e.put("action", safeLogCode(action, "app"));
+                e.put("result", safeLogCode(result, "info"));
+                e.put("reason", safeLogCode(reason, ""));
+                arr.put(e);
+                while (arr.length() > 200) arr.remove(0);
+                prefs.edit().putString(PREF_APP_LOG, arr.toString()).apply();
+            }
+        } catch (Exception ignored) {}
+    }
+    private void pushBackupFolderState() {
+        if (webView == null) return;
+        final boolean chosen = validSafTreeUri() != null;
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(
+                "(function(){try{window.__backupFolderChanged&&"
+                + "window.__backupFolderChanged(" + chosen + ");}catch(e){}})()",
+                null);
+        });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -422,7 +637,13 @@ public class MainActivity extends Activity {
                     }
                     String oldTreeStr = prefs.getString(PREF_SAF_TREE_URI, null);
                     getContentResolver().takePersistableUriPermission(tree, flags);
-                    prefs.edit().putString(PREF_SAF_TREE_URI, tree.toString()).apply();
+                    prefs.edit().putString(PREF_SAF_TREE_URI, tree.toString())
+                            // Defect 88: a Failed status from the old
+                            // folder (or an older version that saved
+                            // no reason) must not haunt the new one.
+                            .remove(PREF_LAST_AUTO_STATUS)
+                            .remove(PREF_LAST_AUTO_STATUS_AT)
+                            .remove(PREF_LAST_AUTO_REASON).apply();
                     // Successful rechoose releases the OLD folder
                     // grant; a failed/cancelled rechoose never
                     // reaches here, so the old folder stays intact.
@@ -436,6 +657,11 @@ public class MainActivity extends Activity {
                                                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                         } catch (Exception ignored) {}
                     }
+                    if (updateManager != null) {
+                        pushUpdateState(updateManager.stateJson());
+                    }
+                    logAppEvent("folder", "ok", "chosen");
+                    pushBackupFolderState();
                     String json = null;
                     synchronized (backupFolderLock) {
                         if (pendingAutoBackupGeneration == pickerGen) {
@@ -445,8 +671,9 @@ public class MainActivity extends Activity {
                     }
                     if (json != null) {
                         final String pendingJson = json;
+                        final String pendingHash = pendingAutoBackupHash;
                         new Thread(() -> writeAutoBackup(
-                                pendingJson, pickerGen)).start();
+                                pendingJson, pickerGen, pendingHash)).start();
                     } else {
                         Toast.makeText(this, "Backup folder saved.",
                                 Toast.LENGTH_SHORT).show();
@@ -455,6 +682,10 @@ public class MainActivity extends Activity {
                     synchronized (backupFolderLock) {
                         pendingAutoBackupJson = null;
                     }
+                    logAppEvent("folder", "failed",
+                            e instanceof SecurityException
+                                    ? "folder-permission" : "folder-unavailable");
+                    pushBackupFolderState();
                     requestNativePrompt("storage-error");
                 }
             } else {
@@ -464,6 +695,8 @@ public class MainActivity extends Activity {
                             && pendingAutoBackupGeneration == pickerGen;
                     pendingAutoBackupJson = null;
                 }
+                logAppEvent("folder", "info", "picker-cancelled");
+                pushBackupFolderState();
                 if (hadPending) {
                     // Picker cancelled after the automatic-backup
                     // sheet: explain once in the web sheet. An
@@ -501,12 +734,36 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(
+                UpdateManager.EXTRA_OPEN_UPDATES, false)) {
+            openUpdatesInPage();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+                                           String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(
+                requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST
+                && updateManager != null) {
+            updateManager.markNotificationAsked();
+            pushUpdateState(updateManager.stateJson());
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (updateManager != null) {
+            updateManager.onAppOpened();
+            // Returning from unknown-apps settings with permission
+            // granted retries the installer once, reusing the
+            // verified backup (no duplicate backup write).
+            updateManager.maybeRetryInstallAfterPermission();
+        }
         // No reload, no splash on resume: returning from recents,
         // share sheet, file chooser or another app must show the
         // page exactly as it was left.
@@ -526,6 +783,7 @@ public class MainActivity extends Activity {
         // the last verified/failed-save mirror payload, never a
         // recovery placeholder.
         flushMirror();
+        flushAutoBackup();
         if (webView != null && !suppressPauseCapture) {
             webView.evaluateJavascript(
                     "(function(){try{if(window.__flushMirror)window.__flushMirror();}catch(e){}})()",
@@ -726,37 +984,68 @@ public class MainActivity extends Activity {
         wrapper.put("app", "cr-attendance");
         wrapper.put("exportedAt", payload.optString("exportedAt", ""));
         if (payload.has("counts")) wrapper.put("counts", payload.get("counts"));
-        wrapper.put("checksum", simpleHash(payloadText));
+        wrapper.put("checksum", simpleHash(jsCanonicalJson(payload, false)));
         wrapper.put("payload", new JSONObject(payloadText));
         return wrapper.toString(2);
     }
 
-    private static boolean sameLocalDay(long a, long b) {
-        java.util.Calendar ca = java.util.Calendar.getInstance();
-        java.util.Calendar cb = java.util.Calendar.getInstance();
-        ca.setTimeInMillis(a); cb.setTimeInMillis(b);
-        return ca.get(java.util.Calendar.YEAR)
-                == cb.get(java.util.Calendar.YEAR)
-                && ca.get(java.util.Calendar.DAY_OF_YEAR)
-                == cb.get(java.util.Calendar.DAY_OF_YEAR);
-    }
-
+    /* Defect 94: today's automatic backup REFRESHES whenever the
+       records change. The old one-success-per-day rule froze the
+       day's copy at the first (all-present) save, so a restore
+       turned absentees present and dropped later classes. Now:
+       content-hash decides, taps debounce 15s, pause/background
+       flushes immediately, write is readback-verified before any
+       success is recorded, pruning keeps the newest copy of each
+       of the latest 7 days (manual backups never match the auto
+       prefix and are never touched). */
     private void maybeAutoBackup(String stateJson) {
         try {
+            if (stateJson == null) return;
+            String hash = mirrorHash(stateJson);
+            if (hash.equals(prefs.getString(PREF_LAST_AUTO_HASH, ""))
+                    && "ok".equals(prefs.getString(
+                            PREF_LAST_AUTO_STATUS, ""))) {
+                return; // today's copy already holds exactly this
+            }
             long now = System.currentTimeMillis();
-            long last = prefs.getLong(PREF_LAST_AUTO_BACKUP, 0);
-            // One successful automatic backup per local calendar
-            // day; a failed attempt may retry after RETRY_MS the
-            // same day, but success closes the day.
-            if (last > 0 && sameLocalDay(last, now)) return;
             long lastAttempt = prefs.getLong(PREF_LAST_AUTO_ATTEMPT, 0);
             if (lastAttempt > 0 && now - lastAttempt < RETRY_MS
                     && "failed".equals(prefs.getString(
-                            PREF_LAST_AUTO_STATUS, ""))) return;
-            // Prefer the web layer's own full schema-v3 backup string
-            // (window.__getBackupJson, checksum included) written
-            // verbatim; fall back to rebuilding from the mirror only
-            // if the page cannot supply it.
+                            PREF_LAST_AUTO_STATUS, ""))
+                    && hash.equals(pendingAutoStateHash)) return;
+            synchronized (backupFolderLock) {
+                pendingAutoStateJson = stateJson;
+                pendingAutoStateHash = hash;
+                if (pendingAutoBackupTask != null) {
+                    pendingAutoBackupTask.cancel(false);
+                    pendingAutoBackupTask = null;
+                }
+            }
+            if (!resumed) { flushAutoBackup(); return; }
+            synchronized (backupFolderLock) {
+                if (mirrorExecutor.isShutdown()) return;
+                pendingAutoBackupTask = mirrorExecutor.schedule(
+                        this::flushAutoBackup, 15, TimeUnit.SECONDS);
+            }
+        } catch (Exception ignored) {
+            // Auto-backup must never break marking; manual backup remains.
+        }
+    }
+
+    private void flushAutoBackup() {
+        final String stateJson;
+        final String hash;
+        synchronized (backupFolderLock) {
+            if (pendingAutoBackupTask != null) {
+                pendingAutoBackupTask.cancel(false);
+                pendingAutoBackupTask = null;
+            }
+            stateJson = pendingAutoStateJson;
+            hash = pendingAutoStateHash;
+            pendingAutoStateJson = null;
+        }
+        if (stateJson == null) return;
+        try {
             if (webView != null) {
                 runOnUiThread(() -> {
                     try {
@@ -768,20 +1057,20 @@ public class MainActivity extends Activity {
                                 if (!isUsableBackupJson(backup)) {
                                     backup = buildAutoBackupJson(stateJson);
                                 }
-                                if (backup != null) proceedAutoBackup(backup);
+                                if (backup != null) {
+                                    proceedAutoBackup(backup, hash);
+                                }
                             });
                     } catch (Exception e) {
                         String backup = buildAutoBackupJson(stateJson);
-                        if (backup != null) proceedAutoBackup(backup);
+                        if (backup != null) proceedAutoBackup(backup, hash);
                     }
                 });
             } else {
                 String backup = buildAutoBackupJson(stateJson);
-                if (backup != null) proceedAutoBackup(backup);
+                if (backup != null) proceedAutoBackup(backup, hash);
             }
-        } catch (Exception ignored) {
-            // Auto-backup must never break marking; manual backup remains.
-        }
+        } catch (Exception ignored) {}
     }
 
     /** A verbatim JS backup is usable only as a .cabackup wrapper
@@ -803,7 +1092,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void proceedAutoBackup(String backup) {
+    private void proceedAutoBackup(String backup, String stateHash) {
         try {
             long now = System.currentTimeMillis();
             prefs.edit().putLong(PREF_LAST_AUTO_ATTEMPT, now).apply();
@@ -814,7 +1103,7 @@ public class MainActivity extends Activity {
                 // generation stamp cancels this queued write if
                 // the folder is cleared/rechosen before it runs.
                 final long gen = backupFolderGeneration;
-                shareExecutor.execute(() -> writeAutoBackup(backup, gen));
+                shareExecutor.execute(() -> writeAutoBackup(backup, gen, stateHash));
             } else if (resumed) {
                 // No explicitly chosen folder: write NOTHING (never
                 // Downloads/shared by default); prompt at most
@@ -824,6 +1113,7 @@ public class MainActivity extends Activity {
                 prefs.edit().putLong(PREF_LAST_AUTO_PROMPT, now).apply();
                 synchronized (backupFolderLock) {
                     pendingAutoBackupJson = backup;
+                    pendingAutoBackupHash = stateHash;
                     pendingAutoBackupGeneration = backupFolderGeneration;
                 }
                 runOnUiThread(this::promptForBackupFolder);
@@ -917,6 +1207,10 @@ public class MainActivity extends Activity {
             backup.put("autoBackup", true);
             backup.put("exportedAt", iso.format(new Date()));
             backup.put("counts", counts);
+            // Defect 38 root cause: fallback payload omitted its
+            // data checksum, so readback verification always
+            // rejected the pending daily backup after folder choice.
+            backup.put("checksum", simpleHash(jsCanonicalJson(data, false)));
             backup.put("data", data);
             // Same .cabackup wrapper as web backups; checksum via
             // the JS simpleHash twin above.
@@ -936,44 +1230,56 @@ public class MainActivity extends Activity {
                 + BACKUP_EXT;
     }
 
-    private void writeAutoBackup(String backupJson, long generation) {
-        // Cancelled by clear-folder / clear-all / rechoose since
-        // this write was queued: write nothing, say nothing.
+    private void writeAutoBackup(String backupJson, long generation,
+                                 String stateHash) {
         if (generation != backupFolderGeneration) return;
-        boolean ok;
-        try {
-            // Chosen SAF folder only; writeAutoBackupSaf returns
-            // false when no valid chosen folder exists.
-            ok = writeAutoBackupSaf(backupJson, generation);
-        } catch (Exception e) {
-            ok = false;
+        String reason = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try { reason = writeAutoBackupSaf(backupJson, generation); }
+            catch (SecurityException e) { reason = "folder-permission"; }
+            catch (java.io.IOException e) { reason = "write-failed"; }
+            catch (Exception e) { reason = "folder-unavailable"; }
+            if (reason == null || generation != backupFolderGeneration) break;
+            // One immediate retry for transient provider/write/
+            // verify failures; permission/invalid data cannot heal.
+            if ("folder-permission".equals(reason)
+                    || "invalid-backup".equals(reason)
+                    || "folder-unavailable".equals(reason)) break;
+            try { Thread.sleep(750); } catch (Exception ignored) {}
         }
         if (generation != backupFolderGeneration) return;
         long doneAt = System.currentTimeMillis();
-        if (ok) {
-            // Readback-verified write (verifyWrittenBackup inside
-            // writeAutoBackupSaf) is the only path here; pruning
-            // already happened after that verification, auto
-            // prefix only, latest AUTO_BACKUPS_KEPT kept.
+        if (reason == null) {
             prefs.edit().putLong(PREF_LAST_AUTO_BACKUP, doneAt)
+                    .putString(PREF_LAST_AUTO_HASH,
+                            stateHash == null ? "" : stateHash)
                     .putString(PREF_LAST_AUTO_STATUS, "ok")
                     .putLong(PREF_LAST_AUTO_STATUS_AT, doneAt)
-                    .apply();
+                    .remove(PREF_LAST_AUTO_REASON).apply();
+            logAppEvent("backup", "ok", "daily");
         } else {
             prefs.edit().putString(PREF_LAST_AUTO_STATUS, "failed")
                     .putLong(PREF_LAST_AUTO_STATUS_AT, doneAt)
-                    .apply();
-            runOnUiThread(() -> Toast.makeText(this,
-                    "Daily backup failed — More \u2192 Backup \u2192 Save backup.",
-                    Toast.LENGTH_LONG).show());
+                    .putString(PREF_LAST_AUTO_REASON, reason).apply();
+            logAppEvent("backup", "failed", reason);
         }
+        final boolean ok = reason == null;
+        final String finalReason = reason == null ? "" : reason;
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(
+                "(function(){try{window.__autoBackupResult&&"
+                + "window.__autoBackupResult(" + ok + ","
+                + JSONObject.quote(finalReason) + ");}catch(e){}})()",
+                null);
+        });
     }
 
     /** User-chosen folder via SAF persisted permission (any version;
         the only route on Android 5–9). Same write-first rule. */
-    private boolean writeAutoBackupSaf(String backupJson, long generation) throws Exception {
+    private String writeAutoBackupSaf(String backupJson, long generation) throws Exception {
+        if (!isUsableBackupJson(backupJson)) return "invalid-backup";
         Uri tree = validSafTreeUri();
-        if (tree == null) return false;
+        if (tree == null) return "folder-unavailable";
         ContentResolver resolver = getContentResolver();
         String treeDocId = DocumentsContract.getTreeDocumentId(tree);
         Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, treeDocId);
@@ -993,15 +1299,15 @@ public class MainActivity extends Activity {
         String filename = uniqueBackupFilename(
                 autoBackupFilename(), existingNames);
 
-        if (generation != backupFolderGeneration) return false;
+        if (generation != backupFolderGeneration) return "cancelled";
         Uri doc = DocumentsContract.createDocument(
                 resolver, parentUri, BACKUP_MIME, filename);
-        if (doc == null) return false;
+        if (doc == null) return "create-failed";
         try (OutputStream out = resolver.openOutputStream(doc, "wt")) {
             if (out == null) {
                 try { DocumentsContract.deleteDocument(resolver, doc); }
                 catch (Exception ignored) {}
-                return false;
+                return "write-failed";
             }
             out.write(backupJson.getBytes(StandardCharsets.UTF_8));
             out.flush();
@@ -1017,7 +1323,8 @@ public class MainActivity extends Activity {
             // mid-write: remove the copy just made.
             try { DocumentsContract.deleteDocument(resolver, doc); }
             catch (Exception ignored) {}
-            return false;
+            return generation != backupFolderGeneration
+                    ? "cancelled" : "verify-failed";
         }
         List<Object[]> existing = new ArrayList<>(); // [docUri, lastModified]
         try (Cursor c = resolver.query(childrenUri,
@@ -1031,17 +1338,33 @@ public class MainActivity extends Activity {
                     if (!isAutoBackupName(name)) continue;
                     existing.add(new Object[]{
                             DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)),
-                            c.getLong(2)});
+                            c.getLong(2), name});
                 }
             }
         }
-        Collections.sort(existing, (a, b) -> Long.compare((Long) b[1], (Long) a[1]));
-        for (int i = AUTO_BACKUPS_KEPT; i < existing.size(); i++) {
-            try {
-                DocumentsContract.deleteDocument(resolver, (Uri) existing.get(i)[0]);
-            } catch (Exception ignored) { /* extra copy only */ }
+        // Keep the newest verified copy of each of the latest 7
+        // days; today's refreshed copy supersedes today's older
+        // ones only after it verified above. Manual backups never
+        // match the auto prefix, so they are never pruned.
+        existing.sort((a, b) -> Long.compare((Long) b[1], (Long) a[1]));
+        Set<String> keptDays = new HashSet<>();
+        for (Object[] item : existing) {
+            String name = (String) item[2];
+            String day = name != null
+                    && name.length() > AUTO_BACKUP_PREFIX.length() + 10
+                    ? name.substring(AUTO_BACKUP_PREFIX.length(),
+                            AUTO_BACKUP_PREFIX.length() + 10) : name;
+            boolean keep = keptDays.contains(day)
+                    ? false
+                    : keptDays.size() < AUTO_BACKUPS_KEPT
+                            && keptDays.add(day);
+            if (!keep) {
+                try {
+                    DocumentsContract.deleteDocument(resolver, (Uri) item[0]);
+                } catch (Exception ignored) { /* extra copy only */ }
+            }
         }
-        return true;
+        return null;
     }
 
     /** The chosen SAF tree, only while a persisted WRITE grant for it
@@ -1056,6 +1379,42 @@ public class MainActivity extends Activity {
         }
         prefs.edit().remove(PREF_SAF_TREE_URI).apply();
         return null;
+    }
+
+    /** A verified manual backup in the chosen folder satisfies
+        today's daily backup: no second automatic attempt minutes
+        later, and no stale Failed row beside a fresh Last backup
+        (defect 88). */
+    private void markDailySatisfiedByVerifiedBackup() {
+        long now = System.currentTimeMillis();
+        String hash;
+        synchronized (mirrorLock) { hash = lastWrittenMirrorHash; }
+        prefs.edit().putLong(PREF_LAST_AUTO_BACKUP, now)
+                .putString(PREF_LAST_AUTO_HASH, hash == null ? "" : hash)
+                .putString(PREF_LAST_AUTO_STATUS, "ok")
+                .putLong(PREF_LAST_AUTO_STATUS_AT, now)
+                .remove(PREF_LAST_AUTO_REASON).apply();
+    }
+
+    /** Display name of the chosen folder (e.g. "Class
+        Attendance"), so Backup can show WHICH folder, not just
+        "Chosen" (defect 87). Name only, never a path. */
+    private String backupFolderDisplayName() {
+        try {
+            Uri tree = validSafTreeUri();
+            if (tree == null) return "";
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(
+                    tree, DocumentsContract.getTreeDocumentId(tree));
+            try (Cursor c = getContentResolver().query(doc,
+                    new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    String n = c.getString(0);
+                    if (n != null && !n.trim().isEmpty()) return n.trim();
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
     }
 
     /** Native-origin prompts are web Apple sheets, never native
@@ -1157,6 +1516,15 @@ public class MainActivity extends Activity {
         least as new as the caller's. False only when this payload
         was needed and could not be written+verified. */
     private boolean queueMirror(String json, boolean immediate) {
+        if (json == null || json.length() < 2
+                || json.length() > 20 * 1024 * 1024) {
+            return false;
+        }
+        try {
+            new JSONObject(json);
+        } catch (Exception e) {
+            return false;
+        }
         final long seq;
         final long gen;
         synchronized (mirrorLock) {
@@ -1919,6 +2287,280 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    /** JS JSON.stringify canonical form of a parsed JSON value.
+        org.json's own toString escapes "/" and orders differently,
+        so it cannot reproduce the web layer's simpleHash checksum
+        for names like "Maths/Stats". This serializer matches
+        JSON.stringify: insertion order (or sorted keys for the
+        data-consistency token), minimal string escapes, JS number
+        formatting. */
+    private static String jsCanonicalJson(Object value, boolean sortKeys)
+            throws Exception {
+        StringBuilder out = new StringBuilder();
+        writeJsCanonical(value, sortKeys, out);
+        return out.toString();
+    }
+
+    private static void writeJsCanonical(Object value, boolean sortKeys,
+                                         StringBuilder out)
+            throws Exception {
+        if (value == null || value == JSONObject.NULL) {
+            out.append("null");
+            return;
+        }
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            java.util.List<String> keys = new ArrayList<>();
+            Iterator<String> it = object.keys();
+            while (it.hasNext()) keys.add(it.next());
+            if (sortKeys) Collections.sort(keys);
+            out.append('{');
+            boolean first = true;
+            for (String key : keys) {
+                Object child = object.opt(key);
+                if (child == null) continue;
+                if (!first) out.append(',');
+                first = false;
+                writeJsString(key, out);
+                out.append(':');
+                writeJsCanonical(child, sortKeys, out);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            out.append('[');
+            for (int i = 0; i < array.length(); i++) {
+                if (i > 0) out.append(',');
+                writeJsCanonical(array.opt(i), sortKeys, out);
+            }
+            out.append(']');
+            return;
+        }
+        if (value instanceof String) {
+            writeJsString((String) value, out);
+            return;
+        }
+        if (value instanceof Boolean) {
+            out.append(value.toString());
+            return;
+        }
+        if (value instanceof Number) {
+            double d = ((Number) value).doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                out.append("null");
+            } else if (d == Math.floor(d) && Math.abs(d) < 1e21) {
+                out.append(Long.toString((long) d));
+            } else {
+                String text = Double.toString(d);
+                int e = text.indexOf('E');
+                if (e >= 0) {
+                    String mantissa = text.substring(0, e);
+                    int exponent = Integer.parseInt(text.substring(e + 1));
+                    text = mantissa + "e" + (exponent >= 0 ? "+" : "")
+                            + exponent;
+                }
+                out.append(text);
+            }
+            return;
+        }
+        writeJsString(String.valueOf(value), out);
+    }
+
+    private static void writeJsString(String value, StringBuilder out) {
+        out.append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"': out.append("\\\""); break;
+                case '\\': out.append("\\\\"); break;
+                case '\b': out.append("\\b"); break;
+                case '\f': out.append("\\f"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (c < 0x20
+                            || (Character.isHighSurrogate(c)
+                                    && (i + 1 >= value.length()
+                                            || !Character.isLowSurrogate(
+                                                    value.charAt(i + 1))))
+                            || (Character.isLowSurrogate(c)
+                                    && (i == 0
+                                            || !Character.isHighSurrogate(
+                                                    value.charAt(i - 1))))) {
+                        out.append(String.format(Locale.US,
+                                "\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        out.append('"');
+    }
+
+    private static boolean containsSecretKey(Object value) {
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            Iterator<String> it = object.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                String lower = key.toLowerCase(Locale.US);
+                if (lower.startsWith("pin")
+                        || lower.startsWith("recovery")
+                        || lower.startsWith("password")) {
+                    return true;
+                }
+                if (containsSecretKey(object.opt(key))) return true;
+            }
+        } else if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) {
+                if (containsSecretKey(array.opt(i))) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Core data shape shared by the backup payload and the native
+        mirror, normalised the way buildBackupObject strips legacy
+        fields. Sorted-key canonical form feeds the consistency
+        token, so key order can never cause a false mismatch. */
+    private JSONObject normalizedCoreData(JSONObject source)
+            throws Exception {
+        JSONObject core = new JSONObject();
+        core.put("version", 3);
+        String[] collections = {"semesters", "students", "subjects",
+                "lectures", "timetable", "skipped", "teachers"};
+        for (String key : collections) {
+            Object value = source.opt(key);
+            if (value == null || value == JSONObject.NULL) {
+                core.put(key, new JSONArray());
+            } else if (value instanceof JSONArray) {
+                core.put(key, new JSONArray(value.toString()));
+            } else if (value instanceof JSONObject) {
+                core.put(key, new JSONObject(value.toString()));
+            } else {
+                core.put(key, value);
+            }
+        }
+        String[] ids = {"currentSemesterId", "selectedSemesterId"};
+        for (String key : ids) {
+            Object value = source.opt(key);
+            core.put(key, value == null ? JSONObject.NULL : value);
+        }
+        stripLegacyFields(core.optJSONArray("students"),
+                new String[]{"email", "lastWarnedAt"});
+        stripLegacyFields(core.optJSONArray("subjects"),
+                new String[]{"fullName"});
+        stripLegacyFields(core.optJSONArray("lectures"),
+                new String[]{"subjectFullName"});
+        JSONObject settings = new JSONObject();
+        JSONObject sourceSettings = source.optJSONObject("settings");
+        String[] settingKeys = {"rollPrefix", "rollDigits",
+                "eligibilityPct", "warningPct", "minLectures",
+                "nextStudentN", "seq"};
+        for (String key : settingKeys) {
+            if (sourceSettings != null && sourceSettings.has(key)
+                    && !sourceSettings.isNull(key)) {
+                settings.put(key, sourceSettings.get(key));
+            }
+        }
+        settings.put("haptics", sourceSettings == null
+                || sourceSettings.optBoolean("haptics", true));
+        core.put("settings", settings);
+        return core;
+    }
+
+    private static void stripLegacyFields(JSONArray array, String[] keys) {
+        if (array == null) return;
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null) continue;
+            for (String key : keys) item.remove(key);
+        }
+    }
+
+    private String dataToken(JSONObject coreData) {
+        try {
+            return mirrorHash(jsCanonicalJson(coreData, true));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Token of the data the app currently holds (newest mirror
+        payload first), or null when no mirror exists yet. */
+    private String currentDataToken() {
+        try {
+            String mirror = pendingMirrorJson;
+            if (mirror == null || mirror.length() < 2) {
+                mirror = readFileString(new File(getFilesDir(), MIRROR_FILE));
+            }
+            if (mirror == null || mirror.length() < 2) return null;
+            JSONObject state = new JSONObject(mirror);
+            if (state.optJSONArray("students") == null
+                    && state.optJSONArray("subjects") == null
+                    && state.optJSONArray("lectures") == null) {
+                return null;
+            }
+            return dataToken(normalizedCoreData(state));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Full native validation of a pre-install backup: wrapper and
+        payload checksums recomputed in JS canonical form, counts
+        against the actual collections, no PIN/recovery material,
+        and a data-consistency token that must match the data the
+        app currently holds (a stale snapshot is refused). Returns
+        the token, or null when the backup must not gate an install.
+        Read-only: migration/data/PIN/recovery are never touched. */
+    private String validateInstallBackup(JSONObject wrapper) {
+        try {
+            if (wrapper == null) return null;
+            JSONObject payload = wrapper.getJSONObject("payload");
+            JSONObject data = payload.getJSONObject("data");
+            if (!wrapper.optString("checksum", "").equals(
+                    simpleHash(jsCanonicalJson(payload, false)))) {
+                return null;
+            }
+            if (!payload.optString("checksum", "").equals(
+                    simpleHash(jsCanonicalJson(data, false)))) {
+                return null;
+            }
+            if (containsSecretKey(payload)) return null;
+            String[] keys = {"semesters", "students", "subjects",
+                    "lectures"};
+            int[] wrapperCounts = new int[4];
+            int[] payloadCounts = new int[4];
+            int[] actualCounts = new int[4];
+            JSONObject wc = wrapper.getJSONObject("counts");
+            JSONObject pc = payload.getJSONObject("counts");
+            for (int i = 0; i < keys.length; i++) {
+                wrapperCounts[i] = wc.optInt(keys[i], -1);
+                payloadCounts[i] = pc.optInt(keys[i], -1);
+                JSONArray array = data.optJSONArray(keys[i]);
+                if (array == null) return null;
+                actualCounts[i] = array.length();
+            }
+            if (!UpdatePolicy.backupCountsMatch(
+                    wrapperCounts, payloadCounts, actualCounts)) {
+                return null;
+            }
+            String token = dataToken(normalizedCoreData(data));
+            if (token == null) return null;
+            String current = currentDataToken();
+            if (current != null && !current.equals(token)) return null;
+            return token;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private JSONObject backupDetail(JSONObject wrapper, String filename,
                                     long bytes) {
         try {
@@ -2065,7 +2707,10 @@ public class MainActivity extends Activity {
         try {
             if ("folder".equals(destination)) {
                 if (validSafTreeUri() == null) return null;
-                return writeBytesSaf(bytes, safeName, wrapper);
+                BackupWriteResult result =
+                        writeBytesSaf(bytes, safeName, wrapper);
+                if (result != null) markDailySatisfiedByVerifiedBackup();
+                return result;
             }
             if ("downloads".equals(destination)) {
                 if (Build.VERSION.SDK_INT < 29) return null;
@@ -2731,28 +3376,63 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** Future updater: open Android's install-permission
-            settings for this app. No permission is held or
-            requested by opening the settings screen. */
+        /** Open Android's install-permission settings for this app. */
         @JavascriptInterface
         public void openUnknownAppsSettings() {
-            runOnUiThread(() -> {
-                try {
-                    Intent intent;
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        intent = new Intent(
-                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:" + getPackageName()));
-                    } else {
-                        intent = new Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + getPackageName()));
-                    }
-                    startActivity(intent);
-                } catch (Exception ignored) {}
-            });
+            if (updateManager != null) {
+                updateManager.openInstallPermissionSettings();
+            }
         }
 
+        /** Open the chosen backup folder in the phone file
+            manager directly (item 107, Spark's choice over the
+            in-app sheet). Plain failure returns false. Back
+            behaviour inside the file manager belongs to that
+            app; no flag here can change another app's stack. */
+        @JavascriptInterface
+        public boolean openBackupFolder() {
+            // Defect 87: ACTION_VIEW on the raw tree URI opens the
+            // PARENT (Downloads root) on Spark's file manager and
+            // "succeeds", so the old fallback never ran. The
+            // document URI for the tree root opens the chosen
+            // folder itself; tree URI is only the fallback.
+            Uri tree = validSafTreeUri();
+            if (tree == null) return false;
+            try {
+                String docId = DocumentsContract.getTreeDocumentId(tree);
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(
+                        tree, docId);
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(doc,
+                        "vnd.android.document/directory");
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                view.setClipData(ClipData.newUri(
+                        getContentResolver(), "Backup folder", doc));
+                startActivity(view);
+                return true;
+            } catch (Exception e) {
+                try {
+                    Intent view = new Intent(Intent.ACTION_VIEW);
+                    view.setDataAndType(tree,
+                            "vnd.android.document/directory");
+                    view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    startActivity(view);
+                    return true;
+                } catch (Exception e2) {
+                    logAppEvent("folder", "failed", "open-failed");
+                    return false;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String backupFolderName() {
+            return backupFolderDisplayName();
+        }
         @JavascriptInterface
         public boolean hasBackupFolder() {
             return validSafTreeUri() != null;
@@ -2780,10 +3460,30 @@ public class MainActivity extends Activity {
                         prefs.getString(PREF_LAST_AUTO_STATUS, ""));
                 o.put("statusAt",
                         prefs.getLong(PREF_LAST_AUTO_STATUS_AT, 0));
+                o.put("reason",
+                        prefs.getString(PREF_LAST_AUTO_REASON, ""));
                 return o.toString();
             } catch (Exception e) {
                 return null;
             }
+        }
+
+        @JavascriptInterface
+        public String getAppLogs() {
+            synchronized (appLogLock) {
+                return prefs.getString(PREF_APP_LOG, "[]");
+            }
+        }
+        @JavascriptInterface
+        public void clearAppLogs() {
+            synchronized (appLogLock) {
+                prefs.edit().remove(PREF_APP_LOG).apply();
+            }
+        }
+        @JavascriptInterface
+        public void logAppEvent(String action, String result,
+                                String reason) {
+            MainActivity.this.logAppEvent(action, result, reason);
         }
 
         @JavascriptInterface
@@ -2810,11 +3510,187 @@ public class MainActivity extends Activity {
                                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 } catch (Exception ignored) {}
             }
+            logAppEvent("folder", "info", "cleared");
+            pushBackupFolderState();
+            if (updateManager != null) {
+                pushUpdateState(updateManager.stateJson());
+            }
         }
 
 
+        /* ---------- Native updater ----------
+           The page can only ask for fixed actions. It cannot supply
+           a URL, version or file: every value comes from native
+           validation of the public GitHub stable release. */
+        @JavascriptInterface
+        public String getUpdateState() {
+            return updateManager == null ? null : updateManager.stateJson();
+        }
+
+        @JavascriptInterface
+        public void checkForUpdate() {
+            if (updateManager != null) updateManager.checkAsync(true);
+        }
+
+        @JavascriptInterface
+        public void downloadUpdate() {
+            if (updateManager != null) updateManager.downloadAsync(true);
+        }
+
+        @JavascriptInterface
+        public void cancelUpdateDownload() {
+            if (updateManager != null) updateManager.cancelDownload();
+        }
+
+        @JavascriptInterface
+        public void laterUpdate() {
+            if (updateManager != null) updateManager.later();
+        }
+
+        @JavascriptInterface
+        public void setNormalUpdateAlerts(boolean enabled) {
+            if (updateManager != null) {
+                updateManager.setNormalAlerts(enabled);
+            }
+        }
+
+        @JavascriptInterface
+        public void setMobileUpdateDownloads(boolean enabled) {
+            if (updateManager != null) {
+                updateManager.setAllowMobile(enabled);
+            }
+        }
+
+        @JavascriptInterface
+        public void completeFirstStart(boolean normalAlerts,
+                                       boolean allowMobile,
+                                       boolean requestNotifications) {
+            if (updateManager == null) return;
+            updateManager.completeFirstStart(normalAlerts, allowMobile);
+            if (requestNotifications) requestUpdateNotifications();
+        }
+
+        @JavascriptInterface
+        public void requestUpdateNotifications() {
+            if (updateManager == null) return;
+            if (Build.VERSION.SDK_INT >= 33) {
+                runOnUiThread(() -> {
+                    try {
+                        requestPermissions(
+                                new String[]{
+                                        "android.permission.POST_NOTIFICATIONS"},
+                                NOTIFICATION_PERMISSION_REQUEST);
+                    } catch (Exception ignored) {
+                        updateManager.markNotificationAsked();
+                    }
+                });
+            } else {
+                updateManager.markNotificationAsked();
+            }
+        }
+
+        @JavascriptInterface
+        public void markWhatsNewSeen() {
+            if (updateManager != null) updateManager.markWhatsNewSeen();
+        }
+
+        /** Install gate: a fresh .cabackup supplied by the page is
+            fully validated natively (checksums, counts, no
+            PIN/recovery material, data-consistency token against
+            the current mirror), written to the chosen folder — or,
+            if that folder is missing/broken, to Downloads on
+            Android 10+ instead of trapping the install — and read
+            back verified BEFORE Android's installer is opened.
+            Single-flight; every install writes a fresh backup —
+            an earlier verified snapshot is never reused. */
+        @JavascriptInterface
+        public String installUpdate(String backupText, String filename) {
+            if (updateManager == null) return "error";
+            JSONObject available = updateManager.available();
+            if (available == null) return "no-update";
+            if (backupText == null || backupText.length() < 2
+                    || backupText.length() > 25 * 1024 * 1024) {
+                updateManager.markBackupRequired("bad-backup");
+                return "bad-backup";
+            }
+            final byte[] bytes =
+                    backupText.getBytes(StandardCharsets.UTF_8);
+            JSONObject wrapper = parseBackupWrapper(bytes);
+            final String token = validateInstallBackup(wrapper);
+            if (token == null) {
+                updateManager.markBackupRequired("bad-backup");
+                return "bad-backup";
+            }
+            final long versionCode = available.optLong("versionCode", 0);
+            final String checksum = wrapper.optString("checksum", "");
+            int gate = UpdatePolicy.backupGateDecision(
+                    installBackupBusy.get(),
+                    updateManager.backupGateSatisfied(token),
+                    validSafTreeUri() != null,
+                    Build.VERSION.SDK_INT >= 29);
+            if (gate == UpdatePolicy.BACKUP_BUSY) return "busy";
+            /* No skip-write reuse: the gate always writes a fresh
+               backup below and read-back-verifies it. */
+            if (gate == UpdatePolicy.BACKUP_BLOCKED) {
+                updateManager.markBackupRequired("no-folder");
+                return "no-folder";
+            }
+            if (!installBackupBusy.compareAndSet(false, true)) {
+                return "busy";
+            }
+            final String safeName = ensureBackupFilename(filename);
+            final boolean folderFirst =
+                    gate == UpdatePolicy.BACKUP_WRITE_FOLDER;
+            try {
+                shareExecutor.execute(() -> {
+                    try {
+                        BackupWriteResult result = null;
+                        if (folderFirst) {
+                            try {
+                                result = writeBackupToDestination(
+                                        bytes, safeName, "folder");
+                            } catch (Exception ignored) {}
+                        }
+                        if (result == null
+                                && Build.VERSION.SDK_INT >= 29) {
+                            // Folder trap fallback: the allowed
+                            // Downloads export path, still readback
+                            // verified, instead of blocking install.
+                            try {
+                                result = writeBackupToDestination(
+                                        bytes, safeName, "downloads");
+                            } catch (Exception ignored) {}
+                        }
+                        if (result == null) {
+                            updateManager.markBackupRequired(
+                                    folderFirst ? "write-failed"
+                                            : "no-folder");
+                            notifyBackupSaveFailed(safeName,
+                                    folderFirst ? "folder" : "downloads",
+                                    folderFirst ? "write-failed"
+                                            : "no-folder");
+                            return;
+                        }
+                        notifyBackupConfirmedDetail(result.filename, true,
+                                result.where, result.detail);
+                        updateManager.markBackupVerified(
+                                versionCode, token, checksum);
+                        runOnUiThread(
+                                () -> updateManager.installReady(token));
+                    } finally {
+                        installBackupBusy.set(false);
+                    }
+                });
+                return "backup-started";
+            } catch (Exception e) {
+                installBackupBusy.set(false);
+                updateManager.markBackupRequired("write-failed");
+                return "write-failed";
+            }
+        }
+
         /** Marking haptics via View.performHapticFeedback — needs NO
-            VIBRATE permission, so the app stays zero-permission.
+            VIBRATE permission; updater permissions are unrelated.
             Samsung fix: the old mapping collapsed tick/present/
             primary/toggle into CLOCK_TICK, a clock-wheel tick some
             One UI builds render imperceptibly or as a no-op, and the
@@ -2988,6 +3864,21 @@ public class MainActivity extends Activity {
         public void saveFile(String base64, String filename, String mimeType) {
             String safeName = safeShareFilename(filename);
             final boolean isBackup = isBackupFilename(safeName);
+            String lowerName = safeName.toLowerCase(Locale.US);
+            if (!lowerName.endsWith(".xlsx")
+                    && !lowerName.endsWith(BACKUP_EXT)) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                        "Could not prepare file: bad type.",
+                        Toast.LENGTH_LONG).show());
+                return;
+            }
+            if (base64 == null
+                    || base64.length() > 70 * 1024 * 1024) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                        "Could not prepare file: bad size.",
+                        Toast.LENGTH_LONG).show());
+                return;
+            }
             final byte[] bytes;
             try {
                 bytes = Base64.decode(base64, Base64.DEFAULT);
@@ -3055,8 +3946,10 @@ public class MainActivity extends Activity {
                 try {
                     file = writeShareCacheFile(safeName, bytes);
                     Uri uri = shareUri(file);
-                    String type = (mimeType == null || mimeType.isEmpty())
-                            ? "application/octet-stream" : mimeType;
+                    // MIME is derived from the allowlisted extension,
+                    // never trusted from the page.
+                    String type =
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.setType(type);
                     send.putExtra(Intent.EXTRA_STREAM, uri);
@@ -3090,12 +3983,20 @@ public class MainActivity extends Activity {
             File file = null;
             try {
                 String safeName = safeShareFilename(filename);
+                String lowerName = safeName.toLowerCase(Locale.US);
+                if (!lowerName.endsWith(".xlsx")
+                        && !lowerName.endsWith(BACKUP_EXT)) return false;
+                if (base64 == null
+                        || base64.length() > 70 * 1024 * 1024) return false;
                 byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
                 if (bytes.length == 0 || bytes.length > 50L * 1024 * 1024) return false;
+                if (lowerName.endsWith(BACKUP_EXT)
+                        && parseBackupWrapper(bytes) == null) return false;
                 file = writeShareCacheFile(safeName, bytes);
                 Uri uri = shareUri(file);
-                String type = (mimeType == null || mimeType.isEmpty())
-                        ? "application/octet-stream" : mimeType;
+                String type = lowerName.endsWith(BACKUP_EXT)
+                        ? BACKUP_MIME
+                        : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType(type);
                 send.putExtra(Intent.EXTRA_STREAM, uri);
@@ -3121,6 +4022,9 @@ public class MainActivity extends Activity {
             falls back to sequential shareFile and names failed rolls. */
         @JavascriptInterface
         public boolean shareFiles(String json) {
+            if (json == null || json.length() > 140 * 1024 * 1024) {
+                return false;
+            }
             ArrayList<File> files = new ArrayList<>();
             try {
                 JSONArray arr = new JSONArray(json);
@@ -3131,11 +4035,25 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.getJSONObject(i);
                     String safeName = safeShareFilename(o.optString("filename", ""));
-                    String type = o.optString("mime",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+                    String lowerName = safeName.toLowerCase(Locale.US);
+                    if (!lowerName.endsWith(".xlsx")
+                            && !lowerName.endsWith(BACKUP_EXT)) {
+                        throw new Exception("bad file type");
+                    }
+                    String type = lowerName.endsWith(BACKUP_EXT)
+                            ? BACKUP_MIME
+                            : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                     if (commonType == null) commonType = type;
                     else if (!commonType.equals(type)) commonType = "*/*";
-                    byte[] bytes = Base64.decode(o.getString("base64"), Base64.DEFAULT);
+                    String encoded = o.getString("base64");
+                    if (encoded.length() > 70 * 1024 * 1024) {
+                        throw new Exception("bad file size");
+                    }
+                    byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
+                    if (lowerName.endsWith(BACKUP_EXT)
+                            && parseBackupWrapper(bytes) == null) {
+                        throw new Exception("bad backup");
+                    }
                     if (bytes.length == 0 || bytes.length > 50L * 1024 * 1024) {
                         throw new Exception("bad file size");
                     }

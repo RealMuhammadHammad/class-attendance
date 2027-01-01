@@ -1,0 +1,1411 @@
+function closePopupSubLayer(kind){
+  if(kind==='viewer'&&typeof closeAttendanceViewMenu==='function')
+    closeAttendanceViewMenu();
+  else if(kind==='sort'&&typeof closeHistorySortMenu==='function')
+    closeHistorySortMenu();
+  else if(kind==='batch'&&typeof exitBatchSelectMode==='function')
+    exitBatchSelectMode();
+}
+window.addEventListener('popstate',function(e){
+  if(popupSuppressPop){
+    popupSuppressPop=false; e.stopImmediatePropagation(); return;
+  }
+  if(!openPopupName) return;
+  e.stopImmediatePropagation();
+  if($('modalBackdrop').classList.contains('open')){
+    /* Back closes the modal first (dirty form asks first); the
+       popup stays, with a fresh entry for the next back press. */
+    closeModalAccidental();
+    try{ history.pushState({popup:openPopupName},''); }
+    catch(err){ popupHistoryDepth=Math.max(0,popupHistoryDepth-1); }
+    return;
+  }
+  var sub=popupSubLayerOpen();
+  if(sub){
+    /* Sort menu / Export batch selection closes first; the popup
+       stays, with a fresh entry for the next back press. */
+    closePopupSubLayer(sub);
+    try{ history.pushState({popup:openPopupName},''); }
+    catch(err){ popupHistoryDepth=Math.max(0,popupHistoryDepth-1); }
+    return;
+  }
+  closePopup({fromPopstate:true});
+});
+/* Native shells that ask the page first (Android back gesture /
+   button) get the same layer order as popstate above. Returning
+   false is the only path that lets the app exit, and it happens
+   only on Today with nothing open. */
+window.handleAndroidBack=function(){
+  if(window.pickerSheetOpen&&pickerSheetOpen()){ closePickerSheet(); return true; }
+  if($('modalBackdrop').classList.contains('open')){
+    closeModalAccidental(); return true; }
+  if(openPopupName){
+    var sub=popupSubLayerOpen();
+    if(sub){ closePopupSubLayer(sub); return true; }
+    closePopup(); return true;
+  }
+  if(typeof updateIsBlocked==='function'&&updateIsBlocked()){
+    if(typeof renderUpdateSurfaces==='function') renderUpdateSurfaces();
+    return true;
+  }
+  /* Students selection mode closes first — the app stays open on
+     Students with search/sort/scroll exactly as they were. */
+  if(typeof studentSelectMode!=='undefined'&&studentSelectMode){
+    if(typeof exitStudentSelectToList==='function')
+      exitStudentSelectToList();
+    else if(typeof exitStudentSelect==='function') exitStudentSelect();
+    return true;
+  }
+  /* A focused search/text field gives up focus (keyboard down)
+     before the screen underneath it moves. */
+  var ae=document.activeElement;
+  if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&
+     ae.offsetParent!==null){
+    ae.blur(); return true;
+  }
+  /* Android back from a roster returns to the Mark landing and
+     finishes the lecture, exactly like the Back to Mark button. */
+  if(currentView==='mark'&&currentLectureId&&
+     typeof leaveLectureToMark==='function'){
+    leaveLectureToMark(); return true;
+  }
+  var viewerSub=(typeof popupSubLayerOpen==='function')
+    ?popupSubLayerOpen():null;
+  if(viewerSub){ closePopupSubLayer(viewerSub); return true; }
+  /* Any other tab goes home to Today first; only Today exits. */
+  if(currentView!=='mark'){ showView('mark'); return true; }
+  return false;
+};
+document.addEventListener('click',function(e){
+  var segment=e.target.closest('#popup-export [data-export-mode]');
+  if(segment){
+    var modeChanged=segment.dataset.exportMode!==exportMode;
+    setExportMode(segment.dataset.exportMode);
+    if(exportMode==='student'&&typeof renderStudentAttendance==='function')
+      renderStudentAttendance();
+    if(exportMode==='instructor'&&typeof renderExport==='function')
+      renderExport();
+    /* A different pane is a new destination: land at its top. */
+    if(modeChanged){
+      var body=$('popup-export')?
+        $('popup-export').querySelector('.popup-body'):null;
+      if(body) body.scrollTop=0;
+    }
+    return;
+  }
+  var opener=e.target.closest('[data-popup]');
+  if(opener){ openPopup(opener.dataset.popup,opener); return; }
+  if(e.target.closest('[data-popup-close]')) closePopup();
+});
+
+/* ---------- Export segment swipe ----------
+   Swipe left = Student, swipe right = Instructor, starting anywhere
+   in the Export popup — card, segmented control, buttons, selects,
+   date fields, empty space, header. Same mechanics as the tab swipe
+   (see its handler): touch-action:pan-y on the popup keeps vertical
+   scrolling native, direction locks horizontal at |dx|>6 and
+   |dx|>|dy|*0.6 (diagonal thumb arcs count), commit is a slow 18px
+   drag or a 12px flick over 0.15px/ms, judged on final displacement
+   too so a sparse-move or touchcancelled swipe still switches —
+   unless the popup genuinely scrolled, which means it was a scroll.
+   A tap under 10px still clicks (segment, preset, picker, Download);
+   any longer drag swallows the click and preventDefaults the
+   touchend, so a swipe starting on the subject select or a date
+   field never also pops its picker. The only excluded start is a
+   focused text/search field (caret drags belong to editing) and a
+   genuinely sideways-scrollable area. While Export is open the tab
+   swipe is already suspended, and this handler never touches
+   history/back — it only flips the segment. */
+(function(){
+  var popup=$('popup-export');
+  if(!popup) return;
+  var reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  var COMMIT_PX=18,FLICK_PX=12,FLICK_VELOCITY=0.15;
+  var start=null,suppressClickUntil=0;
+  function pane(){ return $(exportMode==='student'
+    ?'exportStudentPane':'exportInstructorPane'); }
+  function eligible(t){
+    if(!t||!t.closest) return false;
+    if($('modalBackdrop').classList.contains('open')) return false;
+    var field=t.closest('input,textarea,[contenteditable="true"]');
+    if(field&&document.activeElement===field){
+      var type=(field.getAttribute&&field.getAttribute('type')||'')
+        .toLowerCase();
+      var textLike=field.tagName==='TEXTAREA'||
+        field.getAttribute('contenteditable')==='true'||
+        !type||type==='text'||type==='search'||type==='password'||
+        type==='email'||type==='tel'||type==='number'||type==='url';
+      if(textLike) return false;
+    }
+    var el=t.closest('.table-scroll,.preview,.sheet-scroll');
+    if(el&&(el.classList.contains('sheet-scroll')||el.scrollWidth>el.clientWidth+4)) return false;
+    return true;
+  }
+  function clearPaneTransform(el){
+    if(!el) return;
+    el.style.transition=''; el.style.transform='';
+  }
+  function springBack(s){
+    var el=s.paneEl; if(!el) return;
+    if(reducedMotion.matches){ clearPaneTransform(el); return; }
+    el.style.transition='transform 240ms cubic-bezier(.32,.72,0,1)';
+    el.style.transform='translate3d(0,0,0)';
+    setTimeout(function(){
+      if(start&&start.paneEl===el) return; /* a newer drag owns it */
+      clearPaneTransform(el);
+    },280);
+  }
+  function cancelStart(){
+    if(!start) return;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    if(Math.max(Math.abs(s.dx),Math.abs(s.dy))>=10)
+      suppressClickUntil=Date.now()+300;
+    springBack(s);
+  }
+  function touchById(list,id){
+    for(var i=0;i<list.length;i++) if(list[i].identifier===id) return list[i];
+    return null;
+  }
+  function releaseVelocity(s,endX,endTime){
+    var best=null,bestDt=0;
+    for(var i=0;i<s.samples.length;i++){
+      var dt=endTime-s.samples[i].t;
+      if(dt>120) continue;
+      if(!best||Math.abs(dt-50)<Math.abs(bestDt-50)){
+        best=s.samples[i]; bestDt=dt;
+      }
+    }
+    var velocity=(!best||bestDt<10)?0:(endX-best.x)/bestDt;
+    var n=s.samples.length;
+    if(n>=2){
+      var last=s.samples[n-1],prev=s.samples[n-2];
+      var segDt=last.t-prev.t;
+      if(segDt>=10&&endTime-last.t<=90){
+        var segVelocity=(last.x-prev.x)/segDt;
+        if(Math.abs(segVelocity)>Math.abs(velocity)) velocity=segVelocity;
+      }
+    }
+    return velocity;
+  }
+  function switchMode(mode,dir){
+    setExportMode(mode);
+    if(mode==='student'&&typeof renderStudentAttendance==='function')
+      renderStudentAttendance();
+    if(mode==='instructor'&&typeof renderExport==='function')
+      renderExport();
+    var body=popup.querySelector('.popup-body');
+    if(body) body.scrollTop=0;
+    haptic('tick');
+    var el=pane();
+    if(el&&!reducedMotion.matches){
+      var cls=dir==='next'?'export-pane-enter-next':'export-pane-enter-prev';
+      el.classList.remove('export-pane-enter-next','export-pane-enter-prev');
+      void el.offsetWidth;
+      el.classList.add(cls);
+      setTimeout(function(){ el.classList.remove(cls); },340);
+    }
+  }
+  popup.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1){ if(start) cancelStart(); return; }
+    if(start) cancelStart(); /* leftover start: replace, never drop */
+    if(openPopupName!=='export') return;
+    if(!eligible(e.target)) return;
+    var body=popup.querySelector('.popup-body');
+    var el=pane();
+    if(el) clearPaneTransform(el);
+    var t=e.touches[0];
+    start={id:t.identifier,x:t.clientX,y:t.clientY,dx:0,dy:0,
+      dragging:false,raf:0,paneEl:el,body:body,
+      scrollY0:body?body.scrollTop:0,
+      samples:[{x:t.clientX,t:e.timeStamp||Date.now()}]};
+  },{passive:true});
+  popup.addEventListener('touchmove',function(e){
+    if(!start) return;
+    var t=touchById(e.touches,start.id);
+    if(!t) return;
+    var now=e.timeStamp||Date.now();
+    start.dx=t.clientX-start.x; start.dy=t.clientY-start.y;
+    start.samples.push({x:t.clientX,t:now});
+    while(start.samples.length>2&&now-start.samples[0].t>150)
+      start.samples.shift();
+    if(!start.dragging){
+      if(Math.abs(start.dx)>6&&Math.abs(start.dx)>Math.abs(start.dy)*0.6){
+        start.dragging=true;
+        if(start.paneEl) start.paneEl.style.transition='none';
+      }else return; /* vertical-leaning: native scroll keeps it */
+    }
+    e.preventDefault(); /* horizontal: stop the popup scrolling under it */
+    if(start.paneEl&&!reducedMotion.matches&&!start.raf){
+      var s=start;
+      s.raf=requestAnimationFrame(function(){
+        s.raf=0;
+        if(start!==s||!s.paneEl) return;
+        /* Follow the finger, resisted at the segment already showing
+           in that direction (Instructor + right, Student + left). */
+        var atEnd=(exportMode==='instructor'&&s.dx>0)||
+                  (exportMode==='student'&&s.dx<0);
+        var shift=s.dx*(atEnd?0.16:0.45);
+        s.paneEl.style.transform='translate3d('+shift+'px,0,0)';
+      });
+    }
+  },{passive:false});
+  function endSwipe(e){
+    if(!start) return false;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    var t=touchById(e.changedTouches,s.id);
+    var endX=s.x+s.dx,endTime=e.timeStamp||Date.now();
+    if(t){ s.dx=t.clientX-s.x; s.dy=t.clientY-s.y; endX=t.clientX; }
+    var velocity=releaseVelocity(s,endX,endTime);
+    var dist=Math.abs(s.dx);
+    var flick=dist>=FLICK_PX&&Math.abs(velocity)>FLICK_VELOCITY&&
+              (velocity>0)===(s.dx>0);
+    var scrolledMuch=!s.dragging&&s.body&&
+      Math.abs(s.body.scrollTop-s.scrollY0)>12;
+    var qualifies=!scrolledMuch&&(dist>=COMMIT_PX||flick)&&
+                  (s.dragging||dist>Math.abs(s.dy)*0.65);
+    var dragged=Math.max(dist,Math.abs(s.dy))>=10;
+    if(dragged) suppressClickUntil=Date.now()+300;
+    var target=s.dx<0?'student':'instructor';
+    if(qualifies&&target!==exportMode){
+      clearPaneTransform(s.paneEl);
+      switchMode(target,s.dx<0?'next':'prev');
+    }else{
+      springBack(s);
+    }
+    return dragged;
+  }
+  popup.addEventListener('touchend',function(e){
+    if(endSwipe(e)) e.preventDefault();
+  },{passive:false});
+  popup.addEventListener('touchcancel',function(e){ endSwipe(e); },
+    {passive:true});
+  /* One-shot: swallow only the click this drag generates. */
+  popup.addEventListener('click',function(e){
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+})();
+
+/* ---------- Add students sheet swipe ----------
+   Defect 86/119: two modes in segmented order Roll range |
+   One by one. Swipe left = next mode, swipe
+   right = previous mode, one step per swipe, resisted at the ends. Starting
+   anywhere inside the sheet — segmented control, header, fields,
+   buttons, empty space. Same mechanics as the Export segment
+   swipe above: touch-action:pan-y on the sheet (see
+   .add-students-sheet) keeps vertical scrolling native, direction
+   locks horizontal at |dx|>6 and |dx|>|dy|*0.6, commit is a slow
+   18px drag or a 12px flick over 0.15px/ms, judged on final
+   displacement too so a sparse-move or touchcancelled swipe still
+   switches — unless the sheet genuinely scrolled, which means it
+   was a scroll. A tap under 10px still clicks (segment, summary,
+   picker, Add/Cancel); any longer drag swallows the click and
+   preventDefaults the touchend, so a swipe starting on the joined
+   -date field never also pops its picker. The only excluded start
+   is a focused text field/textarea (caret drags belong to
+   editing) and a genuinely sideways-scrollable preview. Drafts
+   survive: both panes stay in the DOM and setMode only flips
+   hidden/aria-pressed. While the sheet is open the tab swipe is
+   already suspended (modal open) and this handler never touches
+   history/back — it only flips the mode, through the hook
+   addStudentsModal installs on the modal box. */
+(function(){
+  var box=$('modalBox');
+  if(!box) return;
+  var reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  var COMMIT_PX=18,FLICK_PX=12,FLICK_VELOCITY=0.15;
+  var start=null,suppressClickUntil=0;
+  function hook(){
+    return (box._addStudentsMode&&$('addModeSingle'))
+      ? box._addStudentsMode : null;
+  }
+  var MODE_ORDER=['range','single'];
+  function paneEl(mode){
+    return $(mode==='range'?'addPaneRange':'addPaneSingle');
+  }
+  function eligible(t){
+    if(!t||!t.closest||!hook()) return false;
+    var field=t.closest('input,textarea,[contenteditable="true"]');
+    if(field&&document.activeElement===field){
+      var type=(field.getAttribute&&field.getAttribute('type')||'')
+        .toLowerCase();
+      var textLike=field.tagName==='TEXTAREA'||
+        field.getAttribute('contenteditable')==='true'||
+        !type||type==='text'||type==='search'||type==='password'||
+        type==='email'||type==='tel'||type==='number'||type==='url';
+      if(textLike) return false;
+    }
+    var el=t.closest('.table-scroll,.preview,.sheet-scroll');
+    if(el&&(el.classList.contains('sheet-scroll')||el.scrollWidth>el.clientWidth+4)) return false;
+    return true;
+  }
+  function clearPaneTransform(el){
+    if(!el) return;
+    el.style.transition=''; el.style.transform='';
+  }
+  function springBack(s){
+    var el=s.paneEl; if(!el) return;
+    if(reducedMotion.matches){ clearPaneTransform(el); return; }
+    el.style.transition='transform 240ms cubic-bezier(.32,.72,0,1)';
+    el.style.transform='translate3d(0,0,0)';
+    setTimeout(function(){
+      if(start&&start.paneEl===el) return; /* a newer drag owns it */
+      clearPaneTransform(el);
+    },280);
+  }
+  function cancelStart(){
+    if(!start) return;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    if(Math.max(Math.abs(s.dx),Math.abs(s.dy))>=10)
+      suppressClickUntil=Date.now()+300;
+    springBack(s);
+  }
+  function touchById(list,id){
+    for(var i=0;i<list.length;i++) if(list[i].identifier===id) return list[i];
+    return null;
+  }
+  function releaseVelocity(s,endX,endTime){
+    var best=null,bestDt=0;
+    for(var i=0;i<s.samples.length;i++){
+      var dt=endTime-s.samples[i].t;
+      if(dt>120) continue;
+      if(!best||Math.abs(dt-50)<Math.abs(bestDt-50)){
+        best=s.samples[i]; bestDt=dt;
+      }
+    }
+    var velocity=(!best||bestDt<10)?0:(endX-best.x)/bestDt;
+    var n=s.samples.length;
+    if(n>=2){
+      var last=s.samples[n-1],prev=s.samples[n-2];
+      var segDt=last.t-prev.t;
+      if(segDt>=10&&endTime-last.t<=90){
+        var segVelocity=(last.x-prev.x)/segDt;
+        if(Math.abs(segVelocity)>Math.abs(velocity)) velocity=segVelocity;
+      }
+    }
+    return velocity;
+  }
+  box.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1){ if(start) cancelStart(); return; }
+    if(start) cancelStart(); /* leftover start: replace, never drop */
+    var h=hook();
+    if(!h||!eligible(e.target)) return;
+    var el=paneEl(h.get());
+    if(el) clearPaneTransform(el);
+    var t=e.touches[0];
+    start={id:t.identifier,x:t.clientX,y:t.clientY,dx:0,dy:0,
+      dragging:false,raf:0,paneEl:el,mode:h.get(),
+      scrollY0:box.scrollTop,
+      samples:[{x:t.clientX,t:e.timeStamp||Date.now()}]};
+  },{passive:true});
+  box.addEventListener('touchmove',function(e){
+    if(!start) return;
+    var t=touchById(e.touches,start.id);
+    if(!t) return;
+    var now=e.timeStamp||Date.now();
+    start.dx=t.clientX-start.x; start.dy=t.clientY-start.y;
+    start.samples.push({x:t.clientX,t:now});
+    while(start.samples.length>2&&now-start.samples[0].t>150)
+      start.samples.shift();
+    if(!start.dragging){
+      if(Math.abs(start.dx)>6&&Math.abs(start.dx)>Math.abs(start.dy)*0.6){
+        start.dragging=true;
+        if(start.paneEl) start.paneEl.style.transition='none';
+      }else return; /* vertical-leaning: native scroll keeps it */
+    }
+    e.preventDefault(); /* horizontal: stop the sheet scrolling under it */
+    if(start.paneEl&&!reducedMotion.matches&&!start.raf){
+      var s=start;
+      s.raf=requestAnimationFrame(function(){
+        s.raf=0;
+        if(start!==s||!s.paneEl) return;
+        /* Follow the finger, resisted only at the two ends
+           (Roll range + right, One by one + left). */
+        var idx=MODE_ORDER.indexOf(s.mode);
+        var atEnd=(idx<=0&&s.dx>0)||
+                  (idx>=MODE_ORDER.length-1&&s.dx<0);
+        var shift=s.dx*(atEnd?0.16:0.45);
+        s.paneEl.style.transform='translate3d('+shift+'px,0,0)';
+      });
+    }
+  },{passive:false});
+  function endSwipe(e){
+    if(!start) return false;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    var t=touchById(e.changedTouches,s.id);
+    var endX=s.x+s.dx,endTime=e.timeStamp||Date.now();
+    if(t){ s.dx=t.clientX-s.x; s.dy=t.clientY-s.y; endX=t.clientX; }
+    var velocity=releaseVelocity(s,endX,endTime);
+    var dist=Math.abs(s.dx);
+    var flick=dist>=FLICK_PX&&Math.abs(velocity)>FLICK_VELOCITY&&
+              (velocity>0)===(s.dx>0);
+    var scrolledMuch=!s.dragging&&
+      Math.abs(box.scrollTop-s.scrollY0)>12;
+    var qualifies=!scrolledMuch&&(dist>=COMMIT_PX||flick)&&
+                  (s.dragging||dist>Math.abs(s.dy)*0.65);
+    var dragged=Math.max(dist,Math.abs(s.dy))>=10;
+    var h=hook();
+    var cur=h?MODE_ORDER.indexOf(h.get()):-1;
+    var step=s.dx<0?1:-1; /* left = next, right = previous */
+    var target=(cur>=0&&MODE_ORDER[cur+step])||null;
+    if(qualifies&&h&&target&&target!==h.get()){
+      clearPaneTransform(s.paneEl);
+      h.set(target,s.dx<0?'next':'prev');
+      haptic('tick');
+    }else{
+      springBack(s);
+    }
+    if(dragged) suppressClickUntil=Date.now()+300;
+    return dragged;
+  }
+  box.addEventListener('touchend',function(e){
+    if(endSwipe(e)) e.preventDefault();
+  },{passive:false});
+  box.addEventListener('touchcancel',function(e){ endSwipe(e); },
+    {passive:true});
+  /* One-shot: swallow only the click this drag generates. */
+  box.addEventListener('click',function(e){
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+})();
+document.addEventListener('keydown',function(e){
+  if(!openPopupName||$('modalBackdrop').classList.contains('open')) return;
+  if(e.key==='Escape'){
+    e.preventDefault(); e.stopImmediatePropagation();
+    var sub=popupSubLayerOpen();
+    if(sub){ closePopupSubLayer(sub); return; }
+    closePopup(); return;
+  }
+  if(e.key!=='Tab') return;
+  /* Focus trap-ish: keep Tab cycling inside the open popup. */
+  var el=$('popup-'+openPopupName);
+  var focusables=el.querySelectorAll(
+    'button:not([disabled]),input:not([disabled]),select:not([disabled]),'+
+    'textarea:not([disabled]),a[href],summary,[tabindex]:not([tabindex="-1"])');
+  var visible=[].filter.call(focusables,function(f){ return f.offsetParent!==null; });
+  if(!visible.length) return;
+  var first=visible[0],last=visible[visible.length-1];
+  if(e.shiftKey&&document.activeElement===first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey&&document.activeElement===last){ e.preventDefault(); first.focus(); }
+});
+
+/* ---------- help sheet ----------
+   Explanatory copy lives here, behind the ? button, instead of as
+   cards cluttering every tab. Critical warnings (recovery, backup
+   due, duplicates, clashes, save failure) and the first-run checklist
+   stay on the pages themselves. The sheet opens with the current
+   tab's help, then every topic. It reuses the modal, so swipe is
+   already suspended while it is open and backdrop/Escape close it. */
+/* Help is per-screen only: ? opens the current tab, roster or
+   popup's own short icon rows — no general dump. Every popup head
+   gets its own ? (the top bar is covered while a popup is open). */
+/* Guidance purge rule: Help exists only for non-obvious
+   formula, risk, recovery or gesture. Max 4 short rows, no
+   tap/chevron/header-icon teaching, no feature marketing.
+   Screens whose labels/counts/colors already explain (More,
+   Data, Preferences, Utilities, About) have
+   no ? at all — their risk facts live in the confirm/share
+   sheets and row subtitles where the action happens. */
+var CONTEXT_HELP={
+  today:{title:'Today',rows:[
+    ['chart','Class attendance ring','Present ÷ counted, all counted lectures this semester. Medical/cancelled/future never count. Back-to-back periods of one subject mark once.'],
+    ['dots','Hold a class','Mark, edit, extra lecture, cancel.'],
+    ['calendar','Missed lecture','Today ⋯ → Other date / backfill. A past date needs the edit PIN if set.'],
+    ['calendar','Exams and breaks','Calendar days replace suggestions; makeup marking still works.']]},
+  roster:{title:'Roster',rows:[
+    ['check','Tap absentees','Everyone starts present. Nothing is recorded until a tap, Record all present in the menu, or Cancel.'],
+    ['clock','Long-press = Medical','This lecture only. Tap again = Present.'],
+    ['ban','Cancel vs Delete','Cancel = did not happen, never counts. Delete = wrong marking, record removed.'],
+    ['shield','Finished lectures','Edits need the edit PIN and are logged.']]},
+  students:{title:'Students',rows:[
+    ['plus','Roll range','From–To, extra and skipped rolls, names in order.'],
+    ['calendar','Joined / left','Lectures outside those dates never count.'],
+    ['shield','Medical leave','Excused — excluded from %. Set in student ⋯ → Status.'],
+    ['trash','Hold to select','Archive/Delete act on shown students only.']]},
+  attendance:{title:'Attendance',rows:[
+    ['list','List · Calendar · Sheet','Same records, three views.'],
+    ['calendar','Scheduled','Future timetable blocks are not records and never count.'],
+    ['sheet','Sheet','P/A, Medical leave and Cancelled match Excel. Blank never counts. Latest 20 shows recent columns; totals and % are the full subject.']]},
+  subjects:{title:'Subjects',rows:[
+    ['calendar','Lecture blocks','Back-to-back slots merge into one block.'],
+    ['edit','Lectures','Weekly timetable only. Records live in Attendance.'],
+    ['edit','Hold a subject','Edit, slots, export, archive.'],
+    ['alert','Slot clash','Kept overlaps are named on the blocks.']]},
+  warnings:function(){ var r=attendanceRules();
+    var rows=[
+    ['alert','Below '+r.eligibility+'% · Warning '+r.eligibility+'–'+r.warning+'%',
+      'Red below eligibility · amber in the warning band.'],
+    ['chart','When listed','Per subject, after '+r.minLectures+
+      ' counted lectures. Medical/cancelled excluded.']];
+    if(typeof leadForecastScope==='function'&&
+       leadForecastScope(selectedCalendar(),todayISO()))
+      rows.push(['chart','Atelligance',
+        'Knows what your attendance means next. Deterministic, offline, explainable — not AI.']);
+    return {title:'Warnings',rows:rows}; },
+  'student-stats':function(){ var r=attendanceRules();
+    return {title:'Student stats',rows:[
+    ['chart','Per subject','Present ÷ (Present + Absent). Medical, cancelled, blank and outside joined/left never count.'],
+    ['alert','Warnings','Below '+r.eligibility+'% red · '+r.eligibility+'–'+r.warning+'% amber, after '+r.minLectures+' counted lectures.'],
+    ['chart','Atelligance','Knows what your attendance means next. Must-attend/can-miss, deterministic — not AI.']]}; },
+  'subject-stats':function(){ var r=attendanceRules();
+    return {title:'Subject stats',rows:[
+    ['chart','Per subject','Present ÷ (Present + Absent). Medical/cancelled never count.'],
+    ['alert','Warnings','Below '+r.eligibility+'% red · '+r.eligibility+'–'+r.warning+'% amber, after '+r.minLectures+' counted lectures.'],
+    ['chart','Atelligance','Knows what your attendance means next. Possible lectures, deterministic — not AI.']]}; },
+  export:{title:'Export Excel',rows:[
+    ['layers','Archived semester','Exports fine; marking/editing stay off.'],
+    ['download','Student files','Separate Excel file per student — no zip.'],
+    ['open','Opening Excel','Excel, Sheets or WPS; scanner/PDF converters may show blank.']]},
+  backup:{title:'Backup',rows:[
+    ['save','Save backup','.cabackup to your folder or Downloads — all semesters.'],
+    ['calendar','Automatic daily','Today\'s copy refreshes as records change, in your chosen folder, latest 7 days kept; manual backups never deleted. Never Downloads. No folder = off; clearing the folder turns it off. Nothing uploads.'],
+    ['shield','Keep it private','Not encryption. PIN/recovery never included.'],
+    ['save','Updating','Install over the old version. Never uninstall first.']]},
+  security:{title:'Edit PIN',rows:[
+    ['shield','Edits only','App opens without a PIN; one entry unlocks 5 minutes. Gates finished lectures, missed past lectures + retroactive medical/status changes. Today marking free. No PIN set = not gated.'],
+    ['shield','Recovery question','Its answer resets a forgotten PIN.'],
+    ['alert','No question set','Restore a backup on a fresh install.']]},
+  semester:{title:'Semester',rows:[
+    ['layers','Start new','Students carry forward; subjects/slots start fresh.'],
+    ['calendar','Academic calendar','Optional, partial dates save. Feeds Atelligance context.'],
+    ['trash','Delete','Type DELETE. Snapshot first; back up before.']]}
+};
+function helpContext(){
+  if(typeof openPopupName!=='undefined'&&openPopupName) return openPopupName;
+  if(currentView==='mark'&&currentLectureId&&!$('markingArea').hidden) return 'roster';
+  return currentView==='mark'?'today':currentView;
+}
+/* Info sheets close by X/backdrop/Back — never a giant
+   filled Close button (that is for real primary actions). */
+function sheetHeadX(title,id){
+  return '<div class="help-head sheet-head-x"><h2 id="modalTitle">'+
+    esc(title)+'</h2>'+
+    '<button class="icon-btn help-btn" type="button" id="'+id+
+    '" aria-label="Close"><svg class="ic-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14"/><path d="M19 5 5 19"/></svg></button></div>';
+}
+function openHelp(opener){
+  var rawCtx=CONTEXT_HELP[helpContext()]||CONTEXT_HELP.today;
+  var ctx=(typeof rawCtx==='function')?rawCtx():rawCtx;
+  /* No duplicate title (the screen behind already names it)
+     and no filled Close — X, backdrop, swipe and Back close. */
+  var html='<div class="help-head">'+
+    '<button class="icon-btn help-btn" type="button" id="helpCloseBtn" aria-label="Close help"><svg class="ic-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14"/><path d="M19 5 5 19"/></svg></button></div>'+
+    '<div class="help-rows">'+ctx.rows.map(function(r){
+      return '<div class="help-row"><span class="help-ic" aria-hidden="true">'+icon(r[0],19)+'</span>'+
+        '<span class="grow"><span class="help-row-title">'+esc(r[1])+'</span>'+
+        '<span class="help-row-text">'+esc(r[2])+'</span></span></div>';
+    }).join('')+'</div>';
+  openModal(html);
+  var backdrop=$('modalBackdrop');
+  backdrop.removeAttribute('aria-labelledby');
+  backdrop.setAttribute('aria-label',ctx.title+' help');
+  $('helpCloseBtn').onclick=closeModal;
+  var back=opener||$('helpBtn');
+  modalOnClose=function(){ if(back&&back.focus) back.focus(); };
+}
+$('helpBtn').addEventListener('click',function(){ openHelp(this); });
+/* Header grid zones: back | centred title | actions. Every
+   child after the title moves into one right-actions zone so
+   0/1/2 actions never shift the title off centre. */
+function normalizePopupHeads(){
+  document.querySelectorAll('.popup-head-inner')
+    .forEach(function(head){
+      var title=head.querySelector(
+        ':scope > h2, :scope > .popup-title-block');
+      if(!title) return;
+      var zone=head.querySelector(
+        ':scope > .popup-head-actions');
+      if(!zone){
+        zone=document.createElement('span');
+        zone.className='popup-head-actions';
+        head.appendChild(zone);
+      }
+      Array.prototype.slice.call(head.children)
+        .forEach(function(child){
+          if(child!==title&&child!==zone&&
+             !child.classList.contains('popup-back')&&
+             !child.classList.contains('stats-back'))
+            zone.appendChild(child);
+        });
+    });
+}
+document.querySelectorAll('.popup-head-inner').forEach(function(head){
+  if(head.parentNode&&head.parentNode.dataset&&head.parentNode.dataset.noHelp) return;
+  /* ? only where a help topic survives the purge — screens
+     whose labels already explain get no button. */
+  var popupName=head.closest('.popup-page')?
+    head.closest('.popup-page').id.replace(/^popup-/,''):'';
+  if(!CONTEXT_HELP[popupName]) return;
+  var b=document.createElement('button');
+  b.className='icon-btn help-btn popup-help-btn'; b.type='button';
+  b.innerHTML='<svg class="ic-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>'; b.setAttribute('aria-label','Help for this screen');
+  b.addEventListener('click',function(){ openHelp(b); });
+  head.appendChild(b);
+});
+normalizePopupHeads();
+/* Defect 137: popup/detail soft scroll edge. Paint only the
+   --edge-o custom property from the popup body's own scroll;
+   0 at rest (seamless), 1 once content is under the head. */
+function paintPopupEdge(body){
+  if(!body||!body.classList||!body.classList.contains('popup-body'))
+    return;
+  var page=body.closest?body.closest('.popup-page'):null;
+  var head=page?page.querySelector('.popup-head'):null;
+  if(!head) return;
+  var o=Math.min(1,Math.max(0,(body.scrollTop||0)/24));
+  head.style.setProperty('--edge-o',o.toFixed(3));
+  if(page) page.style.setProperty('--edge-o',o.toFixed(3));
+}
+document.addEventListener('scroll',function(e){
+  paintPopupEdge(e.target);
+},{passive:true,capture:true});
+document.querySelectorAll('.popup-body').forEach(paintPopupEdge);
+
+/* ---------- horizontal swipe navigation ----------
+   Swipe left = next tab, swipe right = previous tab, in nav order.
+   Deterministic rule: a swipe may start ANYWHERE on the tab content
+   (card, row, button, P/A toggle, chip, details summary, link, label,
+   header, empty space, screen edge). The only excluded starts are a
+   text field that is already focused (caret/selection drags belong
+   to editing), genuinely horizontally-scrollable areas (wide tables,
+   previews), modals/popups, the splash and the bottom tab bar itself.
+   A tap (under 10px of movement) still clicks whatever is under the
+   finger; any drag past that swallows the follow-up click AND
+   preventDefaults the touchend, so a swipe starting on a P/A toggle,
+   a summary or a select never also flips it or pops its picker open.
+
+   SINGLE-PAGE mechanics (dual-layer pager deleted — see the final
+   stylesheet block for the device-video evidence):
+   - touch-action:pan-y on all tab content keeps vertical scrolling
+     native while horizontal drags reach this handler;
+   - direction locks horizontal once |dx|>6 and |dx|>|dy|*0.6 (a
+     natural diagonal thumb arc counts); touchmove is passive — the
+     scroller locks via body.swipe-active instead of preventDefault,
+     so vertical scrolling never waits on JS;
+   - during the drag ONLY the active page moves: it follows the
+     finger with resistance, translate capped at 72px
+     (72*(1-exp(-|dx|/72)), extra resistance past the first/last
+     tab). No incoming page is mounted, shown, or painted; the
+     header inside the page moves with it; the nav pill and icon
+     colours do not move or mix during the drag;
+   - commit is light: a slow drag of 18px, or a flick — 12px with
+     release velocity over 0.15px/ms in the swipe direction,
+     judged on final displacement too so sparse move events and
+     touchcancel steals still switch. On commit the page swaps
+     instantly in showView (outgoing removed same frame) and the
+     incoming page enters from 24px / opacity .96 over 160ms;
+   - below threshold / past the edge tab: the page springs back
+     over 180ms. A new touch during the spring or the enter
+     transition cancels it — latest gesture/target wins, no
+     stacked layers, no frozen dual surfaces;
+   - reduced-motion / wide sidebar layout: no drag follow, the
+     release switches instantly (same commit path, no enter).
+   Touch only — mouse drag and text selection on desktop untouched. */
+(function(){
+  var mainEl=document.querySelector('main');
+  var reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+  function noDragFollow(){
+    return reducedMotion.matches||window.innerWidth>=920;
+  }
+  var COMMIT_PX=18;        /* slow-drag distance that switches tab */
+  var FLICK_PX=12;         /* flick distance that switches tab… */
+  var FLICK_VELOCITY=0.15; /* …at over this release speed, px/ms */
+  var MAX_SHIFT=72;        /* drag translate cap, px */
+  var EDGE_RESIST=0.35;    /* extra factor past first/last tab */
+  var SPRING_MS=180;       /* spring back below threshold */
+  var EASE='cubic-bezier(.32,.72,0,1)';
+  var start=null; /* {id,x,y,dx,dy,dragging,released,view,fromName,
+                     baseShift,scrollY0,samples,raf} */
+  var springing=null; /* {view,finish} while spring-back runs */
+  var suppressClickUntil=0;
+
+  function eligibleTarget(t){
+    if(!t||!t.closest) return false;
+    if(t.closest('.modal-backdrop,.picker-backdrop,.bottomnav,.popup-page,#splash,#viewerSheetPane,.viewer-filter-backdrop')) return false;
+    /* Form controls start swipes too: they only ever respond to a
+       tap, none has a horizontal drag to protect. The single
+       exception is a text-like field that is already focused:
+       there a horizontal drag is caret movement/selection. */
+    var field=t.closest('input,textarea,[contenteditable="true"]');
+    if(field&&document.activeElement===field){
+      var type=(field.getAttribute&&field.getAttribute('type')||'').toLowerCase();
+      var textLike=field.tagName==='TEXTAREA'||
+        field.getAttribute('contenteditable')==='true'||
+        !type||type==='text'||type==='search'||type==='password'||
+        type==='email'||type==='tel'||type==='number'||type==='url';
+      if(textLike) return false;
+    }
+    /* A nested area that can really scroll sideways keeps its own
+       pan; one that fits doesn't block swipes. */
+    var el=t.closest('.table-scroll,.preview,.sheet-scroll,#rosterFilter');
+    if(el&&(el.classList.contains('sheet-scroll')||el.scrollWidth>el.clientWidth+4)) return false;
+    return true;
+  }
+  function suppressNextClick(){ suppressClickUntil=Date.now()+300; }
+  /* Resisted follow: near 1:1 for the first pixels, easing into
+     the 72px cap so a long drag never reveals a second page
+     (there isn't one) or a hard edge. Past the first/last tab
+     the finger travel is damped further before the curve. */
+  function dragShift(s){
+    var idx=NAV_ORDER.indexOf(s.fromName||currentView);
+    var atEdge=(idx===0&&s.dx>0)||(idx===NAV_ORDER.length-1&&s.dx<0);
+    var raw=(s.baseShift||0)+s.dx*(atEdge?EDGE_RESIST:1);
+    var sign=raw<0?-1:1;
+    return sign*MAX_SHIFT*(1-Math.exp(-Math.abs(raw)/MAX_SHIFT));
+  }
+  function currentShift(el){
+    var tr=getComputedStyle(el).transform;
+    if(!tr||tr==='none') return 0;
+    var m=/matrix\(([^)]+)\)/.exec(tr);
+    if(!m) return 0;
+    var parts=m[1].split(',');
+    return parseFloat(parts[4])||0;
+  }
+  /* rAF-coalesced, transform-only, ONE page. No nav paint, no
+     header recalculation, no layout read/write, render, save or
+     persist anywhere in the gesture path. */
+  function paintDrag(s){
+    s.raf=0;
+    if(start!==s||!s.view) return;
+    s.view.style.transform='translate3d('+dragShift(s)+'px,0,0)';
+  }
+  function endSwipeChrome(){
+    mainEl.classList.remove('swipe-dragging');
+    document.body.classList.remove('swipe-active');
+    if(typeof feedAppScroll==='function') feedAppScroll();
+  }
+  function clearDragView(view){
+    if(!view) return;
+    view.style.transform=''; view.style.transition='';
+    view.style.animation='';
+  }
+  function springBack(s){
+    mainEl.classList.remove('swipe-dragging');
+    if(!s.view||reducedMotion.matches){
+      clearDragView(s.view); endSwipeChrome(); return;
+    }
+    var view=s.view;
+    var finished=false;
+    function finish(){
+      if(finished) return; finished=true;
+      if(springing&&springing.finish===finish) springing=null;
+      if(mainEl._finishSpring===finish) mainEl._finishSpring=null;
+      view.removeEventListener('transitionend',onEnd);
+      clearDragView(view);
+      endSwipeChrome();
+    }
+    function onEnd(e){
+      if(e.target===view&&e.propertyName==='transform') finish();
+    }
+    springing={view:view,finish:finish};
+    mainEl._finishSpring=finish;
+    view.style.transition='transform '+SPRING_MS+'ms '+EASE;
+    view.style.transform='translate3d(0,0,0)';
+    view.addEventListener('transitionend',onEnd);
+    setTimeout(finish,SPRING_MS+160);
+  }
+  function cancelSwipe(){
+    if(!start) return;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    if(Math.max(Math.abs(s.dx),Math.abs(s.dy))>=10) suppressNextClick();
+    if(s.dragging&&!noDragFollow()) springBack(s);
+    else { clearDragView(s.view); endSwipeChrome(); }
+  }
+  function touchById(list,id){
+    for(var i=0;i<list.length;i++) if(list[i].identifier===id) return list[i];
+    return null;
+  }
+  /* Release velocity over roughly the last 50ms of movement, so a
+     flick counts even if the whole gesture was short, and a slow
+     drag that pauses before release doesn't inherit earlier speed.
+     The last movement segment counts too (touchend often reports
+     the same point as the final move, diluting a real flick). */
+  function releaseVelocity(s,endX,endTime){
+    var best=null,bestDt=0;
+    for(var i=0;i<s.samples.length;i++){
+      var dt=endTime-s.samples[i].t;
+      if(dt>120) continue; /* stale: finger paused before release */
+      if(!best||Math.abs(dt-50)<Math.abs(bestDt-50)){ best=s.samples[i]; bestDt=dt; }
+    }
+    var velocity=(!best||bestDt<10)?0:(endX-best.x)/bestDt;
+    var n=s.samples.length;
+    if(n>=2){
+      var last=s.samples[n-1],prev=s.samples[n-2];
+      var segDt=last.t-prev.t;
+      if(segDt>=10&&endTime-last.t<=90){
+        var segVelocity=(last.x-prev.x)/segDt;
+        if(Math.abs(segVelocity)>Math.abs(velocity)) velocity=segVelocity;
+      }
+    }
+    return velocity;
+  }
+
+  /* Listeners live on document, not main, so a swipe can also
+     start on the header/semester bar inside the page. */
+  document.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1){ if(start) cancelSwipe(); return; }
+    /* A leftover start means its touchend never arrived: replace
+       it instead of dropping this swipe — no settle lock. */
+    if(start) cancelSwipe();
+    if(openPopupName||$('modalBackdrop').classList.contains('open')) return;
+    if(!eligibleTarget(e.target)) return;
+    var t=e.touches[0];
+    /* Rapid reversal: a touch during the enter transition cancels
+       it (the incoming page is already the only page, at rest);
+       a touch during spring-back continues the drag from the
+       page's current shift instead of snapping to zero. */
+    if(typeof cancelPageEnter==='function') cancelPageEnter();
+    var baseShift=0;
+    if(springing&&springing.view){
+      baseShift=currentShift(springing.view);
+      var sv=springing.view;
+      springing=null; mainEl._finishSpring=null;
+      sv.style.transition='none';
+      sv.style.transform='translate3d('+baseShift+'px,0,0)';
+    }
+    var view=document.querySelector('.view.active');
+    start={id:t.identifier,x:t.clientX,y:t.clientY,dx:0,dy:0,
+           dragging:false,released:false,raf:0,view:view,
+           fromName:currentView,baseShift:baseShift,
+           scrollY0:(typeof appScrollY==='function'?appScrollY():0),
+           samples:[{x:t.clientX,t:e.timeStamp||Date.now()}]};
+    if(baseShift&&view&&!noDragFollow()){
+      start.dragging=true;
+      document.body.classList.add('swipe-active');
+      mainEl.classList.add('swipe-dragging');
+    }
+  },{passive:true});
+
+  document.addEventListener('touchmove',function(e){
+    if(!start||start.released) return;
+    if(Date.now()<suppressSwipeUntil){
+      start.released=true; cancelSwipe(); return;
+    }
+    var t=touchById(e.touches,start.id);
+    if(!t) return;
+    var now=e.timeStamp||Date.now();
+    start.dx=t.clientX-start.x; start.dy=t.clientY-start.y;
+    start.samples.push({x:t.clientX,t:now});
+    while(start.samples.length>2&&now-start.samples[0].t>150) start.samples.shift();
+    if(!start.dragging){
+      /* Lock horizontal early and diagonal-tolerant: a thumb arc
+         starts steep, and with touch-action:pan-y the WebView
+         claims the gesture as vertical scroll if JS waits for a
+         clean horizontal move. Vertical-leaning moves are not a
+         permanent release: endSwipe judges final displacement
+         and whether the page actually scrolled. */
+      if(Math.abs(start.dx)>6&&Math.abs(start.dx)>Math.abs(start.dy)*0.6){
+        start.dragging=true;
+        if(start.view&&!noDragFollow()){
+          start.view.style.animation='none';
+          start.view.style.transition='none';
+          /* swipe-active locks the scroller, drops shadows/blur,
+             hides the counter bar, and suspends the scroll poll +
+             UI-state persist for the gesture. The nav pill and
+             header are NOT touched: pill stays on its slot, the
+             header rides inside the moving page. */
+          document.body.classList.add('swipe-active');
+          mainEl.classList.add('swipe-dragging');
+        }
+      }else return;
+    }
+    if(start.view&&!noDragFollow()&&!start.raf){
+      var s=start;
+      s.raf=requestAnimationFrame(function(){ paintDrag(s); });
+    }
+  },{passive:true});
+
+  function endSwipe(e,cancelled){
+    if(!start) return false;
+    var s=start; start=null;
+    if(s.raf) cancelAnimationFrame(s.raf);
+    var t=touchById(e.changedTouches,s.id);
+    var endX=s.x+s.dx,endTime=e.timeStamp||Date.now();
+    if(t){ s.dx=t.clientX-s.x; s.dy=t.clientY-s.y; endX=t.clientX; }
+    var velocity=releaseVelocity(s,endX,endTime);
+    var dist=Math.abs(s.dx);
+    var flick=dist>=FLICK_PX&&Math.abs(velocity)>FLICK_VELOCITY&&
+              (velocity>0)===(s.dx>0);
+    /* Diagonal rescue: never locked (WebView claimed pan-y and
+       cancelled early) still switches on final displacement —
+       unless the page genuinely scrolled, which means it was a
+       scroll. A locked drag already prevented scrolling. */
+    var scrolledMuch=!s.dragging&&typeof appScrollY==='function'&&
+      Math.abs(appScrollY()-s.scrollY0)>12;
+    var qualifies=!s.released&&!scrolledMuch&&(dist>=COMMIT_PX||flick)&&
+                  (s.dragging||dist>Math.abs(s.dy)*0.65);
+    /* Any drag past tap slop swallows the follow-up click and
+       the touchend default (picker/focus), committed or not. */
+    var dragged=Math.max(dist,Math.abs(s.dy))>=10;
+    if(dragged) suppressNextClick();
+    var dir=s.dx<0?'next':'prev';
+    var targetIdx=NAV_ORDER.indexOf(s.fromName||currentView)+
+      (dir==='next'?1:-1);
+    if(qualifies&&targetIdx>=0&&targetIdx<NAV_ORDER.length){
+      haptic('tick'); /* swipe commit */
+      /* Outgoing page's drag transform and the swipe chrome are
+         cleared BEFORE the swap, in the same frame: showView
+         removes the outgoing page, moves the header into the
+         incoming page, switches nav colour/pill at commit, and
+         starts the 160ms incoming-only enter. No frame shows
+         both pages or a header over the wrong page. */
+      clearDragView(s.view);
+      endSwipeChrome();
+      showView(NAV_ORDER[targetIdx],dir,true,
+        {preRendered:(typeof tabIsWarm==='function'&&
+          tabIsWarm(NAV_ORDER[targetIdx]))});
+    }else if(s.dragging){
+      if(noDragFollow()){ clearDragView(s.view); endSwipeChrome(); }
+      else springBack(s); /* too small, too slow, or past last tab */
+    }
+    return dragged;
+  }
+  document.addEventListener('touchend',function(e){
+    if(endSwipe(e,false)) e.preventDefault();
+  },{passive:false});
+  document.addEventListener('touchcancel',function(e){ endSwipe(e,true); },{passive:true});
+
+  /* Programmatic tab switch mid-drag (showView) aborts the
+     gesture before the landing renders: drag transform cleared,
+     spring cancelled, chrome restored — no layer left behind. */
+  mainEl._abortDrag=function(){
+    if(springing){
+      var sv=springing.view; springing=null;
+      mainEl._finishSpring=null;
+      clearDragView(sv);
+    }
+    if(start){
+      var s=start; start=null;
+      if(s.raf) cancelAnimationFrame(s.raf);
+      clearDragView(s.view);
+    }
+    endSwipeChrome();
+  };
+  mainEl._finishSwipe=function(){
+    if(typeof cancelPageEnter==='function') cancelPageEnter();
+  };
+  /* Rotation/resize mid-gesture: abort the drag, never drag
+     stale geometry. */
+  window.addEventListener('resize',function(){
+    if(start) mainEl._abortDrag();
+  });
+
+  /* One-shot: swallow only the click this gesture generates, so a
+     deliberate tap right after a swipe still works. A nav tap is
+     never the gesture's click (the bar is outside the swipe area)
+     and always wins — rapid tap after a swipe commit switches
+     immediately instead of being eaten by the suppression window. */
+  document.addEventListener('click',function(e){
+    if(e.target&&e.target.closest&&e.target.closest('.bottomnav')){
+      suppressClickUntil=0;
+      return;
+    }
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+})();
+
+/* ---------- first run / reminders ---------- */
+function backupDue(){
+  if(!stateHasData(state)) return false;
+  if(!state.settings.lastBackupAt){
+    /* First-setup prompt: once the class and subjects exist (or the
+       first lecture is marked), ask for the first backup file. */
+    return state.lectures.length>=1||(state.students.length>0&&state.subjects.length>0);
+  }
+  return (Date.now()-state.settings.lastBackupAt) > 7*24*60*60*1000;
+}
+function backupNoticeHTML(){
+  if(!backupDue()) return '';
+  if(!state.settings.lastBackupAt){
+    return '<div class="notice warn"><strong>Take your first backup.</strong> '+
+      'Lost phone = records gone. '+
+      '<div style="margin-top:10px"><button class="btn small-btn soft" type="button" data-action="goto-backup">Save a backup</button>'+
+      (backupFolderChosen()===false
+        ? ' <button class="btn small-btn soft" type="button" data-action="choose-backup-folder">Choose backup folder</button>'
+        : '')+
+      '</div></div>';
+  }
+  var days=Math.floor((Date.now()-state.settings.lastBackupAt)/(24*60*60*1000));
+  return '<div class="notice warn"><strong>Time for a backup.</strong> Your last backup was '+
+    new Date(state.settings.lastBackupAt).toLocaleDateString(undefined,{day:'numeric',month:'short'})+
+    ' ('+days+' days ago). '+
+    '<div style="margin-top:10px"><button class="btn small-btn soft" type="button" data-action="goto-backup">Save a backup</button></div></div>';
+}
+function renderFirstRun(){
+  var box=$('firstRun'); if(!box) return;
+  var hasStudents=state.students.length>0, hasSubjects=state.subjects.length>0,
+      hasBackup=!!state.settings.lastBackupAt;
+  var rollDone=hasStudents||state.settings.rollFormatSet===true;
+  var folder=backupFolderChosen();
+  var backupDone=hasBackup||folder===true;
+  if(isReadOnly()||(rollDone&&hasStudents&&hasSubjects&&backupDone)){ box.innerHTML=''; return; }
+  function step(complete,num,title,action,btn){
+    return '<li class="'+(complete?'complete':'')+'"><span class="num">'+(complete?'':num)+'</span>'+
+      '<div class="grow"><strong>'+title+'</strong></div>'+
+      (complete?'<span class="plain-tag is-green">Done</span>'
+           :'<button class="btn small-btn primary" type="button" data-action="'+action+'">'+btn+'</button>')+'</li>';
+  }
+  box.innerHTML='<div class="card"><h2>Getting started</h2>'+
+    '<ol class="steps compact">'+
+    step(rollDone,'1','Roll format · '+esc(rollPrefix()+rollExampleNumber(rollDigits())),
+      'roll-format','Check')+
+    step(hasStudents,'2','Students','goto-students','Add students')+
+    step(hasSubjects,'3','Subjects','goto-subjects','Add subjects')+
+    (folder===null
+      ? step(backupDone,'4','Backup','goto-backup','Save backup')
+      : step(backupDone,'4','Backup folder','choose-backup-folder','Choose folder'))+
+    '</ol>'+
+    ''+
+    '</div>';
+}
+document.addEventListener('click',function(e){
+  var btn=e.target.closest('[data-action]'); if(!btn) return;
+  var a=btn.dataset.action;
+  if(a==='goto-mark') showView('mark');
+  if(a==='goto-records') openPopup('past-lectures',btn);
+  if(a==='goto-students'||a==='add-students'){
+    showView('students');
+    if(typeof addStudentsModal==='function') addStudentsModal();
+  }
+  if(a==='roll-format'&&typeof rollFormatModal==='function')
+    rollFormatModal();
+  if(a==='goto-subjects') openSubjectsPage(null);
+  if(a==='add-subject') subjectFormModal(null);
+  if(a==='goto-timetable'){ openTimetableView(btn); }
+  if(a==='open-help') openHelp(btn);
+  /* Deep links open over the current tab; back returns here. */
+  if(a==='goto-backup') showMoreSection('backup',btn);
+  if(a==='restore-backup') openRestoreBackup(true);
+  if(a==='restore-guidance'&&typeof openRestoreGuidance==='function')
+    openRestoreGuidance(true);
+  if(a==='choose-backup-folder'){
+    chooseBackupFolderDirect();
+    /* The system picker is async; refresh when we return. The
+       reminder stays until a folder or a backup exists. */
+    setTimeout(function(){ refreshBackupFolderState(true); },1500);
+  }
+  if(a==='goto-export') showMoreSection('export',btn);
+  if(a==='goto-student'||a==='goto-student-attendance') showMoreSection('student',btn);
+});
+
+document.addEventListener('click',function(e){
+  var btn=e.target.closest('[data-jump]'); if(!btn) return;
+  var legacy={'pastLecturesHead':'past-lectures','warningsCard':'warnings',
+    'studentAttendanceCard':'student','timetableCard':'timetable'};
+  if(legacy[btn.dataset.jump]) openPopup(legacy[btn.dataset.jump],btn);
+});
+
+/* ---------- MARK ---------- */
+/* Android keeps the app alive overnight, so the lecture date and the
+   "Today" card must not go stale: when the calendar day changes while
+   the app is open, a date that was merely defaulted to yesterday
+   advances to today. A date the CR picked by hand is never overridden. */
+var markDateManual=false, lastKnownToday=todayISO();
+var quickPickId=null, quickPickTouched=false; /* subject dropdown choice (renderToday) */
+/* Session-only exemption: the hero subject (semester:id) that was
+   showing when the CR explicitly picked the Other subject from the
+   sheet. It lets a deliberate theory/lab pick (AICTL beside an AICT
+   hero) stand while that hero shows, and only then. Never persisted:
+   a restored pick is a candidate, not an explicit choice, so the
+   hero-family dedupe in renderToday re-checks it after a restart.
+   Either way the pick must have no held/cancelled lecture today:
+   a pick that becomes recorded auto-advances to the next unmarked
+   subject, and Other subject hides when none is left. */
+var quickPickExplicitHeroKey=null;
+var markHolidayAction=null; /* set by renderToday when a day off applies */
+function checkDayRollover(){
+  var today=todayISO();
+  if(today===lastKnownToday) return false;
+  var previousDay=lastKnownToday;
+  lastKnownToday=today;
+  var input=$('markDate');
+  if(input&&!markDateManual&&(!input.value||input.value===previousDay)) input.value=today;
+  quickPickTouched=false; quickPickExplicitHeroKey=null; /* new day: preselect now/next again */
+  /* Lectures weekday follows the calendar across midnight
+     unless a sheet/detail is holding an exact origin — Back
+     from that origin keeps its weekday, next entry resets. */
+  var modalOpen=$('modalBackdrop')&&
+    $('modalBackdrop').classList.contains('open');
+  if(!modalOpen&&!openPopupName&&!currentLectureId&&
+     typeof timetableDay!=='undefined'){
+    timetableDay=new Date().getDay();
+    if(openPopupName==='subjects'&&
+       typeof renderTimetable==='function') renderTimetable();
+  }
+  if(typeof renderToday==='function') renderToday();
+  /* An open roster is never yanked by midnight: it stays open as
+     that lecture's history/edit context (a previous-day lecture
+     becomes Finished/PIN-gated unless it is still the initial
+     marking session). Only its lock label/filter row refresh,
+     scroll untouched. The Today landing behind it already shows
+     the new date. */
+  if(currentLectureId&&typeof renderMarking==='function'){
+    var y=appScrollY();
+    renderMarking();
+    setAppScrollY(y);
+  }
+  if(typeof persistUiState==='function') persistUiState();
+  return true;
+}
+$('markDate').addEventListener('change',function(){
+  markDateManual=!!this.value&&this.value!==todayISO();
+  if(typeof updateBackfillSubjectText==='function') updateBackfillSubjectText();
+});
+$('markDate').addEventListener('input',function(){
+  markDateManual=!!this.value&&this.value!==todayISO();
+  if(typeof updateBackfillSubjectText==='function') updateBackfillSubjectText();
+});
+function refreshTodayContext(){
+  checkDayRollover();
+  /* Returning to the app re-reads the clock: a class may have
+     started, ended, or been marked since the card was drawn. */
+  if(currentView==='mark'&&!currentLectureId&&
+     !$('modalBackdrop').classList.contains('open')&&
+     typeof renderToday==='function') renderToday();
+}
+window.addEventListener('focus',refreshTodayContext);
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible') refreshTodayContext();
+});
+setInterval(checkDayRollover,30000);
+/* Backfill / Mark another is a sheet that asks which lecture —
+   Subject, Date, Time, optional Topic collapsed — then Continue
+   closes it and opens the full marking roster for that exact
+   occurrence. No inline form on Today, no marking controls in
+   the sheet. The panel node moves into the modal and parks back
+   (hidden) on close, so wiring and typed values survive. */
+var backfillInSheet=false, backfillSheetTitle='Other date / backfill';
+var backfillExplicitSecond=false;
+/* Edit lecture on an unmarked scheduled block directs the subject
+   from the timetable: the sheet edits that occurrence (date,
+   start/end, topic, substitute) before it is marked, so the
+   subject row is read-only there. Backfill / Mark extra create a
+   new occurrence and still choose their subject. */
+var backfillSubjectLocked=false;
+/* Scheduled-block state for the sheet: until the CR edits Starts /
+   Ends by hand, choosing a subject/date lands on that day's
+   timetable block (consecutive periods merged), so backfilling a
+   3-hour lecture is one record 9:00–12:00, never three. A manual
+   time is never overridden by a re-render; the Scheduled chips
+   re-apply a block deliberately. Mark extra starts manual. */
+var backfillTimeManual=false;
+/* Where a roster opened from this sheet returns to (Lectures rows
+   pass their tab + row; plain Today backfill keeps Today). */
+var backfillOriginView=null, backfillOpener=null;
+function parkBackfill(){
+  var panel=$('backfillPanel');
+  if(panel){ panel.hidden=true; panel.classList.remove('subject-locked');
+    $('setupCard').appendChild(panel); }
+  backfillInSheet=false;
+  backfillSubjectLocked=false;
+  backfillOriginView=null; backfillOpener=null;
+}
+function backfillWeekday(date){
+  var p=String(date||'').split('-');
+  if(p.length!==3) return new Date().getDay();
+  return new Date(+p[0],+p[1]-1,+p[2]).getDay();
+}
+function scheduledBlocksFor(subjectId,date){
+  if(!subjectId||!date||typeof resolveSlotsForDate!=='function') return [];
+  return resolveSlotsForDate(date,backfillWeekday(date)).filter(function(x){
+    return x.t.subjectId===subjectId;
+  });
+}
+function syncBackfillScheduled(){
+  var row=$('bfScheduledRow'), box=$('bfScheduledBlocks');
+  if(!row||!box) return;
+  var subjectId=$('markSubject').value, date=$('markDate').value||todayISO();
+  var blocks=backfillExplicitSecond?[]:scheduledBlocksFor(subjectId,date);
+  if(!blocks.length){
+    row.hidden=true; box.innerHTML='';
+    return;
+  }
+  if(!backfillTimeManual){
+    var chosen=blocks.filter(function(x){return !x.resolved;})[0]||blocks[0];
+    $('markTime').value=chosen.t.start;
+    $('markEndTime').value=chosen.t.end;
+  }
+  row.hidden=false;
+  box.innerHTML=blocks.map(function(x){
+    var selected=$('markTime').value===x.t.start&&
+      $('markEndTime').value===x.t.end;
+    var state=x.cancelled?' · Cancelled':'';
+    return '<button class="bf-scheduled-block" type="button" '+
+      'data-bf-block="'+x.t.id+'" aria-pressed="'+selected+'" '+
+      'aria-label="Scheduled lecture '+esc(timeRangeLabel(x.t.start,x.t.end))+esc(state)+'">'+
+      esc(timeRangeLabel(x.t.start,x.t.end))+esc(state)+'</button>';
+  }).join('');
+  box.querySelectorAll('[data-bf-block]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var block=blocks.filter(function(x){
+        return x.t.id===btn.dataset.bfBlock;
+      })[0];
+      if(!block) return;
+      backfillTimeManual=false;
+      $('markTime').value=block.t.start;
+      $('markEndTime').value=block.t.end;
+      syncBackfillScheduled();
+      refreshBackfillPrimary();
+    });
+  });
+}
+function renderBackfillSubject(sub,date){
+  var box=$('markSubjectText'); if(!box) return;
+  if(!sub){ box.innerHTML='<span class="spb-name">No subjects yet</span>'; return; }
+  box.innerHTML='<span class="spb-name">'+esc(subjectNameText(sub))+'</span>'+
+    '<span class="spb-sub">'+esc(sub.instructor)+'</span>'+
+    subjectDayStateHTML(sub.id,date||todayISO(),'spb-state');
+}
+function updateBackfillSubjectText(){
+  renderBackfillSubject(subjectById($('markSubject').value),
+    $('markDate').value||todayISO());
+  syncBackfillScheduled();
+  refreshBackfillPrimary();
+}
+/* Primary names the occurrence: Continue to marking for a new
+   lecture, Open lecture / View cancelled lecture when that exact
+   subject+date+time already exists — never a copy. Record as
+   cancelled only for a new occurrence. */
+function refreshBackfillPrimary(){
+  var btn=$('startMarkingBtn'); if(!btn) return;
+  var subjectId=$('markSubject').value, date=$('markDate').value,
+      time=$('markTime').value, endTime=$('markEndTime').value;
+  var dup=(subjectId&&date)?findDuplicate(subjectId,date,time,null,endTime):[];
+  btn.textContent=isReadOnly()?'Archived semester — read only'
+    :!activeSubjects().length?'Add a subject first'
+    :!activeStudents().length?'Add students first'
+    :dup.length?(dup[0].status==='cancelled'
+        ?'View cancelled lecture':'Open lecture')
+    :'Continue to marking';
+  /* Future held occurrence: Continue/Open is disabled grey
+     with the plain time-travel state inline; Record as
+     cancelled stays enabled. A future cancelled duplicate can
+     still be viewed. Today/past re-enables on date change
+     (markDate change -> updateBackfillSubjectText -> here). */
+  var futureHeld=typeof isFutureDateStr==='function'&&
+    isFutureDateStr(date)&&
+    !(dup.length&&dup[0].status==='cancelled');
+  btn.disabled=isReadOnly()||futureHeld;
+  btn.setAttribute('aria-disabled',String(btn.disabled));
+  var futureNote=$('bfFutureNote');
+  if(futureNote) futureNote.hidden=!futureHeld;
+  var cancelBtn=$('cancelLectureBtn');
+  if(cancelBtn){
+    cancelBtn.disabled=isReadOnly();
+    cancelBtn.hidden=!!dup.length;
+  }
+}
+function renderMarkSetup(){
+  updateMarkDateHeading();
+  var sel=$('markSubject'), subs=activeSubjects();
+  var prev=sel.value||state.settings.lastSubjectId||'';
+  var chosen=subs.filter(function(s){return s.id===prev;})[0]||subs[0]||null;
+  sel.value=chosen?chosen.id:'';
+  if(!$('markDate').value){ $('markDate').value=todayISO(); markDateManual=false; }
+  /* Closed picker carries the marked pin state for the chosen date
+     immediately — never a surprise after a change is attempted. */
+  renderBackfillSubject(chosen,$('markDate').value||todayISO());
+  $('markSubjectBtn').disabled=!subs.length&&!backfillSubjectLocked;
+  refreshBackfillPrimary();
+  if(isReadOnly()&&!backfillInSheet){ $('backfillPanel').hidden=true; }
+}
+function openBackfill(opts){
+  opts=opts||{};
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  renderMarkSetup();
+  if(opts.subjectId&&subjectById(opts.subjectId))
+    $('markSubject').value=opts.subjectId;
+  if(opts.date){ $('markDate').value=opts.date;
+    markDateManual=opts.date!==todayISO(); }
+  if(opts.time) $('markTime').value=opts.time;
+  if(opts.endTime) $('markEndTime').value=opts.endTime;
+  backfillSheetTitle=opts.title||'Other date / backfill';
+  backfillOriginView=opts.originView||null;
+  backfillOpener=opts.opener||null;
+  backfillExplicitSecond=!!opts.explicitSecond;
+  backfillSubjectLocked=!!opts.lockSubject&&
+    !!subjectById($('markSubject').value);
+  /* An explicit extra (or a caller-supplied manual time) keeps its
+     own start/end; a plain backfill lands on the scheduled block
+     for the chosen subject/date. */
+  if(!opts.preserveManual)
+    backfillTimeManual=backfillExplicitSecond||!!opts.time;
+  /* A directed/extra occurrence starts with its own topic and
+     instructor — never the previous sheet's leftovers. A plain
+     backfill reopen keeps its draft; process-death restore
+     (preserveManual) keeps exactly what was typed. */
+  if((backfillSubjectLocked||backfillExplicitSecond)&&
+     !opts.preserveManual){
+    $('markTopic').value=''; $('markInstructor').value='';
+  }
+  updateBackfillSubjectText();
+  openModal('<h2 id="modalTitle">'+esc(backfillSheetTitle)+'</h2>'+
+    '<div id="bfSlot"></div>'+
+    '<div class="actions"><button class="btn" type="button" id="bfCancel">Cancel</button></div>');
+  var panel=$('backfillPanel');
+  $('bfSlot').appendChild(panel);
+  /* Cancel pairs with Mark this lecture (Record as cancelled is
+     the full-width secondary above). The button rides inside the
+     parked panel between opens, so drop any stale one first. */
+  var staleCancel=panel.querySelector('#bfCancel');
+  if(staleCancel) staleCancel.remove();
+  var bfActions=panel.querySelector('.bf-actions');
+  var bfCancelBtn=$('bfCancel');
+  if(bfActions&&bfCancelBtn){
+    bfActions.classList.add('is-triple');
+    bfActions.insertBefore(bfCancelBtn,$('startMarkingBtn'));
+    var bfWrap=bfCancelBtn.closest('.actions');
+    if(bfWrap&&!bfWrap.children.length) bfWrap.remove();
+  }
+  panel.hidden=false;
+  panel.classList.toggle('subject-locked',backfillSubjectLocked);
+  var subjectBtn=$('markSubjectBtn');
+  if(backfillSubjectLocked){
+    subjectBtn.removeAttribute('aria-haspopup');
+    subjectBtn.setAttribute('aria-disabled','true');
+    subjectBtn.disabled=false;
+  }else{
+    subjectBtn.setAttribute('aria-haspopup','dialog');
+    subjectBtn.removeAttribute('aria-disabled');
+  }
+  /* Editing a directed occurrence: topic/substitute are part of
+     the edit, not buried under the collapsed creation extras. */
+  if(backfillSubjectLocked){
+    var extras=panel.querySelector('.bf-topic');
+    if(extras) extras.open=true;
+  }
+  backfillInSheet=true;
+  modalOnClose=function(){ if(backfillInSheet) parkBackfill(); };
+  $('bfCancel').onclick=closeModal;
+  refreshBackfillPrimary();
+}
+$('markSubjectBtn').addEventListener('click',function(){
+  if(backfillSubjectLocked) return; /* directed by the timetable */
+  var wasInSheet=backfillInSheet, title=backfillSheetTitle;
+  var originView=backfillOriginView, opener=backfillOpener;
+  openSubjectPicker({title:'Subject',
+    date:$('markDate').value||todayISO(),
+    subjects:activeSubjects(),selectedId:$('markSubject').value,
+    onPick:function(sub){
+      $('markSubject').value=sub.id;
+      if(!backfillExplicitSecond) backfillTimeManual=false;
+      updateBackfillSubjectText();
+      if(wasInSheet) openBackfill({title:title,explicitSecond:backfillExplicitSecond,preserveManual:true,originView:originView,opener:opener});
+    },
+    onCancel:function(){
+      if(wasInSheet) openBackfill({title:title,explicitSecond:backfillExplicitSecond,preserveManual:true,originView:originView,opener:opener});
+    }});
+});

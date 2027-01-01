@@ -1,0 +1,637 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- Atelligance: context-aware attendance forecast ----------
+   Deterministic logic from three inputs only — the timetable
+   (lecture blocks), the optional academic calendar, and the
+   attendance records. No model, no guessing: every number shows
+   its inputs (present / eligible held · remaining · possible).
+   Possible lectures for a scope = held lectures already recorded
+   in that scope + scheduled blocks still to come in its teaching
+   ranges. Past held truth overrides the schedule: cancelled and
+   whole-day-off lectures are excluded, extra/makeup held lectures
+   add to the total, a past scheduled lecture with no record is
+   not invented, and timetable edits move only the future
+   remaining count. Till mid-term counts held before mid exams;
+   full semester counts every held lecture. A subject with no
+   timetable gets no invented possible count. */
+function selectedCalendar(){
+  var sem=selectedSemester();
+  return sem?calendarOf(sem):null;
+}
+function subjectHasTimetable(subject){
+  return !!subject&&state.timetable.some(function(t){
+    return t.subjectId===subject.id&&
+      t.semesterId===subject.semesterId;
+  });
+}
+function forecastMissingDates(cal,scope){
+  var need=scope==='mid'?['commence','midStart']
+    :['commence','midStart','resume','teachingEnd'];
+  return need.filter(function(k){ return !cal||!cal[k]; });
+}
+/* Scheduled blocks still possible, per subject, for one scope.
+   Today counts as remaining while unresolved; breaks, exam
+   periods, cancelled/skipped occurrences and whole days off
+   (cancelled records) never do. One pass over the teaching
+   ranges resolves every subject at once. */
+function remainingOccurrences(scope){
+  var cal=selectedCalendar();
+  var ranges=academicRanges(cal,scope);
+  if(!ranges) return null;
+  var today=todayISO(), bySubject={};
+  ranges.forEach(function(range){
+    var date=range[0]<today?today:range[0];
+    var guard=0;
+    while(date<=range[1]&&guard<800){
+      guard++;
+      if(!breakOnDate(cal,date)){
+        resolveSlotsForDate(date,calWeekday(date)).forEach(function(x){
+          if(x.resolved) return;
+          if(!bySubject[x.t.subjectId]) bySubject[x.t.subjectId]=[];
+          bySubject[x.t.subjectId].push(date);
+        });
+      }
+      date=calDateAdd(date,1);
+    }
+  });
+  return bySubject;
+}
+function subjectPossible(subject,scope,remainingMap){
+  var cal=selectedCalendar();
+  var ranges=academicRanges(cal,scope);
+  if(!ranges) return {available:false,reason:'calendar',
+    missing:forecastMissingDates(cal,scope),scope:scope};
+  var today=todayISO();
+  var periodPast=scope==='mid'?today>=cal.midStart
+    :today>cal.teachingEnd;
+  if(!subjectHasTimetable(subject)&&!periodPast)
+    return {available:false,reason:'timetable',scope:scope};
+  var held=state.lectures.filter(function(l){
+    return l.subjectId===subject.id&&
+      l.semesterId===subject.semesterId&&
+      l.status!=='cancelled'&&l.date<=today&&
+      (scope==='full'||l.date<cal.midStart);
+  }).length;
+  var dates=subject.archived?[]
+    :((remainingMap||remainingOccurrences(scope)||{})[subject.id]||[]).slice();
+  if(!subject.archived){
+    /* Existing future-held records: each is one possible lecture
+       still to come. A scheduled one already resolved its block
+       (so remainingOccurrences excluded it) and an extra one was
+       never in the schedule — adding its date once here counts
+       it as remaining, never as held early, never twice. */
+    state.lectures.forEach(function(l){
+      if(l.subjectId===subject.id&&
+         l.semesterId===subject.semesterId&&
+         l.status!=='cancelled'&&l.date>today&&
+         (scope==='full'||l.date<cal.midStart))
+        dates.push(l.date);
+    });
+    dates.sort();
+  }
+  return {available:true,scope:scope,held:held,
+    remaining:dates.length,remainingDates:dates.slice(),
+    total:held+dates.length};
+}
+function studentSubjectForecast(student,subject,scope,remainingMap){
+  var possible=subjectPossible(subject,scope,remainingMap);
+  if(!possible.available) return possible;
+  var cal=selectedCalendar();
+  var present=0,held=0;
+  state.lectures.forEach(function(l){
+    if(l.subjectId!==subject.id||
+       l.semesterId!==subject.semesterId) return;
+    if(scope==='mid'&&!(l.date<cal.midStart)) return;
+    var v=countedStatus(l,student);
+    if(v==='P'){ present++; held++; }
+    else if(v==='A'){ held++; }
+    /* Medical, cancelled, blank and join/left-excluded lectures
+       never enter the denominator — same rule as every %. */
+  });
+  var dates=possible.remainingDates.filter(function(date){
+    if(student.status!=='active'&&!student.leftDate) return false;
+    return eligibleOnDate(student,date)&&
+      !medicalLeaveOn(student,date);
+  });
+  var math=forecastMath(present,held,dates.length,
+    attendanceRules().eligibility);
+  if(!math) return {available:false,reason:'none',scope:scope,
+    present:present,held:held,remaining:dates.length,total:0};
+  math.available=true; math.scope=scope;
+  math.remainingDates=dates;
+  math.subjectHeld=possible.held;
+  math.subjectRemaining=possible.remaining;
+  math.subjectTotal=possible.total;
+  return math;
+}
+function forecastScopeLabel(scope){
+  return scope==='mid'?'Till mid-term':'Full semester';
+}
+function forecastScopePhrase(scope){
+  return scope==='mid'?'till mid-term':'in the full semester';
+}
+function forecastValueText(f){
+  var rules=attendanceRules();
+  if(!f||!f.available) return '';
+  if(!f.possible)
+    return 'Cannot reach '+rules.eligibility+'% · Max '+
+      pctText(f.maxPct);
+  if(f.mustAttend>0)
+    return 'Must attend '+f.mustAttend+' of '+f.remaining;
+  return 'Can miss '+plural(f.canMiss,'lecture');
+}
+function forecastGuidanceText(f,subjectName){
+  var rules=attendanceRules();
+  if(!f||!f.available) return '';
+  var where=subjectName?' in '+subjectName:'';
+  var when=' '+forecastScopePhrase(f.scope);
+  if(f.remaining===0)
+    return f.possible
+      ? 'Eligible'+where+when+' · '+pctText(f.maxPct)
+      : 'Below '+rules.eligibility+'%'+where+when+
+        ' · Max '+pctText(f.maxPct);
+  if(!f.possible)
+    return 'Even attending all '+plural(f.remaining,'remaining lecture')+
+      where+' reaches '+pctText(f.maxPct)+when;
+  if(f.mustAttend>0)
+    return 'Must attend '+f.mustAttend+' of '+
+      plural(f.remaining,'remaining lecture')+where+when+
+      ' to stay eligible';
+  return 'Can miss '+plural(f.canMiss,'lecture')+where+when+
+    ' and stay eligible';
+}
+function forecastInputsText(f){
+  return 'Present '+f.present+'/'+f.held+' · Remaining '+
+    f.remaining+' · Possible '+f.total;
+}
+/* One quiet row when dates are missing — never a banner or nag.
+   Tapping opens the calendar editor for the selected semester
+   (read-only view when archived). */
+function forecastCalendarRowHTML(missing){
+  var cal=selectedCalendar();
+  var title=cal?'Add academic calendar dates'
+    :'Add academic calendar';
+  var sub=missing&&missing.length
+    ? 'Needs '+missing.map(function(k){
+        return CAL_LABELS[k].toLowerCase();
+      }).join(' + ')
+    : 'Optional · add when the department releases dates';
+  if(isReadOnly()) sub='Archived semester · view dates';
+  return '<button class="forecast-empty-row" type="button" '+
+    'data-forecast-calendar aria-haspopup="dialog" '+
+    'aria-label="'+esc(title)+'. '+esc(sub)+'">'+
+    '<span class="forecast-main"><span class="forecast-name">'+
+    esc(title)+'</span><span class="forecast-sub">'+esc(sub)+
+    '</span></span><span class="student-row-chev" '+
+    'aria-hidden="true">›</span></button>';
+}
+function wireForecastCalendarRows(root){
+  if(!root) return;
+  root.querySelectorAll('[data-forecast-calendar]')
+    .forEach(function(btn){
+      btn.addEventListener('click',function(){
+        var sem=selectedSemester();
+        if(sem) openAcademicCalendar({sem:sem});
+      });
+    });
+}
+
+/* ---------- academic calendar editor ----------
+   One sheet for More → Semester, Edit semester, the new-semester
+   flow (draft) and forecast empty states. Partial dates save;
+   every field is clearable in its picker; Clear removes the
+   whole calendar after a confirm and records stay untouched. */
+function openAcademicCalendar(opts){
+  opts=opts||{};
+  var sem=opts.sem||selectedSemester();
+  if(!sem&&!opts.draft) return;
+  var readOnly=opts.readOnly||
+    (sem&&sem.id!==state.currentSemesterId);
+  var calDraftKey=opts.draft!==undefined?'calendar:new'
+    :(sem?'calendar:'+sem.id:null);
+  var calSaved=normalizeAcademicCalendar(
+    opts.draft!==undefined?opts.draft:(sem?sem.calendar:null))||
+    {commence:'',midStart:'',resume:'',teachingEnd:'',
+     finalStart:'',semesterEnd:'',breaks:[]};
+  /* A restored partial-date draft refills exactly as left. */
+  var working=normalizeAcademicCalendar(
+    calDraftKey?formDrafts[calDraftKey]:null)||
+    JSON.parse(JSON.stringify(calSaved));
+  if(!working.commence&&opts.commenceDefault)
+    working.commence=opts.commenceDefault;
+  else if(!working.commence&&sem&&sem.startDate&&
+          isRealDateStr(sem.startDate)&&!opts.draft)
+    working.commence=sem.startDate;
+  if(!calSaved.commence&&working.commence&&
+     !(calDraftKey&&formDrafts[calDraftKey]))
+    calSaved.commence=working.commence;
+  var hasSaved=!!(opts.draft!==undefined?opts.draft
+    :(sem&&sem.calendar));
+  var displayName=opts.draft!==undefined
+    ?(opts.semesterName||'New semester')
+    :(sem?sem.name:'New semester');
+  function fieldHTML(key){
+    return '<div class="field"><label for="cal-'+key+'">'+
+      CAL_LABELS[key]+'</label>'+
+      pf('cal-'+key,'date',working[key],
+        {label:CAL_LABELS[key],placeholder:'Optional',
+         disabled:readOnly})+'</div>';
+  }
+  function collect(){
+    var cal={breaks:[]};
+    CAL_FIELDS.forEach(function(k){
+      var el=$('cal-'+k);
+      cal[k]=el?el.value:'';
+    });
+    working.breaks.forEach(function(b,i){
+      var from=$('calBreakFrom'+i),to=$('calBreakTo'+i),
+          label=$('calBreakLabel'+i);
+      var row={id:b.id,from:from?from.value:'',
+        to:to?to.value:'',
+        label:label?cleanText(label.value,60):''};
+      if(row.from||row.to||row.label) cal.breaks.push(row);
+    });
+    return cal;
+  }
+  function render(error,focusId){
+    var breaksHTML=working.breaks.map(function(b,i){
+      return '<div class="cal-break">'+
+        '<div class="cal-break-head"><span class="cal-break-title">'+
+        esc(b.label||'Break')+'</span>'+
+        (readOnly?'':'<button class="btn small-btn danger icon-only" '+
+          'type="button" data-cal-break-delete="'+i+'" '+
+          'aria-label="Delete break" data-tip="Delete break|Dates only">'+
+          icon('trash',18)+'</button>')+'</div>'+
+        '<div class="grid2">'+
+        '<div class="field"><label for="calBreakFrom'+i+'">From</label>'+
+        pf('calBreakFrom'+i,'date',b.from,
+          {label:'Break from',placeholder:'Choose date',
+           rangeWith:'calBreakTo'+i,rangeRole:'from',
+           disabled:readOnly})+'</div>'+
+        '<div class="field"><label for="calBreakTo'+i+'">To</label>'+
+        pf('calBreakTo'+i,'date',b.to,
+          {label:'Break to',placeholder:'Choose date',
+           rangeWith:'calBreakFrom'+i,rangeRole:'to',
+           disabled:readOnly})+'</div></div>'+
+        '<div class="field" style="margin-bottom:2px">'+
+        '<label for="calBreakLabel'+i+'">Name '+
+        '<span class="muted">(optional)</span></label>'+
+        '<input type="text" id="calBreakLabel'+i+'" value="'+
+        esc(b.label||'')+'" placeholder="e.g. Winter break" '+
+        'autocomplete="off"'+(readOnly?' disabled':'')+'></div>'+
+        '</div>';
+    }).join('');
+    openModal('<h2 id="modalTitle">Academic calendar</h2>'+
+      '<p class="muted small" style="margin-bottom:14px">'+
+      esc(displayName)+
+      (readOnly?' · Archived · Read-only'
+        :' · Optional · add dates as the department releases them')+
+      '</p>'+
+      '<div class="cal-group">'+
+      fieldHTML('commence')+fieldHTML('midStart')+
+      fieldHTML('resume')+fieldHTML('teachingEnd')+'</div>'+
+      '<p class="pref-label">Final term</p>'+
+      '<div class="cal-group">'+fieldHTML('finalStart')+
+      fieldHTML('semesterEnd')+'</div>'+
+      '<p class="pref-label">Breaks / holidays</p>'+
+      (readOnly?'':'<p class="forecast-note" '+
+        'style="margin:0 4px 10px">Scheduled possible. '+
+        'Add holidays/breaks for exact remaining lectures.</p>')+
+      (working.breaks.length
+        ? '<div class="cal-group">'+breaksHTML+'</div>'
+        : '')+
+      (readOnly?'':'<button class="cal-add-row" type="button" '+
+        'id="calAddBreak" style="margin-top:'+
+        (working.breaks.length?'10px':'0')+'">'+icon('plus',18)+
+        '<span>Add break</span></button>')+
+      '<p class="small" id="calError" role="alert" '+
+      'style="color:var(--absent);font-weight:700;min-height:20px;'+
+      'margin:10px 4px 0">'+esc(error||'')+'</p>'+
+      (!readOnly&&hasSaved
+        ? '<button class="cal-clear-row" type="button" '+
+          'id="calClear">Clear academic calendar</button>' : '')+
+      '<div class="actions">'+
+      '<button class="btn" type="button" id="calCancel">'+
+      esc(opts.cancelLabel||(readOnly?'Close':'Cancel'))+'</button>'+
+      (readOnly?'':'<button class="btn primary" type="button" '+
+        'id="calSave">Save dates</button>')+
+      '</div>',
+      /* Same-sheet re-render holds scroll + focus; first open
+         lands top with the first date field focused. */
+      focusId?{preserveScroll:true,focus:focusId}:null);
+    $('calCancel').onclick=function(){
+      closeModal();
+      if(opts.onCancel) opts.onCancel();
+    };
+    if(readOnly){
+      if(opts.onCancel) setModalReturn(opts.onCancel);
+      return;
+    }
+    if(calDraftKey) guardModalForm(calDraftKey,collect,
+      calSaved,opts.onCancel);
+    var addBtn=$('calAddBreak');
+    if(addBtn) addBtn.onclick=function(){
+      working=collect();
+      working.breaks.push({id:uid(),from:'',to:'',label:''});
+      var firstId='calBreakFrom'+(working.breaks.length-1);
+      render('',firstId);
+      var first=$(firstId), box=$('modalBox');
+      if(first&&box) box.scrollTop=Math.max(0,box.scrollTop+
+        first.getBoundingClientRect().top-
+        box.getBoundingClientRect().top-120);
+    };
+    document.querySelectorAll('[data-cal-break-delete]')
+      .forEach(function(btn){
+        btn.addEventListener('click',function(){
+          working=collect();
+          working.breaks.splice(+btn.dataset.calBreakDelete,1);
+          render('','calAddBreak');
+        });
+      });
+    var clearBtn=$('calClear');
+    if(clearBtn) clearBtn.onclick=function(){
+      working=collect(); /* cancel returns with edits intact */
+      confirmModal({title:'Clear academic calendar?',danger:true,
+        ok:'Clear calendar',
+        body:'<strong>'+esc(displayName)+
+          '</strong> dates and breaks removed.'+
+          '<br>Forecast becomes unavailable. Records untouched.',
+        onCancel:function(){ render('','calClear'); },
+        onOk:function(){
+          if(calDraftKey) delete formDrafts[calDraftKey];
+          if(opts.onClear){ opts.onClear(); return; }
+          if(opts.onSave){ opts.onSave(null); return; }
+          persistCalendar(null);
+        }});
+    };
+    $('calSave').onclick=function(){
+      var cal=collect();
+      var err=validateAcademicCalendar(cal);
+      if(err){ working=cal; render(err,'calSave'); return; }
+      var normalized=normalizeAcademicCalendar(cal);
+      if(calDraftKey) delete formDrafts[calDraftKey];
+      if(opts.onSave){ opts.onSave(normalized); return; }
+      persistCalendar(normalized);
+    };
+  }
+  function persistCalendar(cal){
+    if(recoveryLocked('changed')) return;
+    if(!sem||sem.id!==state.currentSemesterId){
+      toast('Archived semester — read only'); return;
+    }
+    var stateSnap=snapshotStateJson();
+    if(cal) sem.calendar=cal; else delete sem.calendar;
+    if(cal&&cal.commence) sem.startDate=cal.commence;
+    if(cal&&cal.semesterEnd) sem.endDate=cal.semesterEnd;
+    if(commitOrRollback(stateSnap)===false){
+      render('Saving could not be completed — nothing was changed. '+
+        'See the warning at the top, then try again.','calSave');
+      return;
+    }
+    closeModal(); renderAll();
+    toast(cal?'Academic calendar saved':'Academic calendar cleared');
+    if(opts.onDone) opts.onDone(cal);
+  }
+  render('');
+}
+
+/* QA harness (preview verification only, no UI): synthetic
+   calendars/records prove block counting, boundaries, breaks,
+   cancelled/whole-day, extra lectures, timetable edits,
+   medical/join-left, exact/impossible thresholds and phases.
+   State is restored untouched; nothing is saved. */
+window.__academicCalendarQA=function(){
+  var failures=[],pass=0;
+  function check(name,cond){
+    if(cond) pass++; else failures.push(name);
+  }
+  var cal={commence:'2026-09-28',midStart:'2026-11-16',
+    resume:'2026-11-23',teachingEnd:'2027-01-15',
+    finalStart:'2027-01-18',semesterEnd:'2027-01-29',
+    breaks:[{id:'b1',from:'2026-12-28',to:'2027-01-01',
+      label:'Winter'}]};
+  check('valid calendar',validateAcademicCalendar(cal)==='');
+  check('reversed mid refused',!!validateAcademicCalendar(
+    {commence:'2026-11-16',midStart:'2026-09-28',breaks:[]}));
+  check('overlap breaks refused',!!validateAcademicCalendar(
+    {breaks:[{from:'2026-12-20',to:'2026-12-28'},
+             {from:'2026-12-28',to:'2027-01-02'}]}));
+  check('reversed break refused',!!validateAcademicCalendar(
+    {breaks:[{from:'2027-01-02',to:'2026-12-28'}]}));
+  check('break over mid refused',!!validateAcademicCalendar(
+    {commence:'2026-09-28',midStart:'2026-11-16',
+     resume:'2026-11-23',
+     breaks:[{from:'2026-11-15',to:'2026-11-17'}]}));
+  var partial={commence:cal.commence,midStart:cal.midStart,
+    breaks:[]};
+  check('partial till-mid ranges',
+    JSON.stringify(academicRanges(partial,'mid'))===
+    JSON.stringify([['2026-09-28','2026-11-15']]));
+  check('partial full unavailable',
+    academicRanges(partial,'full')===null);
+  check('full ranges boundaries',
+    JSON.stringify(academicRanges(cal,'full'))===JSON.stringify(
+      [['2026-09-28','2026-11-15'],['2026-11-23','2027-01-15']]));
+  check('phase before',academicPhase(cal,'2026-09-27').kind==='before');
+  check('phase teaching',academicPhase(cal,'2026-10-01').kind==='teaching');
+  check('phase mid',academicPhase(cal,'2026-11-16').kind==='mid');
+  check('phase resume teaching',
+    academicPhase(cal,'2026-11-23').kind==='teaching');
+  check('phase break',academicPhase(cal,'2026-12-30').kind==='break');
+  check('phase after teaching',
+    academicPhase(cal,'2027-01-16').kind==='afterTeaching');
+  check('phase final',academicPhase(cal,'2027-01-18').kind==='final');
+  check('lead mid before exams',
+    leadForecastScope(cal,'2026-11-15')==='mid');
+  check('lead full during mid',
+    leadForecastScope(cal,'2026-11-16')==='full');
+  var exact=forecastMath(18,18,6,75);
+  check('exact threshold can miss all',
+    exact.mustAttend===0&&exact.canMiss===6&&exact.total===24);
+  var must=forecastMath(14,18,6,75);
+  check('must attend example',
+    must.mustAttend===4&&must.canMiss===2);
+  var impossible=forecastMath(10,18,6,75);
+  check('impossible max',
+    !impossible.possible&&Math.abs(impossible.maxPct-16/24)<1e-9);
+  check('old semester no calendar',
+    normalizeAcademicCalendar(undefined)===null);
+  check('invalid stored dates dropped',
+    normalizeAcademicCalendar({commence:'2026-02-30'})===null);
+  var backupState=state;
+  try{
+    var today=todayISO();
+    var mon=calDateAdd(today,(8-calWeekday(today))%7||7);
+    var tue=calDateAdd(mon,1), wed=calDateAdd(mon,2);
+    var synCal={commence:calDateAdd(mon,-28),
+      midStart:calDateAdd(mon,14),resume:calDateAdd(mon,21),
+      teachingEnd:calDateAdd(mon,42),finalStart:'',
+      semesterEnd:'',breaks:[{id:'sb',from:tue,to:tue,label:'Off'}]};
+    state={version:3,
+      semesters:[{id:'s1',name:'S',startDate:synCal.commence,
+        endDate:'',archived:false,createdAt:1,calendar:synCal}],
+      currentSemesterId:'s1',selectedSemesterId:'s1',
+      students:[{id:'st1',n:1,semesterId:'s1',roll:'2026-SE-401',
+        name:'A',status:'active',joinedDate:wed,leftDate:'',
+        history:[],medicalLeaves:[{id:'m1',from:mon,to:mon,note:''}],
+        addedSeq:1}],
+      subjects:[{id:'sub1',semesterId:'s1',name:'Lab',
+        instructor:'T',archived:false},
+        {id:'sub2',semesterId:'s1',name:'Theory',
+         instructor:'T',archived:false}],
+      lectures:[],timetable:[],skipped:[],undoOps:[],changeLog:[],
+      teachers:[],settings:Object.assign({},backupState.settings)};
+    /* Mon 9-10,10-11,11-12 = one block; Tue break; Wed 9-10. */
+    state.timetable=[
+      {id:'t1',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       day:1,start:'09:00',end:'10:00'},
+      {id:'t2',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       day:1,start:'10:00',end:'11:00'},
+      {id:'t3',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       day:1,start:'11:00',end:'12:00'},
+      {id:'t4',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       day:2,start:'09:00',end:'10:00'},
+      {id:'t5',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       day:3,start:'09:00',end:'10:00'},
+      {id:'t6',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       day:3,start:'11:00',end:'12:00'}];
+    check('three periods one block',
+      timetableBlocksForWeekday(1).length===1);
+    check('gap separate blocks',
+      timetableBlocksForWeekday(3).length===2);
+    var rem=remainingOccurrences('mid');
+    check('break excluded remaining',
+      rem.sub1.indexOf(tue)<0&&rem.sub1.indexOf(mon)>=0);
+    var stu=state.students[0],sub=state.subjects[0];
+    var f=studentSubjectForecast(stu,sub,'mid',rem);
+    check('join-left + medical remaining filtered',
+      f.available&&f.remainingDates.indexOf(mon)<0&&
+      f.remainingDates.indexOf(wed)>=0);
+    /* Cancelled scheduled + extra held + whole-day cancelled. */
+    state.lectures=[
+      {id:'l1',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       instructor:'T',date:mon,time:'09:00',endTime:'12:00',
+       status:'cancelled',createdAt:1,createdSeq:1},
+      {id:'l2',semesterId:'s1',subjectId:'sub1',subjectName:'Lab',
+       instructor:'T',date:calDateAdd(mon,-7),time:'15:00',
+       endTime:'16:00',status:'held',createdAt:1,createdSeq:1,
+       marked:true}];
+    var poss=subjectPossible(sub,'mid');
+    check('cancelled excluded, extra held adds',
+      poss.held===1&&poss.remainingDates.indexOf(mon)<0&&
+      poss.total===poss.held+poss.remaining);
+    var beforeEdit=poss.remaining;
+    state.timetable.push({id:'t7',semesterId:'s1',
+      subjectId:'sub1',subjectName:'Lab',day:4,start:'09:00',
+      end:'10:00'});
+    check('timetable edit future remaining only',
+      subjectPossible(sub,'mid').remaining>beforeEdit&&
+      subjectPossible(sub,'mid').held===1);
+    check('no timetable no fake count',
+      subjectPossible(state.subjects[1],'mid').available===false);
+    delete state.semesters[0].calendar;
+    check('cleared calendar unavailable',
+      subjectPossible(sub,'mid').available===false);
+    var verdict=validateBackupData({students:[],subjects:[],
+      lectures:[],semesters:[{id:'x',calendar:
+        {commence:'2026-11-16',midStart:'2026-09-28'}}]});
+    check('backup reversed calendar refused',!verdict.ok);
+    var verdict2=validateBackupData({students:[],subjects:[],
+      lectures:[],semesters:[{id:'x'}]});
+    check('backup old semester passes',verdict2.ok);
+    var verdict3=validateBackupData({students:[],subjects:[],
+      lectures:[],semesters:[{id:'x',calendar:partial}]});
+    check('backup partial calendar passes',verdict3.ok);
+    /* Stored calendar must survive a reload: loadState normalizes
+       it during migrate, so this guards the load path end to end. */
+    state.semesters[0].calendar=synCal;
+    var rawBefore=localStorage.getItem(STORAGE_KEY);
+    var sumBefore=localStorage.getItem(CHECKSUM_KEY);
+    var probBefore=loadProblem,intBefore=integrityProblem;
+    try{
+      var rawSyn=JSON.stringify(state);
+      localStorage.setItem(STORAGE_KEY,rawSyn);
+      localStorage.setItem(CHECKSUM_KEY,simpleHash(rawSyn));
+      var reloaded=loadState();
+      check('stored calendar reloads intact',
+        !loadProblem&&!integrityProblem&&
+        !!(reloaded.semesters[0].calendar)&&
+        reloaded.semesters[0].calendar.midStart===synCal.midStart&&
+        reloaded.semesters[0].calendar.breaks.length===1);
+    }finally{
+      if(rawBefore===null)localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY,rawBefore);
+      if(sumBefore===null)localStorage.removeItem(CHECKSUM_KEY);
+      else localStorage.setItem(CHECKSUM_KEY,sumBefore);
+      loadProblem=probBefore;integrityProblem=intBefore;
+    }
+  }catch(e){
+    failures.push('exception: '+(e&&e.message));
+  }finally{
+    state=backupState;
+  }
+  return {pass:pass,fail:failures.length,failures:failures};
+};
+
+/* UX state contract QA (preview verification only, no UI):
+   dirty-guard maths, draft capture, back hierarchy entry
+   points, persisted draft/batch shape and clean-context
+   partial reset. Live state is restored untouched. */
+window.__uxStateQA=function(){
+  var failures=[],pass=0;
+  function check(name,cond){
+    if(cond) pass++; else failures.push(name);
+  }
+  var guardBefore=modalGuard, draftsBefore=formDrafts;
+  var batchBefore=batchMode, batchSelBefore=batchSelected;
+  var statsBefore=currentStudentStatsId;
+  try{
+    var value={name:'Saved'};
+    guardModalForm('qa:form',function(){
+      return {name:value.name}; },{name:'Saved'});
+    check('clean form not dirty',!modalFormDirty());
+    value.name='Edited';
+    check('edited form dirty',modalFormDirty());
+    captureModalGuardDraft();
+    check('draft captured',
+      formDrafts['qa:form']&&formDrafts['qa:form'].name==='Edited');
+    check('accidental close exists',
+      typeof closeModalAccidental==='function');
+    check('android back hierarchy exists',
+      typeof window.handleAndroidBack==='function');
+    check('browser back sentinel armed',
+      typeof backSentinelArmed!=='undefined');
+    check('list-top helpers exist',
+      typeof topMainList==='function'&&
+      typeof topPopupList==='function');
+    check('clean context exists',
+      typeof resetTransientContext==='function');
+    batchMode=true; batchSelected={};
+    persistUiState();
+    var ui=JSON.parse(localStorage.getItem(UI_STATE_KEY)||'null');
+    check('persisted form drafts',
+      !!(ui&&ui.drafts&&ui.drafts.forms&&
+         ui.drafts.forms['qa:form']));
+    check('persisted batch selection shape',
+      !!(ui&&ui.export&&Array.isArray(ui.export.batchSelected)));
+    check('selection mode never persisted',
+      !!(ui&&!('studentSelectMode' in ui)&&
+         !(ui.students&&'selectMode' in ui.students)));
+    currentStudentStatsId='qa-student';
+    resetTransientContext({partial:true});
+    check('partial reset clears stats target',
+      currentStudentStatsId===null);
+    check('partial reset clears batch',batchMode===false);
+  }catch(e){
+    failures.push('exception: '+(e&&e.message));
+  }finally{
+    modalGuard=guardBefore; formDrafts=draftsBefore;
+    batchMode=batchBefore; batchSelected=batchSelBefore;
+    currentStudentStatsId=statsBefore;
+    if(typeof persistUiState==='function') persistUiState();
+  }
+  return {pass:pass,fail:failures.length,failures:failures};
+};
+</script>
+

@@ -1,0 +1,1039 @@
+function nextClassInfoText(info){
+  if(!info) return '';
+  var months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var p=info.date.split('-'), d=new Date(+p[0],+p[1]-1,+p[2]);
+  var when=info.dayOffset===1?'Tomorrow'
+    :TT_DAY_SHORT[d.getDay()]+' '+d.getDate()+' '+months[d.getMonth()];
+  return 'Next: '+subjectNameText(info.sub)+' · '+when+
+    (info.t.start?' · '+timeRangeLabel(info.t.start,info.t.end):'');
+}
+function markTimetableSlot(id,opts){
+  checkDayRollover();
+  if(!activeStudents().length){ toast('Add students first'); return; }
+  var slot=todaySlots().find(function(x){return x.t.id===id;});
+  if(!slot) return;
+  /* Already recorded — held or cancelled, however it was created:
+     open that one lecture. Never a copy. */
+  if(slot.lec){ openLecture(slot.lec.id,opts&&opts.opener,
+    {originView:opts&&opts.originView}); return; }
+  if(recoveryLocked('changed')) return;
+  var today=todayISO();
+  var stateSnap=snapshotStateJson();
+  state.skipped=state.skipped.filter(function(s){
+    return !(slot.t.slotIds.indexOf(s.timetableId)>=0 && s.date===today);
+  });
+  createLecture(slot.t.subjectId,today,slot.t.start,'','',stateSnap,
+    {endTime:slot.t.end,originView:opts&&opts.originView,
+     opener:opts&&opts.opener});
+}
+function cancelTimetableSlot(id){
+  var slot=todaySlots().find(function(x){return x.t.id===id;});
+  if(!slot) return;
+  if(slot.lec){ openLecture(slot.lec.id); return; }
+  var today=todayISO();
+  cancelReasonModal(function(reason){
+    if(recoveryLocked('changed')) return;
+    var priorSkipped=state.skipped.filter(function(s){
+      return slot.t.slotIds.indexOf(s.timetableId)>=0 && s.date===today;
+    }).map(deepCopy);
+    var stateSnap=snapshotStateJson();
+    state.skipped=state.skipped.filter(function(s){
+      return !(slot.t.slotIds.indexOf(s.timetableId)>=0 && s.date===today);
+    });
+    createCancelledLecture(slot.t.subjectId,today,slot.t.start,'','',reason,
+      priorSkipped,stateSnap,{endTime:slot.t.end});
+  },{body:'<strong>'+esc(subjectNameText(slot.sub))+'</strong> · '+
+      esc(fmtDate(today))+' · '+esc(timeRangeLabel(slot.t.start,slot.t.end))+
+      '<br>Cancelled record stays in Attendance and Excel. Undo available.'});
+}
+function todayLectureForSubject(subjectId){
+  var today=todayISO();
+  var list=semesterLectures().filter(function(l){
+    return l.subjectId===subjectId && l.date===today;
+  }).sort(function(a,b){
+    return (a.time||'').localeCompare(b.time||'')||(a.createdAt||0)-(b.createdAt||0);
+  });
+  return list.length?list[list.length-1]:null;
+}
+/* Any held or cancelled lecture today resolves the subject for
+   Other subject: it is excluded from the selector and picker
+   entirely, however many other slots it still has today (those
+   stay on their Today's classes rows). */
+function subjectRecordedToday(subjectId){
+  return !!todayLectureForSubject(subjectId);
+}
+function markSubjectToday(subjectId){
+  checkDayRollover();
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  if(!activeStudents().length){
+    showView('students');
+    if(typeof addStudentsModal==='function') addStudentsModal();
+    return;
+  }
+  /* Other subject only ever offers unrecorded subjects. If this
+     one was recorded after the card was drawn, never open it from
+     here and never duplicate it: re-render so the selector
+     auto-advances (or hides) instead. */
+  if(subjectRecordedToday(subjectId)){
+    renderToday();
+    toast('Already recorded today');
+    return;
+  }
+  /* A scheduled subject marked from Other subject is still that
+     scheduled lecture: record the block's own start–end, not the
+     tap time, so a 9:00–12:00 block never becomes 8:05–9:05.
+     Only a subject with no block today is a manual lecture. */
+  var blocks=todaySlots().filter(function(x){
+    return x.t.subjectId===subjectId&&!x.resolved;
+  });
+  if(blocks.length){
+    var now=nowHHMM(), nowMin=timeToMinutes(now);
+    var block=blocks.filter(function(x){
+      var r=slotRange(x.t);
+      return r&&nowMin!==null&&nowMin>=r.start-15&&nowMin<r.end;
+    })[0]||blocks[0];
+    createLecture(subjectId,todayISO(),block.t.start,'','',null,
+      {endTime:block.t.end});
+    return;
+  }
+  var start=nowHHMM();
+  createLecture(subjectId,todayISO(),start,'','',null,
+    {endTime:minutesToTime((timeToMinutes(start)||0)+60)});
+}
+/* Dropdown order: most-marked subjects first (the daily ones), most
+   recent breaks ties, never-marked subjects last in name order. */
+function subjectChipOrder(){
+  var stats={};
+  semesterLectures().forEach(function(l){
+    if(l.status==='cancelled') return;
+    var s=stats[l.subjectId]||(stats[l.subjectId]={count:0,last:''});
+    s.count++;
+    var when=l.date+(l.time||'');
+    if(when>s.last) s.last=when;
+  });
+  return activeSubjects().slice().sort(function(a,b){
+    var sa=stats[a.id]||{count:0,last:''}, sb=stats[b.id]||{count:0,last:''};
+    return sb.count-sa.count || sb.last.localeCompare(sa.last) || naturalCmp(a.name,b.name);
+  });
+}
+/* The dropdown choice survives the context re-render; a
+   choice the CR made by hand is never overridden until they return
+   to the Mark landing or the day rolls over. */
+function mostRecentSubjectId(){
+  var best=null,bestWhen='';
+  semesterLectures().forEach(function(l){
+    if(l.status==='cancelled') return;
+    var when=l.date+(l.time||'');
+    if(when>bestWhen){ bestWhen=when; best=l.subjectId; }
+  });
+  return best;
+}
+/* No Marked disclosure anywhere: Today rows, picker and the
+   closed selector never label a recorded lecture. Cancelled
+   stays plain secondary text where it changes what tap does.
+   Other subject excludes recorded subjects entirely. */
+var PICK_CHECK_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 12.5 5 5L20 6.5"/></svg>';
+function subjectDayState(subjectId,date){
+  var lecs=semesterLectures().filter(function(l){
+    return l.subjectId===subjectId&&l.date===date;
+  }).sort(function(a,b){
+    return (a.time||'').localeCompare(b.time||'')||
+      (a.createdAt||0)-(b.createdAt||0);
+  });
+  var held=lecs.filter(function(l){return l.status!=='cancelled';});
+  var cancelled=lecs.filter(function(l){return l.status==='cancelled';});
+  /* A held lecture wins over a cancelled one the same day: the
+     subject has been marked, and opening edits that lecture. */
+  var kind=held.length?'marked':cancelled.length?'cancelled':null;
+  var list=kind==='marked'?held:cancelled;
+  return {lecs:lecs,held:held,cancelled:cancelled,kind:kind,
+    lec:list.length?list[list.length-1]:null};
+}
+function subjectDayStateHTML(subjectId,date,extraClass){
+  var st=subjectDayState(subjectId,date);
+  /* Marked is never labelled (Today rows, picker, selector):
+     Open lecture on the primary already says it. Cancelled
+     stays plain secondary text, no pin icon. */
+  if(!st.cancelled.length) return '';
+  return '<span class="pick-state is-cancelled'+(extraClass?' '+extraClass:'')+'">'+
+    '<span class="pick-state-text">'+
+    esc(st.cancelled.length>1
+      ? plural(st.cancelled.length,'lecture')+' cancelled'
+      : 'Cancelled')+'</span></span>';
+}
+/* The ONLY duplicate path: explicit, confirmed, at a different
+   time from every lecture already recorded for that subject that
+   day. Everything else opens the existing record. */
+/* A genuine second lecture (makeup, split lab) opens the same
+   backfill sheet: subject preselected, date as given, time
+   defaulting to a different occurrence — next hour today, never
+   the recorded lecture's time. Same subject+date+time in the
+   sheet opens the existing lecture, never a copy. */
+function nextLectureTime(subjectId,date){
+  var same=sameDayLectures(subjectId,date,null);
+  var mins;
+  if(date===todayISO()){
+    var d=new Date();
+    mins=(d.getHours()+1)*60; /* next hour */
+    if(mins>23*60) mins=23*60;
+  }else mins=9*60;
+  /* A separate lecture must sit outside every recorded range —
+     never inside a 9:00–12:00 block, where it would be the same
+     occurrence. Jump past each overlapping record's end. */
+  var guard=0, moved=true;
+  while(moved&&guard<48){
+    moved=false; guard++;
+    for(var i=0;i<same.length;i++){
+      var r=lectureRangeMinutes(same[i].time,same[i].endTime);
+      if(r&&mins<r.end&&r.start<mins+60){
+        mins=r.end; moved=true;
+        if(mins>23*60){ mins=23*60; }
+      }
+    }
+  }
+  return minutesToTime(mins);
+}
+function markAnotherLecture(subjectId,date,opts){
+  checkDayRollover();
+  if(futureHeldBlocked(date,'held')) return;
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var sub=subjectById(subjectId); if(!sub) return;
+  opts=opts||{};
+  var extraStart=nextLectureTime(subjectId,date);
+  openBackfill({
+    title:opts.title||('Mark another '+subjectNameText(sub)+' lecture'),
+    subjectId:subjectId,date:date,
+    time:extraStart,
+    endTime:minutesToTime((timeToMinutes(extraStart)||0)+60),
+    explicitSecond:true,originView:opts.originView||null,
+    opener:opts.opener||null});
+}
+/* Custom Apple sheet instead of the native select: compact rows
+   (subject bold, instructor grey beneath — long names wrap on their
+   own line instead of the native menu's huge two-line rows) and
+   selection as a filled radio. Backfill rows carry the marked tag;
+   Other-subject rows never do (showDayState:false — recorded
+   subjects are not listed there at all). Built on the modal sheet,
+   so backdrop tap, Escape, Cancel and Android back all close it,
+   and tab swipe never starts inside it. */
+function openSubjectPicker(opts){
+  var rows=opts.subjects.map(function(sub){
+    var selected=sub.id===opts.selectedId;
+    return '<button class="pick-row" type="button" role="radio" '+
+      'aria-checked="'+(selected?'true':'false')+'" '+
+      'aria-label="'+esc(subjectNameText(sub)+', '+sub.instructor)+'" '+
+      'data-pick-subject="'+sub.id+'">'+
+      '<span class="pick-main"><span class="pick-name">'+esc(subjectNameText(sub))+
+      '</span><span class="pick-sub">'+esc(sub.instructor)+'</span>'+
+      (opts.showDayState===false?'':subjectDayStateHTML(sub.id,opts.date))+'</span>'+
+      '<span class="pick-radio" aria-hidden="true">'+PICK_CHECK_SVG+
+      '</span></button>';
+  }).join('');
+  openModal('<h2 id="modalTitle">'+esc(opts.title)+'</h2>'+
+    '<p class="pick-sub-date">'+esc(fmtDate(opts.date))+'</p>'+
+    '<div class="pick-list" role="radiogroup" aria-label="'+
+      esc(opts.title)+'">'+rows+'</div>'+
+    '<button class="pick-cancel-btn" type="button" id="pickCancel">Cancel</button>');
+  $('pickCancel').onclick=function(){
+    closeModal();
+    if(opts.onCancel) opts.onCancel();
+  };
+  if(opts.onCancel) setModalReturn(opts.onCancel);
+  var list=$('modalBox').querySelector('.pick-list');
+  list.querySelectorAll('[data-pick-subject]').forEach(function(row){
+    row.addEventListener('click',function(){
+      var sub=subjectById(row.dataset.pickSubject);
+      closeModal();
+      if(sub&&opts.onPick) opts.onPick(sub);
+    });
+  });
+  list.addEventListener('keydown',function(e){
+    if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return;
+    var rowsEls=[].slice.call(list.querySelectorAll('.pick-row'));
+    var i=rowsEls.indexOf(document.activeElement);
+    if(i<0) return;
+    e.preventDefault();
+    var next=rowsEls[(i+(e.key==='ArrowDown'?1:-1)+rowsEls.length)%rowsEls.length];
+    if(next) next.focus();
+  });
+  var current=list.querySelector('[aria-checked="true"]')||
+    list.querySelector('.pick-row');
+  if(current) setTimeout(function(){
+    focusWithoutScroll(current);
+    var box=$('modalBox');
+    if(box){
+      var top=box.scrollTop+current.getBoundingClientRect().top-
+        box.getBoundingClientRect().top;
+      if(top<box.scrollTop||top>box.scrollTop+box.clientHeight-60)
+        box.scrollTop=Math.max(0,top-60);
+    }
+  },60);
+}
+/* Theory/lab family: two subjects that read as the same suggestion
+   side by side — same instructor, and one name code is a prefix of
+   the other (AICT / AICTL, PF / PFL, AICT / AICT Lab) or both share
+   a base code with qualifier-only tails (AICT Lab / AICT Theory).
+   Distinct IDs do not make them distinct suggestions. A different
+   instructor means a genuinely other subject (a lab taught by
+   someone else), and sequential courses (Math 1 / Math 2, CS101 /
+   CS102) are not family. Used only for the Other-subject default:
+   the Other picker lists every subject with no lecture today
+   (family included, for a deliberate explicit pick), while the
+   backfill picker lists every subject, recorded or not. */
+function normalizedInstructorName(name){
+  var tokens=String(name||'').toLowerCase()
+    .replace(/[^a-z0-9\u0080-\uFFFF]+/g,' ').trim().split(/\s+/)
+    .filter(Boolean);
+  var titles={dr:1,prof:1,professor:1,mr:1,mrs:1,ms:1,miss:1,sir:1,madam:1};
+  while(tokens.length>1&&titles[tokens[0]]) tokens.shift();
+  return tokens.join(' ');
+}
+function subjectNameTokens(name){
+  return String(name||'').toUpperCase()
+    .replace(/[^A-Z0-9\u0080-\uFFFF]+/g,' ').trim().split(/\s+/)
+    .filter(Boolean);
+}
+function subjectsAreFamily(a,b){
+  if(!a||!b) return false;
+  if(a.id===b.id) return true;
+  if(normalizedInstructorName(a.instructor)!==
+     normalizedInstructorName(b.instructor)) return false;
+  var ta=subjectNameTokens(a.name), tb=subjectNameTokens(b.name);
+  if(!ta.length||!tb.length) return false;
+  var ca=ta.join(''), cb=tb.join('');
+  if(ca===cb) return ca.length>=2;
+  var shorter=ca.length<cb.length?ca:cb;
+  var longer=ca.length<cb.length?cb:ca;
+  if(shorter.length>=2&&longer.indexOf(shorter)===0) return true;
+  if(ta[0]===tb[0]&&ta[0].length>=2){
+    var qual={L:1,LAB:1,LABORATORY:1,T:1,THEORY:1,P:1,PRAC:1,
+      PRACTICAL:1,LECTURE:1,TUT:1,TUTORIAL:1,SEMINAR:1,WORKSHOP:1};
+    var qualifierOnly=function(tokens){
+      return tokens.slice(1).every(function(t){return !!qual[t];});
+    };
+    if((ta.length>1||tb.length>1)&&qualifierOnly(ta)&&qualifierOnly(tb))
+      return true;
+  }
+  return false;
+}
+function renderToday(){
+  updateMarkDateHeading(); /* midnight rollover refreshes the sticker */
+  var box=$('quickMark'); if(!box) return;
+  $('todayCard').innerHTML='';
+  if(!currentLectureId) $('setupCard').hidden=false;
+  if(isReadOnly()){
+    /* The travelling archived banner above carries the context and
+       the Return action; no hero, no Other subject, no empty card
+       offering marking in an archived semester. */
+    box.innerHTML='';
+    $('setupCard').hidden=true;
+    return;
+  }
+  if(!activeStudents().length){
+    /* Fresh start / new phone: starting from scratch and restoring
+       a backup are the two real first moves — Restore sits right
+       under the primary, not buried in More. It opens the same
+       restore flow (validation, snapshot, confirm) as More →
+       Backup. Existing-data Today never shows this. */
+    /* Restore is a first-install shortcut only: once any record
+       exists it lives solely in More → Backup, never as a banner
+       over existing data. */
+    var trulyEmpty=!state.students.length&&!state.subjects.length&&
+      !state.lectures.length;
+    box.innerHTML='' +
+      '<button class="btn primary block" type="button" data-action="add-students">Add students</button>' +
+      (trulyEmpty
+        ? '<div class="restore-first-row">' +
+          '<button class="btn soft block restore-first-btn" type="button" data-action="restore-backup" aria-label="Restore backup from another phone or file">' +
+          icon('restore',22) +
+          '<span class="rf-main"><span>Restore backup</span>' +
+          '<span class="rf-sub">Choose a .cabackup file</span></span></button>' +
+          /* Bare i beside Restore: guidance only, never the
+             picker. Separate button, so a tap on it cannot
+             trigger restore; 44px target, no box/tile. */
+          '<button class="restore-info-btn" type="button" data-action="restore-guidance" aria-label="Restore guidance" aria-haspopup="dialog">' +
+          icon('info',22) + '</button></div>'
+        : '');
+    return;
+  }
+  if(!activeSubjects().length){
+    box.innerHTML='' +
+      '<button class="btn primary block" type="button" data-action="add-subject">Add a subject</button>';
+    return;
+  }
+  var slots=todaySlots(), hero=heroSlot(), timetable=hasTimetable();
+  var cal=(typeof selectedCalendar==='function')
+    ?selectedCalendar():null;
+  var phase=cal?academicPhase(cal,todayISO()):{kind:'none'};
+  var nonTeaching=phase.kind!=='none'&&phase.kind!=='teaching';
+  var html='';
+  /* Whole day off collapses the day: when a day-off operation has
+     cancelled every scheduled slot today, one comprehensive hero
+     replaces the All-done card, the identical Cancelled rows and
+     the duplicate notice below. Partial cancellations (or a slot
+     marked as an exception) keep the list, so what actually
+     happened stays visible row by row. */
+  var todayDate=todayISO();
+  var dayOffOps=undoOpsList().filter(function(op){
+    return op.kind==='dayOff'&&op.date===todayDate&&
+      op.semesterId===state.selectedSemesterId;
+  });
+  var wholeDayOff=dayOffOps.length>0&&slots.length>0&&
+    slots.every(function(x){return x.cancelled;});
+  /* Hero, context-aware: actionable only for an unresolved class
+     TODAY — Now (in session), Missed (earlier, still unmarked),
+     or Today (next up). Already marked/cancelled occurrences are
+     never suggested again, and a future class is never a Mark
+     button. Today finished: All done today. Nothing scheduled:
+     No classes today. Both name the next class as info only, with
+     a bare glyph and no Mark action. No timetable: no hero. */
+  if(wholeDayOff){
+    var dayOffOp=dayOffOps[dayOffOps.length-1];
+    var dayOffNext=nextClassInfoText(nextScheduledClass());
+    var periodTotal=slots.reduce(function(n,x){
+      return n+(x.periodCount||1);
+    },0);
+    var dayOffSub=plural(slots.length,'lecture')+' cancelled'+
+      (periodTotal!==slots.length
+        ?' · '+plural(periodTotal,'period'):'')+
+      (dayOffNext?' · '+dayOffNext:'');
+    html+='<div class="hero-dayoff" role="status">'+
+      '<div class="hero-dayoff-main">'+
+      '<span class="hero-dayoff-ic" aria-hidden="true">'+icon('ban',26)+'</span>'+
+      '<span class="hero-done-main"><span class="hero-done-title">Whole day off'+
+        (dayOffOp.reason?' — '+esc(dayOffOp.reason):'')+'</span>'+
+      '<span class="hero-done-sub">'+esc(dayOffSub)+'</span></span></div>'+
+      dayOffOps.map(function(op){
+        return '<button class="hero-dayoff-undo" type="button" '+
+          'data-undo-op="'+op.id+'">'+icon('undo')+
+          '<span>Undo day off</span></button>';
+      }).join('')+'</div>';
+  }else if(nonTeaching){
+    var nextInfoNT=nextClassInfoText(nextScheduledClass());
+    var ntTitle='',ntSub='';
+    if(phase.kind==='before'){
+      ntTitle='Classes commence '+fmtDate(cal.commence);
+      ntSub=nextInfoNT;
+    }else if(phase.kind==='mid'){
+      ntTitle='Mid-term exams';
+      ntSub=(cal.resume
+        ?'Classes resume '+fmtDate(cal.resume)
+        :'No normal lectures')+
+        (nextInfoNT?' · '+nextInfoNT:'');
+    }else if(phase.kind==='break'){
+      ntTitle=phase.break.label||'Break';
+      ntSub=fmtDate(phase.break.from)+' – '+
+        fmtDate(phase.break.to)+
+        (nextInfoNT?' · '+nextInfoNT:'');
+    }else if(phase.kind==='afterTeaching'){
+      ntTitle='Teaching ended';
+      ntSub=cal.finalStart
+        ?'Final exams '+fmtDate(cal.finalStart):'';
+    }else if(phase.kind==='final'){
+      ntTitle='Final exams';
+      ntSub=cal.semesterEnd
+        ?'Semester ends '+fmtDate(cal.semesterEnd):'';
+    }else if(phase.kind==='afterSemester'){
+      ntTitle='Semester ended';
+      ntSub='Start a new semester in More → Semester';
+    }
+    html+='<div class="hero-done is-empty" role="status">'+
+      '<span class="hero-done-ic" aria-hidden="true">'+
+      icon('calendar',26)+'</span>'+
+      '<span class="hero-done-main"><span class="hero-done-title">'+
+      esc(ntTitle)+'</span>'+
+      (ntSub?'<span class="hero-done-sub">'+esc(ntSub)+
+        '</span>':'')+'</span></div>';
+  }else if(hero){
+    var when=hero.kind==='now'?'Now':hero.kind==='missed'?'Missed':'Today';
+    var time=timeRangeLabel(hero.t.start,hero.t.end);
+    /* Time and subject are already the hero's label and title, so
+       the CTA is just "Mark attendance" — repeating the subject
+       in it read as a stutter. */
+    html+='<button class="big-mark hero" type="button" data-mark-tt="'+hero.t.id+
+      '" data-context-tt="'+hero.t.id+'" aria-haspopup="dialog" '+
+      'aria-label="Mark '+esc(subjectNameText(hero.sub))+(time?' at '+time:'')+' today">'+
+      '<span class="hero-label">'+when+(time?' · '+time:'')+'</span>'+
+      '<span class="hero-title">'+esc(subjectNameText(hero.sub))+'</span>'+
+      '<span class="hero-sub">'+esc(hero.sub.instructor)+'</span>'+
+      '<span class="hero-cta">Mark attendance</span></button>';
+  }else if(timetable){
+    var nextInfo=nextClassInfoText(nextScheduledClass());
+    if(slots.length){
+      html+='<div class="hero-done" role="status">'+
+        '<span class="hero-done-ic" aria-hidden="true">'+icon('check',26)+'</span>'+
+        '<span class="hero-done-main"><span class="hero-done-title">All done today</span>'+
+        (nextInfo?'<span class="hero-done-sub">'+esc(nextInfo)+'</span>':'')+
+        '</span></div>';
+    }else{
+      html+='<div class="hero-done is-empty" role="status">'+
+        '<span class="hero-done-ic" aria-hidden="true">'+icon('calendar',26)+'</span>'+
+        '<span class="hero-done-main"><span class="hero-done-title">No classes today</span>'+
+        (nextInfo?'<span class="hero-done-sub">'+esc(nextInfo)+'</span>':'')+
+        '</span></div>';
+    }
+  }
+  /* Stats: one grouped surface — class attendance ring, classes
+     scheduled today, at-risk (tap = Warnings), last backup
+     (tap = Backup). Labels/values only. */
+  var rowsAll=attendanceSummary(semesterLectures(),{from:'',to:''});
+  var aggP=0,aggH=0;
+  rowsAll.forEach(function(r){ aggP+=r.present; aggH+=r.held; });
+  var ringPct=aggH?aggP/aggH:null;
+  var ringC=2*Math.PI*34;
+  var ringOff=ringPct===null?ringC:ringC*(1-ringPct);
+  var warnRows=(typeof warningRows==='function')?warningRows().warn:[];
+  var atRisk=warnRows.length;
+  var belowStudents=warnRows.filter(function(w){
+    return w.worst&&w.worst.below;
+  }).length;
+  var warningStudents=atRisk-belowStudents;
+  var backupLabel='Never';
+  if(state.settings.lastBackupAt){
+    var bd=new Date(state.settings.lastBackupAt), nowD=new Date();
+    var dayMs=86400000;
+    var bDay=new Date(bd.getFullYear(),bd.getMonth(),bd.getDate());
+    var tDay=new Date(nowD.getFullYear(),nowD.getMonth(),nowD.getDate());
+    var diff=Math.round((tDay-bDay)/dayMs);
+    backupLabel=diff<=0?'Today':diff===1?'Yesterday'
+      :bd.toLocaleDateString(undefined,{day:'numeric',month:'short'});
+  }
+  html+='<div class="today-stats">'+
+    '<div class="ring-wrap" role="img" aria-label="Class attendance '+
+      (ringPct===null?'not counted yet':pctText(ringPct))+
+      ', all counted lectures this semester"><svg class="ring" viewBox="0 0 84 84" aria-hidden="true">'+
+      '<circle class="ring-track" cx="42" cy="42" r="34"/>'+
+      '<circle class="ring-prog'+(pctBelowEligibility(ringPct)?' is-red':pctWarningLevel(ringPct)?' is-amber':'')+
+        '" cx="42" cy="42" r="34" stroke-dasharray="'+ringC.toFixed(1)+
+        '" stroke-dashoffset="'+ringOff.toFixed(1)+'"/></svg>'+
+      '<span class="ring-pct">'+(ringPct===null?'—':pctText(ringPct))+'</span>'+
+      '<span class="ring-label">Class attendance</span></div>'+
+    '<div class="stat-rows">'+
+      /* Label carries the scope ("Scheduled today: None") so it can
+         never be read against the next-class info above it. */
+      '<div class="stat-row"><span class="sr-label">Scheduled today</span>'+
+        '<strong>'+((nonTeaching
+            ?slots.filter(function(x){return x.resolved;}).length
+            :slots.length)
+          ?plural(nonTeaching
+              ?slots.filter(function(x){return x.resolved;}).length
+              :slots.length,'lecture')
+          :'None')+'</strong><span class="sr-chev" aria-hidden="true" style="visibility:hidden">›</span></div>'+
+      '<button class="stat-row sr-warnings" type="button" data-today-warnings>'+
+        '<span class="sr-label">Warnings</span>'+
+        '<strong class="sr-value">'+
+          (atRisk
+            ?[(belowStudents
+                ?'<span class="sr-below">Below: '+
+                  plural(belowStudents,'student')+'</span>':''),
+              (warningStudents
+                ?'<span class="sr-warn">Warning: '+
+                  plural(warningStudents,'student')+'</span>':'')]
+              .filter(Boolean).join('<span class="sr-sep"> · </span>')
+            :'None')+'</strong>'+
+        '<span class="sr-chev" aria-hidden="true">›</span></button>'+
+      '<button class="stat-row" type="button" data-today-backup>'+
+        '<span class="sr-label">Last backup</span>'+
+        '<strong>'+backupLabel+'</strong>'+
+        '<span class="sr-chev" aria-hidden="true">›</span></button>'+
+    '</div></div>';
+  var shownSlots=nonTeaching
+    ?slots.filter(function(x){return x.resolved;}) : slots;
+  if(shownSlots.length&&!wholeDayOff){
+    html+='<p class="quick-label">Today’s classes</p>'+
+      '<ul class="list today-classes">'+shownSlots.map(function(x){
+        /* The marked pin is on the row itself: a recorded class
+           says so at a glance and tapping opens that one lecture.
+           No P/A/M counts here. */
+        /* No Marked disclosure on Today: a recorded row is a
+           plain row + chevron. Cancelled/Skipped stay plain
+           secondary text — that state changes what tap does. */
+        var badge=x.cancelled?'<span class="pick-state is-cancelled tr-badge">Cancelled</span>'
+          :x.skipped?'<span class="pick-state is-cancelled tr-badge">Skipped</span>'
+          :'<span class="sr-chev tr-badge" aria-hidden="true">›</span>';
+        var clash=timetableConflicts(x.t,x.t.id).length>0||slotHasInvalidEnd(x.t);
+        var attr=x.lec?'data-open-lecture="'+x.lec.id+'"'
+          :x.skipped?'data-unskip-tt="'+x.t.id+'"'
+          :'data-mark-tt="'+x.t.id+'"';
+        return '<li class="list-item today-item"><button class="today-row" type="button" '+attr+
+          ' data-context-tt="'+x.t.id+'" aria-haspopup="dialog">'+
+          '<span class="tr-time">'+timeRangeLabel(x.t.start,x.t.end)+'</span>'+
+          '<span class="grow"><span class="tr-name">'+esc(subjectNameText(x.sub))+
+            (clash?' <span class="plain-tag is-red">Clash</span>':'')+'</span>'+
+          '<span class="tr-sub">'+esc(x.sub.instructor)+'</span></span>'+
+          badge+'</button></li>';
+      }).join('')+'</ul>';
+    shownSlots.forEach(function(x){
+      if(timetableConflicts(x.t,x.t.id).length||slotHasInvalidEnd(x.t))
+        html+=clashDetailHTML(x.t);
+    });
+  }
+  /* Persistent undo on the today card: a day off stays undoable here
+     (and in Records) long after its toast. An individually cancelled
+     lecture gets no standalone banner — its row shows Cancelled and
+     tapping it opens the cancelled view (ellipsis: Convert back to
+     held); Past lectures keeps its undo icon. */
+  var today=todayDate;
+  var todayLecs=semesterLectures().filter(function(l){return l.date===today;});
+  /* Collapsed whole day off already carries Undo in its hero —
+     no duplicate notice. The notice remains only when the list
+     is still showing (partial / exception states). */
+  (wholeDayOff?[]:dayOffOps).forEach(function(op){
+    var n=op.prior.length+op.createdIds.length;
+    html+='<div class="dayoff-notice"><strong>Whole day off'+
+      (op.reason?' — '+esc(op.reason):'')+'</strong>'+
+      '<div class="small">'+plural(n,'lecture')+' cancelled today.</div>'+
+      '<div class="undo-row"><button class="btn small-btn soft" type="button" data-undo-op="'+op.id+'">Undo day off</button></div></div>';
+  });
+  /* Other subject context rule: it exists to mark a non-scheduled
+     subject while the scheduled day is still unresolved, or as
+     the manual picker when there is no timetable. Whole day off,
+     all done and no-classes days hide it entirely — extra/backfill
+     lives in More actions, recorded lectures in Attendance /
+     Today's classes rows. On top of that, Other subject NEVER
+     shows what's already marked or cancelled today: eligible
+     subjects are exactly those with no held or cancelled lecture
+     today, and when none is left the section hides entirely. */
+  var otherContext=nonTeaching||!timetable||(!!hero&&!wholeDayOff);
+  var ordered=subjectChipOrder();
+  var eligible=ordered.filter(function(x){
+    return !subjectRecordedToday(x.id);
+  });
+  var showOther=otherContext&&eligible.length>0;
+  var canHoliday=!nonTeaching&&(slots.some(function(x){return !x.lec;})||
+     todayLecs.some(function(l){return l.status!=='cancelled';}));
+  function inEligible(id){
+    return eligible.some(function(x){return x.id===id;});
+  }
+  /* Default: the first eligible subject that is not the hero or
+     its theory/lab family (AICT beside AICTL, same instructor) —
+     the same suggestion twice reads as a bug, and a subject
+     recorded today (the last-marked one above all: DM marked at
+     8:00 must not reappear under an AICTL hero) is never offered
+     again. Re-checked on every render, so a hero change, a
+     restored/persisted selection, or a selection that has since
+     been marked or cancelled auto-advances to the next unmarked
+     subject. An explicit pick from the sheet in this session,
+     made while this hero was showing, is respected while it stays
+     unrecorded (the sheet lists the unrecorded family too, for a
+     deliberate lab pick) until the hero subject changes or the
+     app restarts; a restored pick carries no such exemption. If
+     only hero-family subjects are eligible, there is no default:
+     "Choose subject", and no Mark action until one is chosen. */
+  var heroSub=hero?hero.sub:null;
+  var heroKey=hero?state.selectedSemesterId+':'+heroSub.id:'';
+  if(quickPickExplicitHeroKey!==null&&quickPickExplicitHeroKey!==heroKey)
+    quickPickExplicitHeroKey=null; /* hero changed: exemption ends */
+  function isHeroFamilyId(id){
+    var sub=id?subjectById(id):null;
+    return !!(heroSub&&sub&&subjectsAreFamily(sub,heroSub));
+  }
+  var touchedValid=quickPickTouched&&inEligible(quickPickId);
+  var touchedExempt=touchedValid&&quickPickExplicitHeroKey!==null&&
+    quickPickExplicitHeroKey===heroKey;
+  var firstDefault=eligible.filter(function(x){
+    return !isHeroFamilyId(x.id);
+  })[0]||null;
+  var preselect=(touchedValid&&(!isHeroFamilyId(quickPickId)||touchedExempt))
+      ?quickPickId
+    :firstDefault?firstDefault.id
+    :null;
+  quickPickId=preselect;
+  var picked=preselect?subjectById(preselect):null;
+  /* Selector + Mark attendance only: no Marked today pin, no
+     Open marked lecture, no View cancelled lecture — a recorded
+     subject cannot be selected here at all. The subject is not
+     repeated in the action label. */
+  if(showOther) html+='<p class="quick-label" id="quickSubjectLabel">'+
+      (timetable&&!nonTeaching?'Other subject':'Mark a subject')+'</p>'+
+    '<div class="subject-picker today-picker">'+
+    '<button class="subject-picker-btn" type="button" id="quickSubjectSelect" aria-haspopup="dialog" aria-labelledby="quickSubjectLabel quickSubjectText">'+
+    '<span class="spb-main" id="quickSubjectText">'+
+      '<span class="spb-name" id="quickSubjectName">'+
+        (picked?esc(subjectNameText(picked)):'Choose subject')+'</span>'+
+      '<span class="spb-sub" id="quickSubjectSub">'+
+        (picked?esc(picked.instructor):'')+'</span>'+
+      '</span>'+
+    '<span class="spb-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m8 9 4-4 4 4"/><path d="m8 15 4 4 4-4"/></svg></span></button>'+
+    '<button class="row-action" type="button" id="quickMarkBtn"'+
+      (picked?'':' hidden')+'>'+
+      '<span>Mark attendance</span>'+
+      '<span class="sr-chev" aria-hidden="true">›</span></button>'+
+    /* No permanent "Mark another lecture" row: a genuine second
+       lecture is rare, so it lives in More actions (the ellipsis),
+       where the subject can still be changed in the sheet. This
+       card is selector + primary row only. */
+    '</div>';
+  box.innerHTML=html;
+  var warnBtn=box.querySelector('[data-today-warnings]');
+  if(warnBtn) warnBtn.addEventListener('click',function(){ openPopup('warnings',warnBtn); });
+  var backupBtn=box.querySelector('[data-today-backup]');
+  if(backupBtn) backupBtn.addEventListener('click',function(){ openPopup('backup',backupBtn); });
+  bindLectureItems(box);
+  box.querySelectorAll('[data-mark-tt]').forEach(function(b){
+    b.addEventListener('click',function(){
+      markTimetableSlot(b.dataset.markTt);
+    });
+  });
+  var picker=$('quickSubjectSelect'),markBtn=$('quickMarkBtn');
+  if(picker) picker.addEventListener('click',function(){
+    var label=$('quickSubjectLabel');
+    /* Recompute at tap time, not from the render closure: a
+       subject recorded since the card was drawn must not appear
+       in the picker, and if none is left the section hides. */
+    var choices=subjectChipOrder().filter(function(x){
+      return !subjectRecordedToday(x.id);
+    });
+    if(!choices.length){ renderToday(); return; }
+    openSubjectPicker({
+      title:label?label.textContent:'Other subject',
+      date:todayISO(),subjects:choices,showDayState:false,
+      selectedId:quickPickId,
+      onPick:function(sub){
+        quickPickTouched=true; quickPickId=sub.id;
+        /* Deliberate pick, made with this hero showing: respected
+           (even a hero-family lab) while unrecorded, until the
+           hero subject changes or the app restarts. Session-only
+           exemption — never persisted. */
+        quickPickExplicitHeroKey=heroKey;
+        renderToday();
+        var btn=$('quickSubjectSelect');
+        if(btn) btn.focus();
+      }});
+  });
+  if(markBtn) markBtn.addEventListener('click',function(){
+    /* markSubjectToday refuses a subject recorded since the card
+       was drawn — it auto-advances instead of opening or copying
+       that lecture. */
+    if(quickPickId) markSubjectToday(quickPickId);
+  });
+  box.querySelectorAll('[data-unskip-tt]').forEach(function(b){
+    b.addEventListener('click',function(){
+      if(recoveryLocked('changed')) return;
+      var block=todaySlots().filter(function(x){
+        return x.t.id===b.dataset.unskipTt;
+      })[0];
+      var ids=block?block.t.slotIds:[b.dataset.unskipTt];
+      var stateSnap=snapshotStateJson();
+      state.skipped=state.skipped.filter(function(s){
+        return !(ids.indexOf(s.timetableId)>=0&&s.date===todayISO());
+      });
+      var ok=commitOrRollback(stateSnap,false);
+      renderToday();
+      if(ok===false) toast('Not saved — unchanged','error');
+    });
+  });
+  markHolidayAction=canHoliday?function(){
+    var markedToday=semesterLectures().filter(function(l){
+      return l.date===todayISO()&&l.status!=='cancelled';
+    }).length;
+    var executeDayOff=function(reason){
+      if(recoveryLocked('changed')) return;
+      var stateSnap=snapshotStateJson();
+      /* Recompute at confirm time — the card may have sat open across
+         a class boundary. Snapshot every lecture today BEFORE touching
+         anything: already-marked lectures become cancelled with their
+         marks kept inside, unrecorded scheduled classes get a cancelled
+         record, and Undo restores the snapshot byte-for-byte. */
+      var today=todayISO(), createdIds=[], converted=0;
+      var prior=semesterLectures().filter(function(l){return l.date===today;})
+        .map(deepCopy);
+      var priorSkipped=state.skipped.filter(function(s){
+        return s.date===today&&s.semesterId===state.selectedSemesterId;
+      }).map(deepCopy);
+      todaySlots().forEach(function(x){
+        if(x.lec) return;
+        var lec={id:uid(),semesterId:state.selectedSemesterId,subjectId:x.t.subjectId,
+          subjectName:x.sub.name,
+          instructor:x.sub.instructor,date:today,time:x.t.start||'',
+          status:'cancelled',cancelReason:reason||'Holiday',
+          createdAt:Date.now(),createdSeq:nextSeq(),finalisedAt:Date.now()};
+        if(x.t.end&&x.t.start&&x.t.end>x.t.start) lec.endTime=x.t.end;
+        var skip=initialSkip(lec.semesterId,today);
+        if(skip.length) lec.skip=skip;
+        state.lectures.push(lec);
+        createdIds.push(lec.id);
+      });
+      converted=prior.filter(function(l){return l.status!=='cancelled';}).length;
+      if(!createdIds.length&&!converted){
+        toast('Already recorded today');
+        return;
+      }
+      state.lectures.forEach(function(l){
+        if(l.semesterId!==state.selectedSemesterId||l.date!==today) return;
+        if(createdIds.indexOf(l.id)>=0) return;
+        l.status='cancelled'; l.cancelReason=reason||'Holiday';
+        if(!l.finalisedAt) l.finalisedAt=Date.now();
+      });
+      state.skipped=state.skipped.filter(function(s){
+        return !(s.date===today&&s.semesterId===state.selectedSemesterId);
+      });
+      var op=recordUndo({kind:'dayOff',semesterId:state.selectedSemesterId,
+        date:today,reason:reason||'Holiday',
+        label:'Whole day off · '+fmtDate(today),
+        prior:prior,createdIds:createdIds,priorSkipped:priorSkipped});
+      prior.forEach(function(before){
+        var after=lectureById(before.id);
+        if(after) auditLectureTransition(before,deepCopy(after),'day-off');
+      });
+      createdIds.forEach(function(id){
+        var lec=lectureById(id);
+        if(lec) auditLectureTransition(null,deepCopy(lec),'day-off');
+      });
+      if(commitOrRollback(stateSnap)===false){
+        renderAll();
+        toast('Day off not saved','error');
+        return;
+      }
+      haptic('finish');
+      renderAll();
+      toastUndo('Day off',op.id);
+    };
+    /* A day off that touches finished lectures is an edit of finished
+       lectures: PIN first, then the reason, then re-check the session
+       at confirm time in case the dialog sat open. */
+    requireEditUnlock(semesterLectures().filter(function(l){
+        return l.date===todayISO();
+      }),'make today a whole day off',function(){
+      cancelReasonModal(function(reason){
+        requireEditUnlock(semesterLectures().filter(function(l){
+            return l.date===todayISO();
+          }),'make today a whole day off',function(){
+          executeDayOff(reason);
+        });
+      },{title:'Whole day off?',
+       body:'<strong>'+esc(fmtDate(todayISO()))+'</strong>'+
+         (markedToday?' · '+plural(markedToday,'marked lecture'):'')+
+         '<br>Every lecture today recorded cancelled. Undo available.',
+       save:'Make whole day off'});
+    });
+  }:null;
+}
+/* Hold a Today class block (row or hero) for its actions — the
+   same contextual set the ellipsis offers for the hero. Whole day
+   off has no rows/hero to hold: its actions stay in the ellipsis. */
+function openTodayBlockMenu(slotId){
+  if(isReadOnly()||currentLectureId) return;
+  checkDayRollover();
+  var slots=todaySlots();
+  var slot=slots.filter(function(x){return x.t.id===slotId;})[0];
+  if(!slot) return;
+  var dayOff=slots.length>0&&slots.every(function(x){return x.cancelled;})&&
+    undoOpsList().some(function(op){
+      return op.kind==='dayOff'&&op.date===todayISO()&&
+        op.semesterId===state.selectedSemesterId;
+    });
+  if(dayOff) return;
+  var lec=slot.lec;
+  var kind=lec?(lec.status==='cancelled'?'cancelled':'marked'):'unmarked';
+  var time=timeRangeLabel(slot.t.start,slot.t.end);
+  var rows='';
+  if(kind==='unmarked')
+    rows+='<button class="btn" type="button" data-today-action="mark">'+
+      icon('check')+' Mark attendance</button>';
+  else if(kind==='marked')
+    rows+='<button class="btn" type="button" data-today-action="open">'+
+      icon('open')+' Open lecture</button>';
+  else
+    rows+='<button class="btn" type="button" data-today-action="open">'+
+      icon('eye')+' View cancelled lecture</button>';
+  var destructive='';
+  if(kind!=='cancelled'){
+    rows+='<button class="btn" type="button" data-today-action="edit">'+
+      icon('edit')+' Edit lecture</button>'+
+      '<button class="btn" type="button" data-today-action="extra">'+
+      icon('plus')+' Mark extra lecture</button>';
+    destructive+='<button class="btn cancel" type="button" data-today-action="cancel">'+
+      icon('ban')+' Cancel lecture</button>';
+  }else
+    rows+='<button class="btn" type="button" data-today-action="convert">'+
+      icon('restore')+' Convert back to held</button>'+
+      '<button class="btn" type="button" data-today-action="edit">'+
+      icon('edit')+' Edit lecture</button>';
+  if(lec)
+    destructive+='<button class="btn danger-row" type="button" data-today-action="delete">'+
+      icon('trash')+' Delete marking</button>';
+  openModal('<h2 id="modalTitle">'+esc(subjectNameText(slot.sub))+'</h2>'+
+    '<p class="context-menu-sub">'+esc(time)+' · '+
+    esc(slot.sub.instructor)+
+    (kind==='cancelled'?' · Cancelled':'')+
+    '</p><div class="sheet-actions">'+rows+'</div>'+
+    (destructive
+      ?'<div class="sheet-actions destructive">'+destructive+'</div>':'')+
+    '<div class="sheet-cancel"><button class="btn" type="button" '+
+    'id="todayMenuClose">Close</button></div>');
+  $('todayMenuClose').onclick=closeModal;
+  document.querySelectorAll('[data-today-action]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var action=b.dataset.todayAction;
+      closeModal();
+      /* Re-resolve at action time: the block may have been marked
+         or cancelled while the sheet sat open. */
+      var fresh=todaySlots().filter(function(x){
+        return x.t.id===slotId;
+      })[0];
+      if(!fresh) return;
+      var freshLec=fresh.lec;
+      if(action==='mark') markTimetableSlot(slotId);
+      else if(action==='open'&&freshLec) openLecture(freshLec.id);
+      else if(action==='edit'){
+        if(freshLec) openEditLecture(freshLec.id);
+        else openBackfill({title:'Edit lecture',lockSubject:true,
+          subjectId:fresh.t.subjectId,date:todayISO(),
+          time:fresh.t.start,endTime:fresh.t.end});
+      }
+      else if(action==='extra')
+        markAnotherLecture(fresh.t.subjectId,todayISO(),
+          {title:'Mark extra lecture'});
+      else if(action==='cancel'){
+        if(freshLec&&freshLec.status!=='cancelled')
+          requireEditUnlock(freshLec,'cancel this lecture',function(){
+            cancelReasonModal(function(reason){
+              cancelExistingLecture(freshLec,reason);
+            },{body:'<strong>'+esc(lectureNameText(freshLec))+'</strong> · '+
+              esc(fmtDate(freshLec.date))+
+              (freshLec.time?' · '+esc(lectureTimeLabel(freshLec)):'')+
+              '<br>Cancelled record stays in Attendance and Excel. Undo available.'});
+          });
+        else if(!freshLec) cancelTimetableSlot(slotId);
+      }
+      else if(action==='delete'&&freshLec){
+        confirmDeleteMarking(freshLec);
+      }
+      else if(action==='convert'&&freshLec&&
+              freshLec.status==='cancelled'){
+        if(futureHeldBlocked(freshLec.date,'held')) return;
+        requireEditUnlock(freshLec,'convert this lecture back',function(){
+          if(recoveryLocked('changed')) return;
+          var stateSnap=snapshotStateJson();
+          if(convertLectureToHeld(freshLec)===false) return;
+          var ok=commitOrRollback(stateSnap);
+          renderHistory(); renderToday();
+          if(ok===false)
+            toast('Convert not saved — unchanged','error');
+          else toast('Lecture converted back');
+        });
+      }
+    });
+  });
+}
+attachLongPress($('quickMark'),'[data-context-tt]',function(el){
+  openTodayBlockMenu(el.dataset.contextTt);
+},function(){ return !isReadOnly()&&!currentLectureId; });
+/* More actions (nav ellipsis on Today) is state-aware, Help
+   always last before Cancel:
+   - Unresolved: Cancel <subject> · <time>, Whole day off,
+     Backfill, Mark extra lecture, Help.
+   - Whole day off: Backfill, Mark extra lecture, Undo, Help.
+   - All done / no classes / manual: Backfill, Mark extra, Help.
+   Mark extra lecture is the genuine-second-lecture path and
+   stays available even when every subject is recorded today and
+   Other subject hides; its sheet preselects a subject but lets
+   the CR change it, and an exact existing occurrence there
+   still opens that lecture instead of copying it.
+   Roster open: the same ellipsis opens the roster sheet. */
+$('markMoreBtn').addEventListener('click',function(){
+  if(currentLectureId&&!$('markingArea').hidden){
+    openRosterActions(); return;
+  }
+  haptic('tick');
+  checkDayRollover();
+  var today=todayISO();
+  var slots=todaySlots(), hero=suggestedTodaySlot();
+  var dayOffOps=undoOpsList().filter(function(op){
+    return op.kind==='dayOff'&&op.date===today&&
+      op.semesterId===state.selectedSemesterId;
+  });
+  var wholeDayOff=dayOffOps.length>0&&slots.length>0&&
+    slots.every(function(x){return x.cancelled;});
+  /* Extra-lecture preselect must not depend on Other subject:
+     when all subjects are recorded, quickPickId is null (Other
+     hides), so fall back to the last-marked subject — the likeliest
+     genuine extra — then the hero, then any active subject. */
+  var actives=activeSubjects();
+  function activeById(id){
+    return actives.filter(function(x){return x.id===id;})[0]||null;
+  }
+  var extraSub=activeById(quickPickId)||
+    activeById(state.settings.lastSubjectId)||
+    activeById(mostRecentSubjectId())||
+    (hero?activeById(hero.sub.id):null)||
+    actives[0]||null;
+  var rows='';
+  var backfillRow='<button class="btn" type="button" id="sheetOtherDate">'+
+    icon('calendar')+' Other date / backfill</button>';
+  var extraRow=extraSub
+    ?'<button class="btn" type="button" id="sheetExtra">'+
+      icon('plus')+' Mark extra lecture</button>':'';
+  if(wholeDayOff){
+    rows+=backfillRow+extraRow+
+      '<button class="btn" type="button" id="sheetUndoDayOff">'+
+      icon('undo')+' Undo day off</button>';
+  }else if(hero){
+    rows+='<button class="btn" type="button" id="sheetMarkHero">'+
+      icon('check')+' Mark attendance</button>'+
+      '<button class="btn" type="button" id="sheetEditHero">'+
+      icon('edit')+' Edit lecture</button>'+
+      '<button class="btn cancel" type="button" id="sheetCancelHero">'+
+      icon('ban')+' Cancel '+esc(subjectNameText(hero.sub))+
+      (hero.t.start?' · '+timeRangeLabel(hero.t.start,hero.t.end):'')+'</button>';
+    if(markHolidayAction)
+      rows+='<button class="btn cancel" type="button" id="sheetHoliday">'+
+        icon('ban')+' Whole day off</button>';
+    rows+=backfillRow+extraRow;
+  }else{
+    rows+=backfillRow+extraRow;
+  }
+  rows+='<button class="btn" type="button" id="sheetHelp">'+
+    icon('help')+' Help</button>';
+  openModal('<h2 id="modalTitle">More actions</h2>'+
+    '<div class="sheet-actions">'+rows+'</div>'+
+    '<div class="sheet-cancel">'+
+    '<button class="btn" type="button" id="sheetClose">Close</button></div>');
+  $('sheetOtherDate').onclick=function(){ closeModal(); openBackfill(); };
+  var extra=$('sheetExtra');
+  if(extra) extra.onclick=function(){
+    closeModal();
+    markAnotherLecture(extraSub.id,today,{title:'Mark extra lecture'});
+  };
+  var undoBtn=$('sheetUndoDayOff');
+  if(undoBtn) undoBtn.onclick=function(){
+    closeModal();
+    performUndo(dayOffOps[dayOffOps.length-1].id);
+  };
+  $('sheetHelp').onclick=function(){
+    closeModal(); openHelp($('markMoreBtn'));
+  };
+  var ch=$('sheetCancelHero');
+  if(ch) ch.onclick=function(){
+    closeModal(); cancelTimetableSlot(hero.t.id);
+  };
+  var mh=$('sheetMarkHero');
+  if(mh) mh.onclick=function(){
+    closeModal(); markTimetableSlot(hero.t.id);
+  };
+  var eh=$('sheetEditHero');
+  if(eh) eh.onclick=function(){
+    closeModal();
+    openBackfill({title:'Edit lecture',lockSubject:true,
+      subjectId:hero.t.subjectId,
+      date:today,time:hero.t.start,endTime:hero.t.end});
+  };
+  var hb=$('sheetHoliday');
+  if(hb) hb.onclick=function(){
+    closeModal(); if(markHolidayAction) markHolidayAction();
+  };
+  $('sheetClose').onclick=closeModal;
+});
+/* The suggestion must not go stale if the app sits open on Mark
+   across a class boundary (start-15, start, end, midnight). Only
+   the quick-mark area re-renders, and never under an open sheet. */
+setInterval(function(){
+  if(document.visibilityState==='visible'&&currentView==='mark'&&
+     !currentLectureId&&!$('modalBackdrop').classList.contains('open')){
+    checkDayRollover();
+    renderToday();
+  }
+},20000);
+</script>
+

@@ -1,0 +1,1393 @@
+<script>
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+/* ---------- HISTORY ---------- */
+/* Past lectures classification: grouped by date, subject or
+   instructor (sort icon top-right), newest first inside every
+   group. Section labels are ordinary in-flow text above each
+   grouped list — never sticky or floating over the header/cards.
+   Search and the subject picker narrow the list first; grouping
+   only classifies what is shown. Deleted lectures never appear
+   here (defect 103): they live only in More > Recently deleted.
+   Rows are full-width:
+   tap opens, hold carries Edit / Convert / Undo / Delete, so no
+   repeating icon column narrows the subject/instructor/topic. */
+var historyGroup='date'; /* date | subject | instructor */
+var HISTORY_GROUP_LABELS={date:'Date',subject:'Subject',instructor:'Instructor'};
+function closeHistorySortMenu(){
+  var menu=$('historySortMenu'), btn=$('historySortBtn');
+  if(!menu||menu.hidden) return;
+  var hadFocus=menu.contains(document.activeElement);
+  menu.hidden=true;
+  if(btn){
+    btn.setAttribute('aria-expanded','false');
+    if(hadFocus) btn.focus();
+  }
+}
+function syncHistorySortMenu(){
+  document.querySelectorAll('#historySortMenu button').forEach(function(b){
+    b.setAttribute('aria-checked',String(b.dataset.historyGroup===historyGroup));
+  });
+  var btn=$('historySortBtn');
+  if(btn) btn.setAttribute('aria-label',
+    'Group attendance by '+HISTORY_GROUP_LABELS[historyGroup]);
+  var lbl=$('historySortLabel');
+  if(lbl) lbl.textContent=HISTORY_GROUP_LABELS[historyGroup];
+}
+function historyGroupKey(l){
+  if(historyGroup==='subject') return l.subjectId||norm(l.subjectName)||'—';
+  if(historyGroup==='instructor') return norm(l.instructor)||'—';
+  return l.date;
+}
+function historyGroupLabel(l){
+  if(historyGroup==='subject') return lectureNameText(l)||'—';
+  if(historyGroup==='instructor') return l.instructor||'No instructor';
+  var p=String(l.date).split('-');
+  if(p.length!==3) return l.date;
+  return new Date(+p[0],+p[1]-1,+p[2])
+    .toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+}
+function historyRowTitleMeta(l){
+  var time=l.time?lectureTimeLabel(l):'';
+  if(historyGroup==='subject')
+    return {title:fmtDate(l.date),
+            meta:[l.instructor,time,l.topic].filter(Boolean).join(' · ')};
+  if(historyGroup==='instructor')
+    return {title:lectureNameText(l),
+            meta:[fmtDate(l.date),time,l.topic].filter(Boolean).join(' · ')};
+  return {title:lectureNameText(l),
+          meta:[l.instructor,time,l.topic].filter(Boolean).join(' · ')};
+}
+/* One secondary status line. Past lectures never repeat Finished:
+   the record being here already says it happened; counts or the
+   cancellation reason are the useful fact. */
+function historyStatus(l,deleted){
+  var parts=[];
+  if(deleted) parts.push({cls:'st-deleted',text:'Deleted'});
+  if(l.status==='cancelled'){
+    parts.push({cls:'st-cancelled',
+      text:'Cancelled'+(l.cancelReason?' — '+l.cancelReason:'')});
+  }else if(l.date>todayISO()){
+    /* Preserved future-held record: not counted, not markable. */
+    parts.push({cls:'st-m',text:'Future · not counted yet'});
+  }else{
+    var c=lectureCounts(l);
+    parts.push({cls:'st-p',num:c.P,text:c.P+' Present',noun:'Present'});
+    parts.push({cls:'st-a',num:c.A,text:c.A+' Absent',noun:'Absent'});
+    if(c.M) parts.push({cls:'st-m',num:c.M,
+      text:c.M+' Medical',noun:'Medical'});
+  }
+  return {
+    text:parts.map(function(p){return p.text;}).join(' · '),
+    html:'<span class="status-line">'+parts.map(function(p){
+      /* Number carries the semantic colour, noun stays muted —
+         whole-phrase colour read as shouting in dark mode. */
+      return p.noun
+        ?'<span><span class="'+p.cls+' st-num">'+p.num+
+          '</span> '+esc(p.noun)+'</span>'
+        :'<span class="'+p.cls+'">'+esc(p.text)+'</span>';
+    }).join('<span class="st-sep" aria-hidden="true">·</span>')+'</span>'
+  };
+}
+function historySearchNormalize(text){
+  return (typeof searchNorm==='function'?searchNorm:norm)(text);
+}
+function historySearchText(l,deleted){
+  var p=String(l.date||'').split('-'), dates=[l.date,fmtDate(l.date)];
+  if(p.length===3){
+    var d=new Date(+p[0],+p[1]-1,+p[2]);
+    dates.push(d.toLocaleDateString(undefined,
+      {weekday:'long',day:'numeric',month:'long',year:'numeric'}));
+    dates.push(d.toLocaleDateString(undefined,
+      {weekday:'short',day:'numeric',month:'short',year:'numeric'}));
+    dates.push(p[2]+' '+p[1]+' '+p[0]);
+  }
+  var status=historyStatus(l,deleted).text;
+  return historySearchNormalize([
+    lectureNameText(l),l.instructor,l.topic,l.cancelReason,
+    l.status==='cancelled'?'cancelled':'held finished',
+    deleted?'deleted':'',status,dates.join(' '),
+    l.time?lectureTimeLabel(l):''
+  ].filter(Boolean).join(' '));
+}
+function historyMatchesSearch(l,deleted,query){
+  if(!query) return true;
+  var hay=historySearchText(l,deleted);
+  return query.split(' ').every(function(token){
+    return hay.indexOf(token)>=0;
+  });
+}
+function historyLectureRowHTML(l){
+  var tm=historyRowTitleMeta(l), status=historyStatus(l,false);
+  var label=(l.status==='cancelled'?'View cancelled lecture '
+    :(l.date>todayISO()?'Future lecture, not counted yet: '
+      :'Open lecture '))+
+    lectureNameText(l)+', '+fmtDate(l.date)+
+    (l.time?', '+lectureTimeLabel(l):'')+', '+status.text+
+    '. Hold for actions.';
+  return '<li class="list-item history-item">'+
+    '<button class="history-open" type="button" data-history-lecture="'+esc(l.id)+
+    '" aria-label="'+esc(label)+'"><span class="history-main">'+
+    '<span class="history-title">'+esc(tm.title)+'</span>'+
+    (tm.meta?'<span class="history-meta">'+esc(tm.meta)+'</span>':'')+
+    status.html+'</span></button></li>';
+}
+function debouncedRender(fn){
+  var t=0;
+  return function(){ clearTimeout(t); t=setTimeout(fn,60); };
+}
+/* Position law: narrowing/reordering a list (search, filter,
+   sort, group, segment) tops that list; Back/detail return
+   restores the exact place. Search typing uses these. */
+function topMainList(){
+  if(typeof openPopupName!=='undefined'&&openPopupName){
+    var page=$('popup-'+openPopupName);
+    var body=page?page.querySelector('.popup-body'):null;
+    if(body){ body.scrollTop=0; return; }
+  }
+  setAppScrollY(0);
+}
+function topPopupList(name){
+  var page=$('popup-'+name);
+  var body=page?page.querySelector('.popup-body'):null;
+  if(body) body.scrollTop=0;
+}
+function renderHistory(){
+  if(typeof renderAttendanceViewer==='function'){
+    renderAttendanceViewer(); return;
+  }
+  renderHistoryListOnly();
+}
+var historyVisibleLimit=24,historyLimitKey='';
+var historyComputedCache={key:'',value:null};
+function renderHistoryListOnly(){
+  closeHistorySortMenu(); /* never reopen the popup onto a stale menu */
+  syncHistorySortMenu();
+  var sel=$('historySubject'), search=$('historySearch');
+  if(!sel||!search) return;
+  var prev=sel.value||'all';
+  /* Subject picker: every subject in the semester, plus any
+     lecture whose subject was later removed. Deleted lectures
+     contribute nothing here (defect 103). */
+  var names={};
+  semesterSubjects().forEach(function(s){ names[s.id]=subjectNameText(s); });
+  semesterLectures().forEach(function(l){ names[l.subjectId]=lectureNameText(l); });
+  var namesKey=Object.keys(names).sort().map(function(id){
+    return id+'='+names[id];}).join('|');
+  if(sel.dataset.namesKey!==namesKey){
+    sel.dataset.namesKey=namesKey;
+    sel.innerHTML='<option value="all">All subjects</option>'+
+      Object.keys(names).sort(function(a,b){return naturalCmp(names[a],names[b]);})
+        .map(function(id){return '<option value="'+esc(id)+'">'+esc(names[id])+'</option>';}).join('');
+  }
+  sel.value=[].some.call(sel.options,function(o){return o.value===prev;})?prev:'all';
+  var q=historySearchNormalize(search.value);
+  var viewerFiltered=(typeof viewerInstructor!=='undefined'&&
+      viewerInstructor!=='all')||
+    (typeof viewerFrom!=='undefined'&&!!viewerFrom)||
+    (typeof viewerTo!=='undefined'&&!!viewerTo);
+  var filtered=!!q||sel.value!=='all'||viewerFiltered;
+  function viewerOk(l){
+    if(typeof viewerInstructor!=='undefined'&&
+       viewerInstructor!=='all'&&norm(l.instructor)!==viewerInstructor)
+      return false;
+    if(typeof viewerFrom!=='undefined'&&viewerFrom&&l.date<viewerFrom)
+      return false;
+    if(typeof viewerTo!=='undefined'&&viewerTo&&l.date>viewerTo)
+      return false;
+    return true;
+  }
+  /* Cache filtered/grouped computation. Re-entry with unchanged
+     data/filter/search/group reuses items/groups/total instead
+     of re-filtering and re-searching every lecture; defect 55
+     also retains the rendered pane itself (below). */
+  var computedKey=[typeof dataVersion!=='undefined'?dataVersion:0,
+    state.selectedSemesterId,sel.value,q,
+    typeof viewerInstructor!=='undefined'?viewerInstructor:'',
+    typeof viewerFrom!=='undefined'?viewerFrom:'',
+    typeof viewerTo!=='undefined'?viewerTo:'',
+    historyGroup,isReadOnly()?1:0
+  ].join('|');
+  var items,groups,total;
+  if(historyComputedCache.key===computedKey&&historyComputedCache.value){
+    items=historyComputedCache.value.items;
+    groups=historyComputedCache.value.groups;
+    total=historyComputedCache.value.total;
+  }else{
+    var list=sortedLectures().filter(function(l){
+      if(sel.value!=='all'&&l.subjectId!==sel.value) return false;
+      if(!viewerOk(l)) return false;
+      return historyMatchesSearch(l,false,q);
+    });
+    var semLecs=semesterLectures();
+    items=list.map(function(l){ return {l:l,op:null}; });
+    items.sort(function(a,b){
+      return (b.l.date+(b.l.time||'')).localeCompare(a.l.date+(a.l.time||''))
+        || (b.l.createdAt||0)-(a.l.createdAt||0);
+    });
+    groups=[]; var byKey={};
+    items.forEach(function(it){
+      var key=historyGroupKey(it.l);
+      if(!byKey[key]){
+        byKey[key]={label:historyGroupLabel(it.l),items:[]};
+        groups.push(byKey[key]);
+      }
+      byKey[key].items.push(it);
+    });
+    if(historyGroup!=='date')
+      groups.sort(function(a,b){ return naturalCmp(a.label,b.label); });
+    total=semLecs.length;
+    historyComputedCache={key:computedKey,
+      value:{items:items,groups:groups,total:total}};
+  }
+  $('historyCount').textContent=!total?''
+    :(!filtered?plural(total,'lecture')
+      :items.length+' of '+plural(total,'lecture'));
+  var limitKey=[state.selectedSemesterId,sel.value,q,
+    typeof viewerInstructor!=='undefined'?viewerInstructor:'',
+    typeof viewerFrom!=='undefined'?viewerFrom:'',
+    typeof viewerTo!=='undefined'?viewerTo:'',
+    historyGroup].join('|');
+  if(limitKey!==historyLimitKey){
+    historyLimitKey=limitKey; historyVisibleLimit=24;
+  }
+  var shown=0, remaining=items.length;
+  var html=groups.map(function(g){
+    if(shown>=historyVisibleLimit) return '';
+    var slice=g.items.slice(0,historyVisibleLimit-shown);
+    shown+=slice.length;
+    return '<h3 class="history-group-head"><span class="hg-label">'+esc(g.label)+'</span>'+
+      '<span class="hg-count">'+plural(g.items.length,'lecture')+'</span></h3>'+
+      '<ul class="list history-group-list">'+slice.map(function(it){
+        return historyLectureRowHTML(it.l);
+      }).join('')+'</ul>';
+  }).join('');
+  remaining=items.length-shown;
+  if(remaining>0)
+    html+='<div class="history-more-row" id="historyMoreRow">'+
+      '<button type="button" class="history-more-btn" '+
+      'data-history-more>Show more lectures ('+remaining+
+      ' remaining)</button></div>';
+  $('historyList').innerHTML=html;
+  var moreRow=$('historyMoreRow');
+  if(moreRow&&window.IntersectionObserver){
+    var io=new IntersectionObserver(function(entries){
+      if(entries.some(function(e){return e.isIntersecting;})){
+        io.disconnect();
+        historyVisibleLimit+=48;
+        renderHistoryListOnly();
+      }
+    },{rootMargin:'300px'});
+    io.observe(moreRow);
+  }
+  var empty=$('historyEmpty');
+  empty.hidden=items.length>0;
+  if(!items.length){
+    var title=$('historyEmptyTitle'), text=$('historyEmptyText');
+    var clearBtn=$('historyClearFilters');
+    var markBtn=empty.querySelector('[data-action="goto-mark"]');
+    if(filtered&&total){
+      title.textContent='No lectures match';
+      text.textContent='Try another subject, teacher, topic, date or status.';
+      clearBtn.hidden=false;
+      if(markBtn) markBtn.hidden=true;
+    }else{
+      title.textContent='No lectures yet';
+      text.textContent=isReadOnly()
+        ?'No lectures were recorded in this semester.'
+        :'Marked and cancelled lectures will appear here.';
+      clearBtn.hidden=true;
+      if(markBtn) markBtn.hidden=isReadOnly();
+    }
+  }
+  /* Defect 55: this exact pane is now the cache. It is retained
+     across tab/view exits and re-shown with no rebuild while
+     the state key (data/filter/search/group/dates/limit/day)
+     still matches. */
+  if(typeof markAttendanceListCache==='function')
+    markAttendanceListCache();
+}
+/* Hold a Past lectures row for its actions. Tap opens the lecture;
+   the sheet carries Edit, Convert/Undo where that state exists,
+   and Delete marking red last. Deleted lectures are not here:
+   More > Recently deleted owns them (defect 103). */
+function openPastLectureMenu(lectureId){
+  var lec=lectureById(lectureId); if(!lec) return;
+  haptic('tick');
+  var cancelled=lec.status==='cancelled', ro=isReadOnly();
+  var undoOp=cancelled&&!ro?undoOpForLecture(lec.id):null;
+  var futureHeld=!cancelled&&lec.date>todayISO();
+  var rows=futureHeld?''
+    :'<button class="btn" type="button" data-past-action="open">'+
+    icon(cancelled?'eye':'open')+
+    (cancelled?' View cancelled lecture':' Open lecture')+'</button>';
+  if(cancelled&&!ro&&undoOp)
+    rows+='<button class="btn" type="button" data-past-action="undo">'+
+      icon('undo')+(undoOp.kind==='dayOff'?' Undo day off':' Undo cancellation')+'</button>';
+  if(cancelled&&!ro&&(!undoOp||undoOp.kind==='dayOff'))
+    rows+='<button class="btn" type="button" data-past-action="convert">'+
+      icon('restore')+' Convert back to held</button>';
+  if(!ro)
+    rows+='<button class="btn" type="button" data-past-action="edit">'+
+      icon('edit')+' Edit lecture</button>';
+  var destructive=ro?''
+    :'<button class="btn danger-row" type="button" data-past-action="delete">'+
+      icon('trash')+' Delete marking</button>';
+  openModal('<h2 id="modalTitle">'+esc(lectureNameText(lec))+'</h2>'+
+    '<p class="context-menu-sub">'+esc(fmtDate(lec.date))+
+    (lec.time?' · '+esc(lectureTimeLabel(lec)):'')+
+    (cancelled?' · Cancelled':'')+'</p>'+
+    '<div class="sheet-actions">'+rows+'</div>'+
+    (destructive
+      ?'<div class="sheet-actions destructive">'+destructive+'</div>':'')+
+    '<div class="sheet-cancel"><button class="btn" type="button" '+
+    'id="pastMenuClose">Close</button></div>');
+  $('pastMenuClose').onclick=closeModal;
+  document.querySelectorAll('[data-past-action]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var action=b.dataset.pastAction;
+      closeModal();
+      var fresh=lectureById(lectureId); if(!fresh) return;
+      if(action==='open'){
+        var rowEl=document.querySelector(
+          '[data-history-lecture="'+fresh.id+'"]');
+        if(openLecture(fresh.id,rowEl)!==false) showView('mark');
+      }
+      else if(action==='edit') openEditLecture(fresh.id);
+      else if(action==='delete') confirmDeleteMarking(fresh);
+      else if(action==='undo'&&undoOp) performUndo(undoOp.id);
+      else if(action==='convert'&&fresh.status==='cancelled'){
+        if(futureHeldBlocked(fresh.date,'held')) return;
+        requireEditUnlock(fresh,'convert this lecture back',function(){
+          if(recoveryLocked('changed')) return;
+          var stateSnap=snapshotStateJson();
+          if(convertLectureToHeld(fresh)===false) return;
+          var ok=commitOrRollback(stateSnap);
+          renderHistory(); renderToday();
+          if(ok===false)
+            toast('Convert not saved — unchanged','error');
+          else toast('Lecture converted back');
+        });
+      }
+    });
+  });
+}
+$('historyList').addEventListener('click',function(e){
+  if(e.target.closest&&e.target.closest('[data-history-more]')){
+    historyVisibleLimit+=48; renderHistoryListOnly(); return;
+  }
+  var row=e.target.closest?e.target.closest('[data-history-lecture]'):null;
+  if(row){
+    /* Future-held tap: openLecture refuses with the time-travel
+       line; never navigate to an empty roster behind it. */
+    if(openLecture(row.dataset.historyLecture,row)!==false)
+      showView('mark');
+  }
+});
+attachLongPress($('historyList'),
+  '[data-history-lecture]',function(el){
+    openPastLectureMenu(el.dataset.historyLecture);
+  });
+/* Sort menu wiring. The ? help button is appended to every popup
+   head at runtime, so move the sort wrap after it — sort stays
+   top-right, help just inside it. */
+(function(){
+  var wrap=$('historySortWrap'), btn=$('historySortBtn'), menu=$('historySortMenu');
+  if(!wrap||!btn||!menu) return;
+  btn.addEventListener('click',function(){
+    var open=menu.hidden;
+    menu.hidden=!open;
+    btn.setAttribute('aria-expanded',String(open));
+    if(typeof haptic==='function') haptic('tick');
+  });
+  menu.querySelectorAll('button').forEach(function(b){
+    b.addEventListener('click',function(){
+      var changed=historyGroup!==b.dataset.historyGroup;
+      historyGroup=b.dataset.historyGroup;
+      closeHistorySortMenu();
+      if(typeof haptic==='function') haptic('tick');
+      if(changed){
+        renderHistory();
+        if(typeof topViewerList==='function') topViewerList(true);
+        if(typeof persistUiState==='function') persistUiState();
+      }else syncHistorySortMenu();
+    });
+  });
+  ['pointerdown','click'].forEach(function(ev){
+    document.addEventListener(ev,function(e){
+      if(menu.hidden) return;
+      if(e.target.closest&&e.target.closest('#historySortWrap')) return;
+      closeHistorySortMenu();
+    },true);
+  });
+  document.addEventListener('keydown',function(e){
+    if(e.key!=='Escape'||menu.hidden) return;
+    e.stopPropagation();
+    closeHistorySortMenu();
+  },true);
+  menu.addEventListener('keydown',function(e){
+    if(e.key!=='ArrowDown'&&e.key!=='ArrowUp'&&
+       e.key!=='Home'&&e.key!=='End') return;
+    e.preventDefault();
+    var items=[].slice.call(menu.querySelectorAll('button'));
+    var i=items.indexOf(document.activeElement);
+    if(e.key==='Home') i=0;
+    else if(e.key==='End') i=items.length-1;
+    else i=(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+    items[i].focus();
+  });
+})();
+$('historySubject').addEventListener('change',function(){
+  renderHistory();
+  if(typeof topViewerList==='function') topViewerList(true);
+});
+$('historySearch').addEventListener('input',debouncedRender(function(){
+  renderHistory();
+  if(typeof topViewerList==='function') topViewerList(true);
+}));
+$('historyClearFilters').addEventListener('click',function(){
+  $('historySearch').value='';
+  $('historySubject').value='all';
+  if(typeof viewerInstructor!=='undefined') viewerInstructor='all';
+  if(typeof viewerFrom!=='undefined') viewerFrom='';
+  if(typeof viewerTo!=='undefined') viewerTo='';
+  if(typeof syncSearchClears==='function') syncSearchClears();
+  renderHistory();
+  focusWithoutScroll($('historySearch'));
+});
+
+/* ---------- ATTENDANCE WARNINGS (per-subject action inbox) ----------
+   Eligibility (Preferences, default 75%) applies in EACH subject
+   separately, so warnings trigger per subject, never on the overall
+   percentage: a student at 95% overall but 60% in one subject is
+   listed for that subject, while a low overall spread over subjects
+   each above the warning level (default 80%) lists nothing. Grouped
+   by student, worst subject first; the overall percentage is shown
+   only as context. A subject counts once at least the minimum held
+   lectures (default 5) count for the student in it — with fewer, one
+   absence swings the percentage so wildly that a warning would
+   mostly be noise, so those subjects are "too early to warn".
+   Counts come from studentAttendanceData(), the exact same
+   eligibility-correct rule as the class summary, the student view and
+   the student Excel: lectures before joining / after leaving never
+   count, and medical leave (excused), cancelled and blank lectures
+   never count. This is a list for the CR to act on in person — the
+   app collects no emails and sends nothing. All thresholds come
+   from attendanceRules() — the one source Preferences writes. */
+/* Most further absences x with present/(held+x) >= eligibility%:
+   x <= (100*present - E*held)/E. Integer maths, floored, never
+   below 0. At the defaults: 12/15 (80%) -> 1 (12/16 = 75% exactly);
+   8/10 (80%) -> 0. */
+function absencesLeft(present,held){
+  var e=attendanceRules().eligibility;
+  return Math.max(0,Math.floor((100*present-e*held)/e));
+}
+/* Attended lectures in a row needed to climb back to eligibility%
+   when already below it: (present+y)/(held+y) >= E/100
+   <=> y*(100-E) >= E*held-100*present. At 100% eligibility a
+   student already below can never climb back — Infinity, and the
+   label says so instead of inventing a number. */
+function presentsToRecover(present,held){
+  var e=attendanceRules().eligibility;
+  var need=e*held-100*present;
+  if(need<=0) return 0;
+  if(e>=100) return Infinity;
+  return Math.ceil(need/(100-e));
+}
+function warningRows(){
+  var warn=[], early=[];
+  function subjectRow(g){
+    return {id:g.id||g.name,name:g.name,present:g.present,absent:g.absent,held:g.held,
+      pct:g.present/g.held,below:isBelowEligibility(g.present,g.held),
+      left:absencesLeft(g.present,g.held),
+      recover:presentsToRecover(g.present,g.held)};
+  }
+  function worstSubjectFirst(a,b){
+    return (a.pct-b.pct)||(b.held-a.held)||naturalCmp(a.name,b.name);
+  }
+  activeStudents().forEach(function(student){
+    var data=studentAttendanceData(student,{from:'',to:''},'');
+    if(!data.held) return;
+    /* Exact per-subject threshold, integer maths: at or below the
+       warning % in that subject is listed (exactly at it included),
+       above it is not — no float edge. The overall percentage never
+       triggers. */
+    var rules=attendanceRules();
+    var low=(data.subjects||[]).filter(function(g){
+      return isWarningLevel(g.present,g.held);
+    }).map(subjectRow).sort(worstSubjectFirst);
+    if(!low.length) return;
+    var atRisk=low.filter(function(g){ return g.held>=rules.minLectures; });
+    var tooEarly=low.filter(function(g){ return g.held<rules.minLectures; });
+    var row={student:student,
+      /* overall figures are context only, never the trigger */
+      present:data.present,absent:data.absent,held:data.held,
+      pct:data.present/data.held,
+      subjects:atRisk,earlySubjects:tooEarly,
+      worst:atRisk[0]||tooEarly[0]};
+    if(atRisk.length) warn.push(row); else early.push(row);
+  });
+  function worstStudentFirst(a,b){
+    return (a.worst.pct-b.worst.pct)||
+      (b.subjects.length-a.subjects.length)||
+      (b.worst.held-a.worst.held)||rollCmp(a.student.roll,b.student.roll);
+  }
+  warn.sort(worstStudentFirst); early.sort(worstStudentFirst);
+  return {warn:warn,early:early};
+}
+/* Warnings is an action inbox, not an expanded report: one
+   compact summary line, student search when the list is large,
+   then one collapsed row per student (worst subject + %).
+   Filter/sort live behind the header bare icon sheet; the
+   active pair is the subtitle under the title. Tap opens
+   student stats, where every subject already lives.
+   A student is Below when any counted subject is under
+   eligibility; Warning means their worst counted subject is in
+   the eligibility–warning band, so the two counts sum to All. */
+var warningsFilter='all'; /* below | warning | all */
+var warningsSort='worst'; /* worst | most | name | roll */
+function warningsFilterLabel(filter,rules){
+  return filter==='below'?'Below '+rules.eligibility+'%'
+    :filter==='warning'
+      ?'Warning '+rules.eligibility+'–'+rules.warning+'%'
+      :'All';
+}
+function warningsSortLabel(sort){
+  return sort==='most'?'Most at-risk subjects'
+    :sort==='name'?'Name'
+    :sort==='roll'?'Roll'
+    :'Worst first';
+}
+function sortWarningRows(rows){
+  return rows.slice().sort(function(a,b){
+    if(warningsSort==='most')
+      return (b.subjects.length-a.subjects.length)||
+        (a.worst.pct-b.worst.pct)||
+        rollCmp(a.student.roll,b.student.roll);
+    if(warningsSort==='name')
+      return naturalCmp(a.student.name,b.student.name)||
+        rollCmp(a.student.roll,b.student.roll);
+    if(warningsSort==='roll')
+      return rollCmp(a.student.roll,b.student.roll)||
+        naturalCmp(a.student.name,b.student.name);
+    return (a.worst.pct-b.worst.pct)||
+      (b.subjects.length-a.subjects.length)||
+      (b.worst.held-a.worst.held)||
+      rollCmp(a.student.roll,b.student.roll);
+  });
+}
+function warningCategory(row){
+  return row.worst&&row.worst.below?'below':'warning';
+}
+function warningRowHTML(row,guidance){
+  var s=row.student, w=row.worst;
+  var extra=row.subjects.length-1;
+  var label='View stats for '+s.name+', '+s.roll+'. Worst subject '+
+    w.name+', '+pctText(w.pct)+
+    (extra>0?', plus '+plural(extra,'more at-risk subject'):'')+
+    (guidance?'. '+guidance:'')+'.';
+  /* Name wraps in full on its own line(s); the roll is its own
+     nowrap tabular line — never hyphen-broken after the name. */
+  return '<div class="warn-item">'+
+    '<button class="warn-row" type="button" data-warning-student="'+esc(s.id)+
+    '" aria-label="'+esc(label)+'">'+
+    '<span class="warn-main"><span class="warn-name">'+esc(s.name)+
+    '</span><span class="warn-roll">'+esc(s.roll)+'</span>'+
+    '<span class="warn-worst">'+esc(w.name)+
+    (extra>0?' <span class="warn-more">· +'+
+      plural(extra,'subject')+'</span>':'')+
+    '</span>'+
+    (guidance?'<span class="warn-worst">'+esc(guidance)+
+      '</span>':'')+
+    '</span>'+
+    '<span class="warn-pct-big '+(w.below?'is-red':'is-amber')+'">'+
+      pctText(w.pct)+'</span>'+
+    '<span class="warn-chev" aria-hidden="true">›</span></button></div>';
+}
+function renderWarnings(){
+  var rules=attendanceRules();
+  var body=$('warningsBody'), controls=$('warningsControls');
+  if(!body) return;
+  var warningData=warningRows();
+  var warn=warningData.warn, early=warningData.early;
+  var below=warn.filter(function(row){
+    return warningCategory(row)==='below';
+  });
+  var warning=warn.filter(function(row){
+    return warningCategory(row)==='warning';
+  });
+  /* The count lives only in the More row subtitle (and Today At
+     risk). No floating nav/menu badge. */
+  if(typeof renderRecentlyDeleted==='function') renderRecentlyDeleted();
+  var warnSub=$('warningsSub');
+  if(warnSub) warnSub.textContent=warn.length
+    ? 'Below '+rules.eligibility+'%: '+
+      plural(below.length,'student')+' · Warning '+
+      rules.eligibility+'–'+rules.warning+'%: '+
+      plural(warning.length,'student')
+    : 'None below or warning';
+  var sortBtn=$('warningsSortBtn');
+  if(sortBtn) sortBtn.hidden=!warn.length;
+  var activeLabel=$('warningsActiveLabel');
+  if(activeLabel) activeLabel.textContent=warn.length
+    ? warningsFilterLabel(warningsFilter,rules)+' · '+
+      warningsSortLabel(warningsSort)
+    : '';
+  if(controls){
+    controls.hidden=!warn.length;
+    if(warn.length){
+      /* One compact summary line — counts live here and in the
+         sheet, never duplicated in a card + switcher. */
+      /* One compact line; the per-subject/min-lectures rule
+         lives in the ? legend and Preferences, not here. */
+      $('warningsSummary').innerHTML=
+        '<p class="warnings-summary-line">'+
+        '<span class="warn-sum-seg"><span class="is-red">Below '+
+        rules.eligibility+'%</span> · '+
+        plural(below.length,'student')+'</span>'+
+        '<span class="warn-sum-sep" aria-hidden="true">·</span>'+
+        '<span class="warn-sum-seg"><span class="is-amber">Warning '+
+        rules.eligibility+'–'+rules.warning+'%</span> · '+
+        plural(warning.length,'student')+'</span></p>';
+      var searchField=$('warningsSearchField');
+      if(searchField) searchField.hidden=warn.length<=12;
+    }
+  }
+  var search=$('warningsSearch');
+  var q=(typeof searchNorm==='function'?searchNorm:norm)(
+    search&&warn.length>12?search.value:'');
+  var shown=sortWarningRows(warn.filter(function(row){
+    if(warningsFilter!=='all'&&warningCategory(row)!==warningsFilter)
+      return false;
+    if(!q) return true;
+    var hay=(typeof searchNorm==='function'?searchNorm:norm)(
+      row.student.name+' '+row.student.roll+' '+
+      (row.subjects||[]).map(function(g){return g.name;}).join(' ')+
+      ' '+(row.earlySubjects||[]).map(function(g){
+        return g.name; }).join(' '));
+    return q.split(' ').every(function(token){
+      return hay.indexOf(token)>=0;
+    });
+  }));
+  var html='';
+  if(isReadOnly())
+    html+='<div class="notice warn archived-note"><strong>Archived · Read-only.</strong> '+
+      esc(selectedSemester()?selectedSemester().name:'This semester')+
+      ' — warnings are view only here.'+
+      '<div><button class="btn small-btn soft" type="button" data-return-current>Return to current semester</button></div></div>';
+  if(!activeStudents().length)
+    html+='<div class="warnings-empty"><strong>No students yet</strong></div>';
+  else if(!warn.length&&early.length)
+    html+='<div class="warnings-empty"><strong>No warnings yet</strong>'+
+      plural(early.length,'student')+' at or below '+
+      rules.warning+'% in a subject with fewer than '+
+      plural(rules.minLectures,'counted lecture')+
+      ' — warnings start at '+rules.minLectures+
+      ' counted lectures in that subject.</div>';
+  else if(!warn.length)
+    html+='<div class="warnings-empty"><strong>No warnings</strong>'+
+      'No student at or below '+rules.warning+'% in a subject '+
+      'with at least '+plural(rules.minLectures,'counted lecture')+
+      '.</div>';
+  else if(!shown.length)
+    html+='<div class="warnings-empty"><strong>No students match</strong></div>';
+  else{
+    /* Atelligance guidance for the worst subject, lead scope
+       only, when calendar + timetable make it exact. One line,
+       no extra section, nothing when dates are missing. */
+    var guidanceByStudent={};
+    var leadScope=(typeof leadForecastScope==='function')
+      ?leadForecastScope(selectedCalendar(),todayISO()):null;
+    if(leadScope){
+      var remainingMap=remainingOccurrences(leadScope);
+      shown.forEach(function(row){
+        var sub=subjectById(row.worst.id);
+        if(!sub) return;
+        var f=studentSubjectForecast(row.student,sub,leadScope,
+          remainingMap);
+        if(f.available)
+          guidanceByStudent[row.student.id]=
+            forecastGuidanceText(f,'');
+      });
+    }
+    html+='<div class="warn-list">'+shown.map(function(row){
+      return warningRowHTML(row,guidanceByStudent[row.student.id]);
+    }).join('')+'</div>';
+  }
+  body.innerHTML=html;
+  body.querySelectorAll('[data-warning-student]').forEach(function(b){
+    b.addEventListener('click',function(){
+      openStudentStats(b.dataset.warningStudent,b);
+    });
+  });
+}
+/* Sort/filter sheet behind the header bare icon: Filter and
+   Sort radio rows with student counts, Cancel | Apply side by
+   side. Nothing changes until Apply; the search query and the
+   list scroll behind the sheet are untouched either way. */
+function openWarningsSortSheet(opener){
+  var rules=attendanceRules();
+  var warn=warningRows().warn;
+  var below=warn.filter(function(row){
+    return warningCategory(row)==='below';
+  }).length;
+  var warning=warn.length-below;
+  var pendingFilter=warningsFilter, pendingSort=warningsSort;
+  var check='<svg width="20" height="20" viewBox="0 0 24 24" '+
+    'fill="none" stroke="currentColor" stroke-width="2.6" '+
+    'stroke-linecap="round" stroke-linejoin="round" '+
+    'aria-hidden="true" focusable="false">'+
+    '<path d="m4.5 12.5 5 5 10-11"/></svg>';
+  function radioRow(group,value,label,count,cls){
+    var on=(group==='filter'?pendingFilter:pendingSort)===value;
+    return '<button class="trend-pick-row" type="button" role="radio" '+
+      'aria-checked="'+on+'" data-warn-'+group+'="'+value+'" '+
+      'aria-label="'+esc(label)+
+      (count!=null?', '+plural(count,'student'):'')+'">'+
+      '<span class="trend-pick-name">'+esc(label)+'</span>'+
+      (count!=null
+        ? '<span class="trend-pick-pct'+(cls?' '+cls:'')+'">'+
+          plural(count,'student')+'</span>'
+        : '')+
+      '<span class="trend-pick-check" aria-hidden="true">'+
+      check+'</span></button>';
+  }
+  openModal('<h2 id="modalTitle">Sort and filter</h2>'+
+    '<p class="warn-sheet-label">Filter</p>'+
+    '<div class="trend-pick-list warn-sheet-list" role="radiogroup" '+
+    'aria-label="Filter warnings">'+
+    radioRow('filter','all','All',warn.length,'')+
+    radioRow('filter','below',
+      'Below '+rules.eligibility+'%',below,'is-red')+
+    radioRow('filter','warning',
+      'Warning '+rules.eligibility+'–'+rules.warning+'%',
+      warning,'is-amber')+
+    '</div>'+
+    '<p class="warn-sheet-label">Sort</p>'+
+    '<div class="trend-pick-list warn-sheet-list" role="radiogroup" '+
+    'aria-label="Sort warnings">'+
+    radioRow('sort','worst','Worst attendance',null,'')+
+    radioRow('sort','most','Most at-risk subjects',null,'')+
+    radioRow('sort','name','Name',null,'')+
+    radioRow('sort','roll','Roll',null,'')+
+    '</div>'+
+    '<div class="picker-actions">'+
+    '<button class="picker-btn" type="button" '+
+    'id="warningsSheetCancel">Cancel</button>'+
+    '<button class="picker-btn is-primary" type="button" '+
+    'id="warningsSheetApply">Apply</button></div>');
+  function syncSheet(){
+    document.querySelectorAll('[data-warn-filter]').forEach(function(b){
+      b.setAttribute('aria-checked',
+        String(b.dataset.warnFilter===pendingFilter));
+    });
+    document.querySelectorAll('[data-warn-sort]').forEach(function(b){
+      b.setAttribute('aria-checked',
+        String(b.dataset.warnSort===pendingSort));
+    });
+  }
+  document.querySelectorAll('[data-warn-filter]').forEach(function(b){
+    b.addEventListener('click',function(){
+      pendingFilter=b.dataset.warnFilter; syncSheet();
+    });
+  });
+  document.querySelectorAll('[data-warn-sort]').forEach(function(b){
+    b.addEventListener('click',function(){
+      pendingSort=b.dataset.warnSort; syncSheet();
+    });
+  });
+  $('warningsSheetCancel').onclick=closeModal;
+  $('warningsSheetApply').onclick=function(){
+    var changed=pendingFilter!==warningsFilter||
+      pendingSort!==warningsSort;
+    warningsFilter=pendingFilter;
+    warningsSort=pendingSort;
+    closeModal();
+    renderWarnings();
+    /* A re-filtered/re-sorted list is a new list: top it.
+       Unchanged Apply returns to the exact scroll left. */
+    if(changed){
+      var body=$('popup-warnings')?
+        $('popup-warnings').querySelector('.popup-body'):null;
+      if(body) body.scrollTop=0;
+    }
+    if(typeof persistUiState==='function') persistUiState();
+  };
+}
+if($('warningsSortBtn'))
+  $('warningsSortBtn').addEventListener('click',function(){
+    openWarningsSortSheet(this);
+  });
+if($('warningsSearch'))
+  $('warningsSearch').addEventListener('input',
+    debouncedRender(function(){
+      renderWarnings(); topPopupList('warnings');
+    }));
+
+/* ---------- STUDENTS ---------- */
+/* A roll number identifies one student in a semester, whatever their
+   status: re-adding a student who left (or is inactive) must never
+   create a second record with the same roll — reactivate the existing
+   record instead, so their history stays in one place. Identity is
+   the roll number itself, so format variants are the same roll:
+   453, 2026-SE-453 and 2026-se-453 all collide, even if the prefix
+   setting has changed since the first record was added. The same
+   name with a different roll is fine (names are not unique). */
+function rollKey(roll){
+  /* Canonical identity is the number itself, padded to 3 — fixed
+     whatever the configured digits, so 435, 2026-SE-435 and CS-0435
+     collide across old and new formats. */
+  var part=rollNumberPart(roll);
+  return part?padRollNumber(part):norm(normalizeRoll(roll));
+}
+function duplicateRoll(roll,excludeId){
+  var key=rollKey(roll);
+  return semesterStudents().find(function(s){
+    return s.id!==excludeId && rollKey(s.roll)===key;
+  })||null;
+}
+function findPersonId(roll,name){
+  var match=state.students.find(function(s){return rollKey(s.roll)===rollKey(roll)&&norm(s.name)===norm(name);});
+  return match?match.personId:uid();
+}
+function studentHasHistory(id){
+  var student=studentById(id);
+  if(!student) return false;
+  return state.lectures.some(function(l){
+    return l.semesterId===student.semesterId&&statusIn(l,student)!==null;
+  });
+}
+/* ONE door for adding students: the Students tab has a single
+   "+ Add students" button opening this panel, with a segmented switch
+   between adding one by one and pasting the whole list. (There used to
+   be two separate ways in — an Add button plus an always-visible bulk
+   card under the list — which read as two different systems.) The
+   panel defaults to Roll range when the class is empty (first setup)
+   and One by one otherwise. Both panes stay in the DOM while the
+   panel is open, and drafts survive switching modes or closing and
+   reopening the panel, so typed input is never lost by accident.
+   Edit student reuses the one-by-one fields and wiring unchanged. */
+var addStudentsDraft={roll:'',name:'',joined:'',
+  range:{from:'',to:'',outsiders:'',excluded:'',names:''}};
+/* Semester rollover reuses this popup to add students to the
+   carry-forward list instead of the current semester: the
+   intercept validates/collects them, onDone returns to the
+   rollover sheet. Null in normal use. */
+var addStudentsIntercept=null, addStudentsOnDone=null;
+function singleStudentFieldsHTML(student,draft){
+  var isNew=!student;
+  /* A restored draft (process death / sheet replacement) refills
+     an edit form exactly as left; otherwise saved values. */
+  var roll=draft&&draft.roll!=null?draft.roll
+    :(student?student.roll:'');
+  var name=draft&&draft.name!=null?draft.name
+    :(student?student.name:'');
+  var joined=draft&&draft.joined!=null?draft.joined
+    :(student?(student.joinedDate||''):'');
+  var digits=rollDigits();
+  /* Apple grouped form: label/value rows in one white surface,
+     hairlines between, one footer line for the roll format.
+     No format card, no example chips, no paragraphs. */
+  return '<div class="student-form-group">'+
+    '<div class="field"><label for="sfRoll">Roll number</label><input type="text" id="sfRoll" value="'+esc(roll)+'" placeholder="'+rollExampleNumber(digits)+'" autocomplete="off" autocapitalize="characters"></div>'+
+    '<div class="field"><label for="sfName">Full name</label><input type="text" id="sfName" value="'+esc(name)+'" placeholder="Ali Raza" autocomplete="off"></div>'+
+    '<div class="field"><label for="sfJoined">Joined date</label>'+pf('sfJoined','date',joined,{label:'Joined date',placeholder:'Optional'})+'</div>'+
+    (isNew?'':'<div class="field"><label for="sfEffective">Effective from</label>'+pf('sfEffective','date',(draft&&draft.effective)||todayISO(),{label:'Change effective from'})+'</div>')+
+    '</div>'+
+    '<p class="form-footer" id="sfRollPreview" aria-live="polite"></p>'+
+    (!isNew&&student.history&&student.history.length
+      ? '<div class="preview" style="margin:14px 0 0"><strong>Change history</strong>'+student.history.map(function(h){
+          return '<div class="small">'+esc(h.field==='roll'?'Roll number':h.field==='joinedDate'?'Joined date':h.field==='status'?'Status':'Name')+': '+esc(h.old)+' to '+esc(h.new)+' <span class="muted">from '+fmtDate(h.date)+'</span></div>';
+        }).join('')+'</div>'
+      : '')+
+    '<p class="form-footer" id="sfError" role="alert" style="color:var(--absent);font-weight:600"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="sfCancel">Cancel</button>'+
+    '<button class="btn soft" type="button" id="sfReactivate" hidden>Reactivate existing student</button>'+
+    '<button class="btn primary" type="button" id="sfSave">'+(isNew?'Add student':'Save changes')+'</button></div>';
+}
+function wireSingleStudentForm(student,onComplete,onInput){
+  var isNew=!student;
+  var sfPreview=function(){
+    var v=$('sfRoll').value.trim();
+    if(!v){
+      /* One footer line, in the configured format. The full
+         official roll works too — that detail lives in help. */
+      var d=rollDigits(), ex=rollExampleNumber(d);
+      $('sfRollPreview').textContent=rollPrefix()
+        ? ex+' becomes '+rollPrefix()+ex
+        : 'Full '+d+'-digit roll';
+      return;
+    }
+    /* Editing a student whose roll was written under an older format:
+       leaving it untouched always saves — only a changed roll must
+       fit the current format. */
+    var parsed=(student&&norm(v)===norm(student.roll))
+      ? {roll:student.roll} : parseRollInput(v);
+    if(parsed.error){
+      $('sfRollPreview').innerHTML='<span style="color:var(--absent);font-weight:700">'+esc(parsed.error)+'</span>';
+      return;
+    }
+    var dup=duplicateRoll(parsed.roll,student?student.id:null);
+    $('sfRollPreview').innerHTML='Full roll: <strong>'+esc(parsed.roll)+'</strong>'+
+      (dup?' <span style="color:var(--absent);font-weight:700">Already used by '+esc(dup.name)+
+        (dup.status==='active'?'':' ('+esc(studentStatusLabel(dup.status))+')')+' in this semester.</span>':'');
+  };
+  $('sfRoll').addEventListener('input',function(){ sfPreview(); if(onInput) onInput(); });
+  if(onInput){
+    $('sfName').addEventListener('input',onInput);
+    $('sfJoined').addEventListener('input',onInput);
+    $('sfJoined').addEventListener('change',onInput);
+  }
+  sfPreview();
+  /* Select any prefilled roll on focus so typing replaces it instead of
+     appending digits to it. */
+  $('sfRoll').addEventListener('focus',function(){ this.select(); });
+  $('sfCancel').onclick=function(){
+    var done=addStudentsOnDone;
+    addStudentsIntercept=null; addStudentsOnDone=null;
+    closeModal();
+    if(done) done();
+  };
+  $('sfSave').onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var parsedRoll=(student&&norm($('sfRoll').value)===norm(student.roll))
+      ? {roll:student.roll} : parseRollInput($('sfRoll').value);
+    var roll=parsedRoll.roll, rawName=$('sfName').value, joined=$('sfJoined').value;
+    var name=(student&&rawName===student.name)?student.name:cleanName(rawName);
+    if(parsedRoll.error){ $('sfError').textContent=parsedRoll.error; $('sfRoll').focus(); return; }
+    if(!(student&&rawName===student.name)){
+      var nameErr=nameLengthError(rawName,NAME_LIMIT,'Student name');
+      if(nameErr){ $('sfError').textContent=nameErr; $('sfName').focus(); return; }
+    }
+    if(!name){ $('sfError').textContent='The student’s full name is needed.'; return; }
+    if(isNew&&addStudentsIntercept){
+      var interceptErr=addStudentsIntercept([{roll:roll,name:name}]);
+      if(interceptErr){ $('sfError').textContent=interceptErr; $('sfRoll').focus(); return; }
+      var doneSingle=addStudentsOnDone;
+      addStudentsIntercept=null; addStudentsOnDone=null;
+      addStudentsDraft.roll=''; addStudentsDraft.name=''; addStudentsDraft.joined='';
+      closeModal();
+      if(doneSingle) doneSingle();
+      return;
+    }
+    var dup=duplicateRoll(roll,student?student.id:null);
+    $('sfReactivate').hidden=true;
+    if(dup){
+      if(isNew&&dup.status!=='active'){
+        $('sfError').textContent='Roll number '+roll+' already belongs to '+dup.name+' in this semester ('+
+          studentStatusLabel(dup.status)+'). Reactivate that record instead of adding a second one, so their attendance history stays together.';
+        var reactivateBtn=$('sfReactivate');
+        reactivateBtn.hidden=false;
+        reactivateBtn.onclick=function(){
+          if(recoveryLocked('changed')) return;
+          var typedRoll=$('sfRoll').value, typedName=$('sfName').value;
+          var needsGate=statusChangeNeedsPin(dup.status,
+            dup.leftDate||'','active',todayISO());
+          requireRetroPin('reactivate this student',needsGate,function(){
+            var fresh=studentById(dup.id); if(!fresh) return;
+            var stateSnap=snapshotStateJson();
+            var oldStatus=fresh.status;
+            preserveStudentStatuses(fresh,function(){
+              fresh.status='active'; fresh.leftDate=''; });
+            auditEntry({kind:'student-status',via:'reactivate',
+              semesterId:fresh.semesterId,roll:fresh.roll,
+              name:fresh.name,date:todayISO(),
+              detail:'Student reactivated: '+fresh.name+' ('+
+                fresh.roll+') from '+
+                studentStatusLabel(oldStatus)+
+                (dup.leftDate?' effective '+fmtDate(dup.leftDate)
+                  :' effective (unknown date)')+
+                ' -> Active effective '+fmtDate(todayISO())});
+            if(commitOrRollback(stateSnap)===false){
+              toast('Reactivating could not be saved — unchanged','error');
+              return;
+            }
+            if(onComplete) onComplete(); closeModal(); renderAll();
+            toast('Student reactivated');
+          },function(){
+            addStudentsModal('single');
+            if($('sfRoll')) $('sfRoll').value=typedRoll;
+            if($('sfName')) $('sfName').value=typedName;
+          });
+        };
+      }else{
+        $('sfError').textContent='Roll number '+roll+' is already used by '+dup.name+' in this semester'+
+          (dup.status==='active'?'': ' ('+studentStatusLabel(dup.status)+')')+
+          '. Roll numbers must be unique in a semester — edit that student instead.';
+      }
+      $('sfRoll').focus();
+      return;
+    }
+    var effectiveDate=isNew?todayISO()
+      : (($('sfEffective')&&$('sfEffective').value)||todayISO());
+    var oldJoined=student?(student.joinedDate||''):'';
+    var joinedChanged=!isNew&&(joined||'')!==oldJoined;
+    var semesterHasPast=state.lectures.some(function(l){
+      return l.semesterId===state.selectedSemesterId&&
+        l.status!=='cancelled'&&l.date<=todayISO();
+    });
+    var needsGate=isNew
+      ? ((!joined||joined<=todayISO())&&semesterHasPast)
+      : (joinedChanged&&
+         !(oldJoined>todayISO()&&(joined||'')>todayISO()));
+    var typed={roll:$('sfRoll').value,name:$('sfName').value,
+      joined:joined};
+    requireRetroPin(isNew?'add this student with a past joined date'
+      :'change this joined date',needsGate,function(){
+      var stateSnap=snapshotStateJson();
+      if(isNew){
+        var added=stampNewStudent({id:uid(),
+          personId:findPersonId(roll,name),
+          semesterId:state.selectedSemesterId,
+          roll:roll,name:name,status:'active',
+          joinedDate:joined||'',leftDate:'',history:[],
+          medicalLeaves:[]});
+        state.students.push(added);
+        if(needsGate) auditEntry({kind:'student-added',
+          via:'add-student',semesterId:added.semesterId,
+          roll:added.roll,name:added.name,
+          date:joined||todayISO(),
+          detail:'Student added with joined date '+
+            (joined?fmtDate(joined):'(from semester start)')+
+            ': '+name+' ('+roll+') — counted past lectures '+
+            'now include them'});
+      }else{
+        var fresh=studentById(student.id); if(!fresh) return;
+        if(fresh.roll!==roll) fresh.history.push({field:'roll',old:fresh.roll,new:roll,date:effectiveDate});
+        if(fresh.name!==name) fresh.history.push({field:'name',old:fresh.name,new:name,date:effectiveDate});
+        if(joinedChanged) fresh.history.push({field:'joinedDate',
+          old:oldJoined,new:joined||'',date:effectiveDate});
+        preserveStudentStatuses(fresh,function(){
+          fresh.roll=roll; fresh.name=name;
+          fresh.joinedDate=joined||'';
+        });
+        if(joinedChanged) auditEntry({kind:'student-joined',
+          via:'edit-student',semesterId:fresh.semesterId,
+          roll:fresh.roll,name:fresh.name,date:effectiveDate,
+          detail:'Joined date changed: '+fresh.name+' ('+
+            fresh.roll+') '+(oldJoined?fmtDate(oldJoined):'(none)')+
+            ' -> '+((joined)?fmtDate(joined):'(none)')});
+      }
+      if(commitOrRollback(stateSnap)===false){
+        var sfErr=$('sfError');
+        if(sfErr) sfErr.textContent='Saving could not be completed — nothing was changed. See the warning at the top, then try again.';
+        else toast('Student not saved — unchanged','error');
+        return;
+      }
+      if(onComplete) onComplete(); closeModal(); renderAll();
+      /* future marking uses the new roll/name; past lecture snapshots stay as they were */
+      /* result row is visible: no redundant toast */
+    },function(){
+      if(isNew) addStudentsModal('single');
+      else studentFormModal(studentById(student.id));
+      if($('sfRoll')) $('sfRoll').value=typed.roll;
+      if($('sfName')) $('sfName').value=typed.name;
+      if($('sfJoined')) $('sfJoined').value=typed.joined||'';
+    });
+  };
+  return sfPreview;
+}
+function studentFormModal(student){
+  if(recoveryLocked('changed')) return;
+  if(!student){ addStudentsModal(); return; }
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  openModal('<h2 id="modalTitle">Edit student</h2>'+
+    singleStudentFieldsHTML(student,
+      formDrafts['student:'+student.id]||null));
+  wireSingleStudentForm(student,null,null);
+  guardModalForm('student:'+student.id,function(){
+    return {roll:$('sfRoll').value,name:$('sfName').value,
+      joined:$('sfJoined').value,
+      effective:$('sfEffective')?$('sfEffective').value:''};
+  },{roll:student.roll,name:student.name,
+     joined:student.joinedDate||'',
+     effective:(formDrafts['student:'+student.id]||{}).effective||
+       todayISO()});
+}
+
+function rollFormatModal(onDone){
+  if(recoveryLocked('changed')) return;
+  openModal('<h2 id="modalTitle">Roll format</h2>'+
+    '<p class="muted">Example: <strong id="rfPreview"></strong>. '+
+    'Change it if your class is different.</p>'+
+    '<div class="student-form-group">'+
+    '<div class="field"><label for="rfPrefix">Prefix</label>'+
+    '<input type="text" id="rfPrefix" value="'+esc(rollPrefix())+
+    '" placeholder="2026-SE-" autocomplete="off" '+
+    'autocapitalize="characters" maxlength="24"></div>'+
+    '<div class="field"><label for="rfDigits">Number digits</label>'+
+    '<input type="number" id="rfDigits" min="2" max="6" value="'+
+    rollDigits()+'" inputmode="numeric"></div></div>'+
+    '<p class="form-footer" id="rfError" role="alert" '+
+    'style="color:var(--absent);font-weight:600"></p>'+
+    '<div class="actions"><button class="btn" type="button" '+
+    'id="rfCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="rfSave">'+
+    'Use this format</button></div>');
+  function paint(){
+    var d=Math.min(6,Math.max(2,parseInt($('rfDigits').value,10)||3));
+    $('rfPreview').textContent=$('rfPrefix').value.trim()+
+      rollExampleNumber(d);
+  }
+  $('rfPrefix').addEventListener('input',paint);
+  $('rfDigits').addEventListener('input',paint);
+  paint();
+  $('rfCancel').onclick=function(){ closeModal(); if(onDone) onDone(false); };
+  $('rfSave').onclick=function(){
+    var prefix=$('rfPrefix').value.trim();
+    var digits=parseInt($('rfDigits').value,10);
+    var err=rollPrefixError(prefix)||
+      (digits>=2&&digits<=6?'':'Number digits must be 2 to 6.');
+    if(err){ $('rfError').textContent=err; return; }
+    var prior={p:state.settings.rollPrefix,d:state.settings.rollDigits,
+      set:state.settings.rollFormatSet};
+    state.settings.rollPrefix=prefix;
+    state.settings.rollDigits=digits;
+    state.settings.rollFormatSet=true;
+    if(!saveCommitted(false)){
+      state.settings.rollPrefix=prior.p;
+      state.settings.rollDigits=prior.d;
+      state.settings.rollFormatSet=prior.set;
+      $('rfError').textContent='Not saved — try again.';
+      return;
+    }
+    if(typeof prefDraft!=='undefined') prefDraft=null;
+    closeModal(); renderAll();
+    if(onDone) onDone(true);
+  };
+}
+/* Defect 92 (Spark, 27 Dec phone video + direction): Roll range
+   had two name-entry surfaces — a name field on every preview
+   row plus a paste-names box at the bottom — and hopping between
+   39 small boxes was hard. Spark's exact layout now: range,
+   extra-rolls box, skip-these-rolls box, then one
+   names box, one name per line in final roll order (included
+   range ascending, outsiders last in written order). This
+   supersedes the defect-47 preview-rows-edit-names shape after
+   real phone use. The preview below the boxes is read-only
+   pairing proof, never a second entry surface. */
+function emptyRangeDraft(){
+  return {from:'',to:'',outsiders:'',excluded:'',names:''};
+}
+function rangeDraft(){
+  var d=addStudentsDraft.range;
+  if(!d||typeof d!=='object'){
+    addStudentsDraft.range=emptyRangeDraft();
+    return addStudentsDraft.range;
+  }
+  if(typeof d.outsiders==='string'&&typeof d.excluded==='string'&&
+     typeof d.names==='string'){
+    d.from=String(d.from||''); d.to=String(d.to||'');
+    return d;
+  }
+  /* Migrate a pre-92 draft (extra / off ticks / per-row names /
+     pasteNames) so typed work survives the upgrade: extras become
+     outsider lines, unticked range rolls become excluded lines,
+     and names become ordered lines (paste box first, else the
+     per-row names in final-roll order, blanks preserved). */
+  var from=parseInt(d.from,10), to=parseInt(d.to,10);
+  var extraNums=[];
+  String(d.extra||'').split(/[\s,]+/).forEach(function(t){
+    var n=parseInt(t,10);
+    if(isFinite(n)&&extraNums.indexOf(n)<0) extraNums.push(n);
+  });
+  var off=d.off||{}, excludedNums=[], included=[];
+  if(isFinite(from)&&isFinite(to)&&to>=from&&to-from<=499)
+    for(var n=from;n<=to;n++){
+      if(off[n]) excludedNums.push(n); else included.push(n);
+    }
+  var namesText=typeof d.pasteNames==='string'?d.pasteNames:'';
+  if(!namesText.trim()&&d.names&&typeof d.names==='object'){
+    var lines=included.concat(extraNums).map(function(n){
+      return String(d.names[n]||'');
+    });
+    while(lines.length&&!lines[lines.length-1].trim()) lines.pop();
+    namesText=lines.join('\n');
+  }
+  addStudentsDraft.range={
+    from:String(d.from||''),to:String(d.to||''),
+    outsiders:extraNums.join('\n'),
+    excluded:excludedNums.join('\n'),
+    names:namesText};
+  return addStudentsDraft.range;
+}
+function rangeBoxRolls(text,label,errors){
+  var out=[], seen={};
+  String(text||'').split(/\r?\n/).forEach(function(raw,i){
+    var line=raw.trim();
+    if(!line) return; /* blank lines in roll boxes are ignored */
+    var parsed=parseRollInput(line);
+    if(parsed.error){
+      errors.push(label+' line '+(i+1)+': '+parsed.error);
+      return;
+    }
+    var key=rollKey(parsed.roll);
+    if(seen[key]){
+      errors.push(label+' line '+(i+1)+': '+parsed.roll+
+        ' is already written on line '+seen[key]+'.');
+      return;
+    }
+    seen[key]=i+1;
+    out.push({roll:parsed.roll,num:parseInt(rollNumberPart(parsed.roll),10),
+      line:i+1});
+  });
+  return out;
+}
+function rangePlan(){
+  var d=rangeDraft(), errors=[];
+  var fromText=String(d.from||'').trim(), toText=String(d.to||'').trim();
+  var from=null, to=null;
+  if(fromText||toText){
+    if(!fromText||!toText){
+      errors.push('Range: enter both From and To, or leave both blank.');
+    }else{
+      var pf=parseRollInput(fromText), pt=parseRollInput(toText);
+      if(pf.error) errors.push('Range From: '+pf.error);
+      if(pt.error) errors.push('Range To: '+pt.error);
+      if(!pf.error&&!pt.error){
+        from=parseInt(rollNumberPart(pf.roll),10);
+        to=parseInt(rollNumberPart(pt.roll),10);
+        if(from>to)
+          errors.push('Range: From must not be after To.');
+        else if(to-from>499)
+          errors.push('Range: that is more than 500 rolls — add at most 500 at a time.');
+      }
+    }
+  }
+  var outsiders=rangeBoxRolls(d.outsiders,'Extra rolls',errors);
+  var excluded=rangeBoxRolls(d.excluded,'Skip these rolls',errors);
+  var excludedKeys={};
+  excluded.forEach(function(e){
+    excludedKeys[rollKey(e.roll)]=e;
+    if(from===null||to===null||from>to)
+      errors.push('Skip these rolls line '+e.line+': '+e.roll+
+        ' cannot be skipped without a range.');
+    else if(e.num<from||e.num>to)
+      errors.push('Skip these rolls line '+e.line+': '+e.roll+
+        ' is outside the range — move it to Extra rolls.');
+  });
+  outsiders.forEach(function(o){
+    if(excludedKeys[rollKey(o.roll)])
+      errors.push('Extra rolls line '+o.line+': '+o.roll+
+        ' is also written in Skip these rolls.');
+    else if(from!==null&&to!==null&&from<=to&&
+            o.num>=from&&o.num<=to)
+      errors.push('Extra rolls line '+o.line+': '+o.roll+
+        ' is already inside the range — remove it from Extra rolls.');
+  });
+  var entries=[];
+  if(from!==null&&to!==null&&from<=to&&to-from<=499){
+    for(var n=from;n<=to;n++){
+      var roll=rollPrefix()+padRollNumber(String(n),rollDigits());
+      if(excludedKeys[rollKey(roll)]) continue;
+      entries.push({roll:roll,source:'range'});
+    }
+  }
+  outsiders.forEach(function(o){
+    entries.push({roll:o.roll,source:'outsider'});
+  });
+  /* Names: one per line in final-roll order. A blank line in the
+     middle keeps that roll blank; trailing blank lines are
+     ignored; fewer names leave the rest blank (no fake names);
+     extra name lines block Add so nothing shifts silently. */
+  var nameLines=String(d.names||'').split(/\r?\n/)
+    .map(function(x){ return x.trim(); });
+  while(nameLines.length&&!nameLines[nameLines.length-1])
+    nameLines.pop();
+  if(nameLines.length>entries.length&&entries.length)
+    errors.push('Names: '+nameLines.length+' name lines for '+
+      entries.length+' rolls — remove '+
+      plural(nameLines.length-entries.length,'extra line')+'.');
+  else if(nameLines.length&&!entries.length)
+    errors.push('Names: add a range or extra rolls first.');
+  var addable=0, existingCount=0, namedCount=0;
+  nameLines.forEach(function(line,i){
+    if(nameLengthError(line,NAME_LIMIT,'Name'))
+      errors.push('Names line '+(i+1)+': too long — up to '+
+        NAME_LIMIT+' characters.');
+  });
+  entries.forEach(function(e,i){
+    e.name=i<nameLines.length?cleanName(nameLines[i]):'';
+    if(e.name) namedCount++;
+    e.existing=duplicateRoll(e.roll,null);
+    if(e.existing) existingCount++; else addable++;
+  });
+  return {entries:entries,errors:errors,addable:addable,
+    existing:existingCount,excluded:excluded.length,
+    nameLines:nameLines.length,named:namedCount};
+}
+function rangeFieldsHTML(){
+  var d=rangeDraft(), digits=rollDigits();
+  /* Defect 118: examples obey Preferences roll format (numeric part only; prefix is added by the app). */
+  return '<div class="range-field range-pair">'+
+    '<div class="field"><label for="rangeFrom">From</label>'+
+    '<input type="text" id="rangeFrom" inputmode="numeric" '+
+    'autocomplete="off" value="'+esc(d.from)+'" placeholder="'+padRollNumber(1,digits)+'"></div>'+
+    '<div class="field"><label for="rangeTo">To</label>'+
+    '<input type="text" id="rangeTo" inputmode="numeric" '+
+    'autocomplete="off" value="'+esc(d.to)+'" placeholder="'+padRollNumber(60,digits)+'"></div>'+
+    '</div>'+
+    '<div class="range-field range-pair">'+
+    '<div class="field"><label for="rangeOutsiders">Extra rolls</label>'+
+    '<p class="field-helper" id="rangeOutsidersHelp">Outside range · one per line</p>'+
+    '<textarea id="rangeOutsiders" class="range-rolls-box" rows="2" '+
+    'aria-describedby="rangeOutsidersHelp" inputmode="numeric" '+
+    'autocomplete="off" spellcheck="false" placeholder="'+padRollNumber(61,digits)+'">'+
+    esc(d.outsiders)+'</textarea></div>'+
+    '<div class="field"><label for="rangeExcluded">Skip these rolls</label>'+
+    '<p class="field-helper" id="rangeExcludedHelp">Inside range · do not add</p>'+
+    '<textarea id="rangeExcluded" class="range-rolls-box" rows="2" '+
+    'aria-describedby="rangeExcludedHelp" inputmode="numeric" '+
+    'autocomplete="off" spellcheck="false" placeholder="'+padRollNumber(7,digits)+'">'+
+    esc(d.excluded)+'</textarea></div></div>'+
+    '<div class="range-field"><label for="rangeNames">Names</label>'+
+    '<p class="field-helper" id="rangeNamesHelp">One per line, final-roll order. Extra rolls last.</p>'+
+    '<textarea id="rangeNames" class="range-names-box" rows="5" '+
+    'aria-describedby="rangeNamesHelp" autocomplete="off" '+
+    'spellcheck="false" placeholder="First name\nSecond name">'+
+    esc(d.names)+'</textarea></div>'+
+    '<p class="form-footer" id="rangeLive" aria-live="polite"></p>'+
+    '<p class="form-footer" id="rangeError" role="alert" '+
+    'style="color:var(--absent);font-weight:600"></p>'+
+    '<div id="rangePreview" class="range-preview"></div>'+
+    '<div class="actions"><button class="btn" type="button" '+
+    'id="rangeCancel">Cancel</button>'+
+    '<button class="btn primary" type="button" id="rangeSave">'+
+    'Add students</button></div>';
+}
+function renderRangePreview(keepScroll){
+  var box=$('rangePreview'); if(!box) return;
+  var modal=$('modalBox'), y=keepScroll&&modal?modal.scrollTop:0;
+  var plan=rangePlan();
+  box.innerHTML=plan.entries.map(function(e){
+    return '<div class="range-row'+(e.existing?' is-existing':'')+'">'+
+      '<span class="range-roll">'+esc(e.roll)+'</span>'+
+      '<span class="range-name'+(e.name?'':' muted')+'">'+
+      esc(e.name||'Name later')+'</span>'+
+      (e.existing?'<span class="range-state">Already added</span>':'')+
+      '</div>';
+  }).join('');
+  var live=$('rangeLive');
+  if(live){
+    var parts=[];
+    if(plan.entries.length||plan.excluded){
+      parts.push(plan.addable+' will be added');
+      if(plan.excluded) parts.push(plan.excluded+' skipped');
+      if(plan.existing) parts.push(plan.existing+' already exists');
+      parts.push(plan.named+' names for '+plan.entries.length+' rolls');
+      if(plan.existing)
+        parts.push('already-added rolls keep their name line, so the list stays in order');
+    }
+    live.textContent=parts.join(' · ');
+  }
+  var err=$('rangeError');
+  if(err) err.innerHTML=plan.errors.map(esc).join('<br>');
+  var save=$('rangeSave');
+  if(save){
+    save.disabled=!plan.addable||!!plan.errors.length;
+    save.textContent=plan.addable
+      ? 'Add '+plan.addable+' students' : 'Add students';
+  }
+  if(modal&&keepScroll) modal.scrollTop=y;
+  return plan;
+}

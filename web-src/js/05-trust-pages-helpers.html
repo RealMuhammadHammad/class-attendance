@@ -1,0 +1,1453 @@
+function openTermsOfUse(opener,returnState){
+  returnState=returnState||{};
+  var version=window.APP_VERSION||'';
+  var effective=window.TERMS_EFFECTIVE_DATE||'';
+  function section(title,text){
+    return '<div class="trust-section"><h3>'+esc(title)+
+      '</h3><p>'+esc(text)+'</p></div>';
+  }
+  function link(id,title,value){
+    return '<button class="about-row" type="button" id="'+id+
+      '" aria-haspopup="dialog"><span class="ar-main">'+
+      '<span class="ar-title">'+esc(title)+'</span></span>'+
+      (value?'<span class="ar-value">'+esc(value)+'</span>':'')+
+      '<span class="ar-chev" aria-hidden="true">›</span></button>';
+  }
+  trustSheet('Terms of Use','termsClose',
+    '<p class="trust-sub">Version '+esc(version)+
+    (effective?' · Effective '+esc(effective):'')+'</p>'+
+    section('Using the app',
+      'Class Attendance is free, with no account. Core '+
+      'attendance works without internet; the app uses '+
+      'GitHub only to check for and download stable '+
+      'updates. By using it, you accept these terms.')+
+    section('Updates',
+      'Normal updates can be postponed with Later. A '+
+      'crucial safety update cannot be skipped or postponed: '+
+      'it reminds daily and its banner stays until it is '+
+      'installed. Marking, viewing, backup and export are '+
+      'never blocked by an update. Turning off normal alerts '+
+      'does not stop crucial background checks. Android asks '+
+      'you to confirm every install.')+
+    section('Your records',
+      'Use it only for lawful attendance records you are '+
+      'authorised to keep, and follow your institution’s '+
+      'rules. You are responsible for accuracy and for '+
+      'checking attendance, Excel, thresholds and calendar '+
+      'before relying on or sharing them. Keep backups, '+
+      'your device and your edit PIN protected.')+
+    section('Student data',
+      'How you handle student data, backups and Excel files '+
+      'is your responsibility, including privacy law and '+
+      'consent where they apply. Do not falsify records, '+
+      'and do not present the app or its output as '+
+      'officially endorsed by your university, department '+
+      'or the maker.')+
+    section('As-is',
+      'The app is provided as-is. Features may change, and '+
+      'there is no guarantee of eligibility, teacher '+
+      'acceptance, error-free operation, data recovery or '+
+      'a support timeline.')+
+    section('Code and official releases',
+      'GPL-3.0-only governs copying, modifying and '+
+      'distributing the code; these terms do not restrict your GPL '+
+      'rights. Separately, as project policy — '+
+      'not a GPL requirement — forks are asked to rename, '+
+      'use their own app ID and signing key, and not imply '+
+      'an official release. Only signed GitHub releases '+
+      'from the maker are official — modified APKs are not.')+
+    section('Changes to these terms',
+      'The maker may update these terms, with notice in '+
+      'the release and What’s new. Continuing to use an '+
+      'updated version means you accept the revised terms.')+
+    section('Liability and data loss',
+      'Liability is limited to the extent allowed by '+
+      'applicable law and the GPL no-warranty terms. '+
+      'Data-loss redress follows Responsibility: no money, '+
+      'academic outcome or recreated records are promised.')+
+    section('Contact',
+      'Bugs and security issues go through GitHub; general '+
+      'contact is LinkedIn. There is no support email. '+
+      'Never send student data, a .cabackup, real Excel '+
+      'records or your PIN/security answer.')+
+    '<div class="about-group trust-links" '+
+    'aria-label="Related pages">'+
+    link('termsPrivacyBtn','Privacy Policy','')+
+    link('termsLicenseBtn','License','GPL-3.0-only')+
+    link('termsResponsibilityBtn','Responsibility','')+
+    '</div>',
+    opener||$('aboutTermsBtn'));
+  [['termsPrivacyBtn','privacyClose',openPrivacyPolicy],
+   ['termsLicenseBtn','licenseClose',openLicense],
+   ['termsResponsibilityBtn','responsibilityClose',
+    openResponsibility]].forEach(function(pair){
+    var btn=$(pair[0]); if(!btn) return;
+    btn.addEventListener('click',function(){
+      var box=$('modalBox');
+      var scroll=box?box.scrollTop:0;
+      var termsOpener=opener||$('aboutTermsBtn');
+      pair[2](btn);
+      var back=function(){
+        openTermsOfUse(termsOpener,
+          {focusId:btn.id,scroll:scroll});
+      };
+      /* Cross-reference, not a dead end: Back, backdrop,
+         Escape and X all return to Terms, focus and scroll
+         restored to the row that was tapped. */
+      if(typeof setModalReturn==='function')
+        setModalReturn(back);
+      var close=$(pair[1]);
+      if(close) close.onclick=function(){
+        closeModal(); back();
+      };
+    });
+  });
+  if(returnState.focusId||returnState.scroll){
+    setTimeout(function(){
+      var box=$('modalBox');
+      if(box&&returnState.scroll)
+        box.scrollTop=returnState.scroll;
+      var target=returnState.focusId
+        ?$(returnState.focusId):null;
+      if(target){
+        if(typeof focusWithoutScroll==='function')
+          focusWithoutScroll(target);
+        else target.focus();
+      }
+      if(box&&returnState.scroll)
+        box.scrollTop=returnState.scroll;
+    },60);
+  }
+}
+function openLicense(opener){
+  trustSheet('License','licenseClose',
+    '<p class="trust-sub">GPL-3.0-only</p>'+
+    '<ul class="trust-list">'+
+    '<li>Class Attendance is free and open source under '+
+      'GPL-3.0-only. You may use, study, share and modify it.</li>'+
+    '<li>If you distribute a modified version, its '+
+      'corresponding source must be available under '+
+      'GPL-3.0-only.</li>'+
+    '<li>Project policy (not a GPL requirement): '+
+      'Forks must rename, use their own app ID and signing '+
+      'key, and not imply an official Muhammad Hammad '+
+      'release.</li>'+
+    '<li>The license covers the app code, not your student '+
+      'records, backups or Excel files.</li>'+
+    '<li>Official updates are trusted by signing key and '+
+      'GitHub release. Modified APKs are not official.</li>'+
+    '<li>No warranty.</li></ul>'+
+    '<div class="trust-actions">'+
+    '<a class="btn primary" target="_blank" '+
+    'rel="noopener noreferrer" '+
+    'href="https://github.com/RealMuhammadHammad/class-attendance/blob/main/LICENSE">'+
+    'View full license</a>'+
+    '<a class="btn" target="_blank" rel="noopener noreferrer" '+
+    'href="https://github.com/RealMuhammadHammad/class-attendance">'+
+    'Source repository</a></div>',
+    opener||$('aboutLicenseBtn'));
+}
+/* Support: selectors first, optional short text, then a
+   classified prefilled GitHub issue the user reviews and
+   submits there. Nothing is sent from the app. The issue
+   templates supply the bug/enhancement label; category and
+   severity labels are not attempted (public reporters may not
+   have label permission, and the labels may not exist) —
+   [Category][Severity] title + structured body is the
+   canonical classification for triage counts. */
+var SUPPORT_REPO=
+  'https://github.com/RealMuhammadHammad/class-attendance';
+var SUPPORT_BUG_CATEGORIES=['Marking','Lectures/Edit','Excel',
+  'Backup/Restore','Warnings/Stats','Subjects/Students',
+  'Display/Layout','Crash/Data loss','Other'];
+var SUPPORT_BUG_SCREENS=['Today','Students','Subjects',
+  'Lectures','More','Export','Backup/Restore','About','Other'];
+var SUPPORT_BUG_SEVERITIES=['Blocks marking',
+  'Wrong record/Excel','Annoying','Minor'];
+var SUPPORT_FEATURE_NEEDS=['Save time','Excel/report',
+  'Warnings/forecast','Backup/share','Lectures/schedule',
+  'Accessibility','Other'];
+var SUPPORT_FEATURE_WORKFLOWS=['Before lecture',
+  'During marking','After lecture','End of week',
+  'Semester setup','Backup/transfer','Other'];
+var SUPPORT_FEATURE_SCOPE={
+  'Save time':'Marking speed / Today flow',
+  'Excel/report':'Excel export',
+  'Warnings/forecast':'Stats / warnings',
+  'Backup/share':'Records safety / backup / restore',
+  'Lectures/schedule':'Other',
+  'Accessibility':'UI polish / accessibility',
+  'Other':'Other'};
+/* Privacy-minimised diagnostics for a public issue: counts,
+   app version and Android/WebView only. No names, rolls,
+   marks, recent errors or device model — ever. */
+function supportDiagnostics(){
+  var c=stateCounts(state);
+  var activeStudents=(state.students||[]).filter(function(s){
+    return s.status==='active'; }).length;
+  var activeSubjects=(state.subjects||[]).filter(function(s){
+    return !s.archived; }).length;
+  return {version:window.APP_VERSION||'unknown',
+    platform:diagnosticsPlatform(),
+    counts:plural(c.semesters,'semester')+', '+
+      plural(c.students,'student')+' total ('+
+      activeStudents+' active), '+
+      plural(c.subjects,'subject')+' total ('+
+      activeSubjects+' active), '+
+      plural(c.lectures,'lecture')+' total'};
+}
+/* Scrub known record values + contact/secret patterns from
+   support free text before it enters a title, copy text or
+   GitHub URL. Longest exact values first (names, rolls,
+   subjects, instructors), then email/phone/roll shapes and
+   PIN/security-answer lines. Scrubbing cannot catch everything
+   (a nickname, a screenshot) — copy still tells the user to
+   check before sharing. */
+function supportScrubText(text){
+  var out=String(text==null?'':text);
+  var terms=[];
+  function addTerm(v){
+    if(typeof v!=='string') return;
+    var t=v.trim();
+    if(t.length>=2&&terms.indexOf(t)<0) terms.push(t);
+  }
+  function addNameParts(v){
+    if(typeof v!=='string') return;
+    v.split(/[\s\-'’.,()]+/).forEach(function(part){
+      if(part.length>=3) addTerm(part);
+    });
+  }
+  (state.students||[]).forEach(function(st){
+    addTerm(st.name); addNameParts(st.name); addTerm(st.roll);
+    var digits=String(st.roll||'').match(/(\d{3,})$/);
+    if(digits) addTerm(digits[1]);
+    (st.history||[]).forEach(function(h){
+      addTerm(h.old); addTerm(h.new);
+      addNameParts(h.old); addNameParts(h.new);
+    });
+  });
+  (state.semesters||[]).forEach(function(sem){ addTerm(sem.name); });
+  (state.subjects||[]).forEach(function(sub){
+    addTerm(sub.name); addTerm(sub.instructor);
+    addNameParts(sub.instructor);
+  });
+  (state.lectures||[]).forEach(function(l){
+    addTerm(l.subjectName); addTerm(l.instructor);
+    addNameParts(l.instructor);
+  });
+  (state.teachers||[]).forEach(function(t){
+    var tn=t&&typeof t==='object'?t.name:t;
+    addTerm(tn); addNameParts(tn);
+  });
+  terms.sort(function(a,b){ return b.length-a.length; });
+  function escRe(t){
+    return t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  }
+  terms.forEach(function(term){
+    if(term.length>=4&&!/^\d+$/.test(term)){
+      out=out.replace(new RegExp(escRe(term),'gi'),'[redacted]');
+    }else{
+      /* Short values (AI, Ali) only as whole words, so ordinary
+         prose is not shredded. */
+      out=out.replace(new RegExp(
+        '(^|[^A-Za-z0-9])'+escRe(term)+'(?=$|[^A-Za-z0-9])','gi'),
+        '$1[redacted]');
+    }
+  });
+  out=out.replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g,'[redacted email]');
+  out=out.replace(/\b\d{4}-[A-Za-z]{1,8}-\d{2,8}\b/g,'[redacted roll]');
+  out=out.replace(/(\+?\d[\d\s-]{8,}\d)/g,'[redacted phone]');
+  out=out.split('\n').map(function(line){
+    return /(pin|password|security answer|answer)\s+(is|:|=)/i
+        .test(line)||/(pin|password)\s*[:=]/i.test(line)
+      ? '[redacted line]' : line;
+  }).join('\n');
+  out=out.replace(/\b(pin|password)\s+(?:is\s+)?\d{4,8}\b/gi,
+    '$1 [redacted]');
+  return out;
+}
+function supportSummary(text,fallback){
+  var first=String(text||'').split('\n')
+    .map(function(line){ return line.trim(); })
+    .filter(function(line){ return line; })[0]||'';
+  first=first.replace(/[\[\]]/g,'')
+    .replace(/\s+/g,' ').trim()||
+    String(fallback||'').replace(/[\[\]]/g,'')
+      .replace(/[\u0000-\u001F\u007F]+/g,' ')
+      .replace(/\s+/g,' ').trim();
+  if(first.length>72){
+    first=first.slice(0,72);
+    var cut=first.lastIndexOf(' ');
+    if(cut>40) first=first.slice(0,cut);
+    first=first.replace(/[\s,;:.-]+$/,'')+'…';
+  }
+  return first;
+}
+function supportIssueUrl(template,params){
+  return SUPPORT_REPO+'/issues/new?'+
+    [['template',template]].concat(params)
+    .map(function(pair){
+      return encodeURIComponent(pair[0])+'='+
+        encodeURIComponent(pair[1]);
+    }).join('&');
+}
+function buildBugReport(form){
+  /* Other labels are user text: brackets/control characters
+     are stripped so they can never spoof the
+     [Category][Severity] title; the label rides as its own
+     classification line. */
+  var otherLabel=supportScrubText(String(form.otherLabel||''))
+    .replace(/[\[\]]/g,'')
+    .replace(/[\u0000-\u001F\u007F]+/g,' ')
+    .replace(/\s+/g,' ').trim().slice(0,60);
+  var diag=supportDiagnostics();
+  var included=form.diagnostics!==false;
+  var summary=supportSummary(supportScrubText(form.what),
+    form.category==='Other'?otherLabel:
+    form.category==='Crash/Data loss'
+      ?'Crash or data-loss issue'
+      :form.category+' issue');
+  var title='['+form.category+']['+form.severity+'] '+summary;
+  var classification=[
+    'Category: '+form.category,
+    form.category==='Other'
+      ?'Other label: '+otherLabel:null,
+    'Screen: '+(form.screen||'Not specified'),
+    'Severity: '+form.severity,
+    'App version: '+(included?diag.version:'Not included'),
+    'Android/WebView: '+
+      (included?diag.platform:'Not included'),
+    'Diagnostics included: '+(included?'Yes':'No'),
+    'Counts: '+(included?diag.counts:'Not included')
+  ].filter(Boolean).join('\n');
+  var what=supportScrubText(form.what).trim()||
+    'Not described yet.';
+  var expected=supportScrubText(form.expected).trim()||
+    'Add a reason.';
+  var privacy='Privacy: screenshot only with student names '+
+    'and rolls redacted. Never attach a .cabackup, real '+
+    'Excel records or your PIN/security answer.';
+  return {title:title,
+    copyText:'Title: '+title+'\n'+classification+
+      '\n\nWhat happened:\n'+what+
+      '\n\nExpected:\n'+expected+'\n\n'+privacy,
+    url:supportIssueUrl('bug_report.yml',[
+      ['title',title],
+      ['category',form.category],
+      ['screen',form.screen||'Other'],
+      ['severity',form.severity],
+      ['app-version',included?diag.version:'Not included'],
+      ['android-version',
+        included?diag.platform:'Not included'],
+      ['steps',classification+'\n\nWhat happened:\n'+what],
+      ['expected',expected],
+      ['actual',what]])};
+}
+function buildFeatureReport(form){
+  var otherLabel=supportScrubText(String(form.otherLabel||''))
+    .replace(/[\[\]]/g,'')
+    .replace(/[\u0000-\u001F\u007F]+/g,' ')
+    .replace(/\s+/g,' ').trim().slice(0,60);
+  var diag=supportDiagnostics();
+  var summary=supportSummary(supportScrubText(form.problem),
+    form.need==='Other'?otherLabel:form.need);
+  var title='[Feature]['+form.need+'] '+summary;
+  var classification=[
+    'Category: '+form.need,
+    form.need==='Other'
+      ?'Other label: '+otherLabel:null,
+    'Workflow: '+(form.workflow||'Not specified'),
+    'App version: '+diag.version,
+    'Diagnostics included: App version only'
+  ].filter(Boolean).join('\n');
+  var problem=supportScrubText(form.problem).trim()||
+    'Not described yet.';
+  var workaround=supportScrubText(form.workaround).trim()||
+    'None yet.';
+  var privacy='Privacy: no student names, rolls or records. '+
+    'Never attach a .cabackup, real Excel records or your '+
+    'PIN/security answer.';
+  return {title:title,
+    copyText:'Title: '+title+'\n'+classification+
+      '\n\nProblem:\n'+problem+
+      '\n\nWorkaround:\n'+workaround+'\n\n'+privacy,
+    url:supportIssueUrl('feature_request.yml',[
+      ['title',title],
+      ['need',form.need],
+      ['workflow',form.workflow||'Other'],
+      ['problem',classification+'\n\nProblem:\n'+problem],
+      ['proposal','Simplest offline behaviour that solves '+
+        'this, without silently changing records or Excel. '+
+        '(Edit this on GitHub.)'],
+      ['alternatives',workaround],
+      ['scope',SUPPORT_FEATURE_SCOPE[form.need]||'Other']])};
+}
+function copyPreparedReport(text,kind,opener,form){
+  function fallback(){
+    openModal(sheetHeadX('Prepared report','supportPreparedClose')+
+      '<p class="muted small" style="margin-bottom:12px">'+
+      'Known names, rolls, subjects and teachers were '+
+      'scrubbed. Check before sharing — scrubbing cannot '+
+      'catch everything. Select all and copy.</p>'+
+      '<div class="field"><textarea id="supportPreparedText" '+
+      'readonly rows="12" aria-label="Prepared report text">'+
+      esc(text)+'</textarea></div>'+
+      '<div class="actions">'+
+      '<button class="btn primary" type="button" '+
+      'id="supportPreparedCopy">Copy</button></div>');
+    var area=$('supportPreparedText');
+    setTimeout(function(){
+      if(area){ area.focus(); area.select(); }
+    },60);
+    function back(){
+      openSupport(kind,opener,
+        {form:form,focusId:'supportCopyReport'});
+    }
+    $('supportPreparedClose').onclick=function(){
+      closeModal(); back();
+    };
+    $('supportPreparedCopy').onclick=function(){
+      area.focus(); area.select();
+      var ok=false;
+      try{ ok=document.execCommand('copy'); }catch(e){}
+      if(ok){ closeModal(); back();
+        toast('Prepared report copied'); }
+      else toast('Copy the text manually');
+    };
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){
+      toast('Prepared report copied');
+    },fallback);
+  }else fallback();
+}
+function supportChipGroup(id,label,options,selected,optional){
+  return '<div><p class="support-label" id="'+id+'Label">'+
+    esc(label)+(optional
+      ?' <span class="optional">Optional</span>':'')+
+    '</p><div class="support-chips" role="group" '+
+    'aria-labelledby="'+id+'Label">'+
+    options.map(function(option){
+      return '<button class="chip" type="button" '+
+        'data-support-group="'+id+'" data-support-value="'+
+        esc(option)+'" aria-pressed="'+
+        (selected===option)+'">'+esc(option)+'</button>';
+    }).join('')+'</div></div>';
+}
+function supportTextField(id,label,placeholder,value,maxlength){
+  return '<div class="field support-field">'+
+    '<label for="'+id+'">'+esc(label)+
+    ' <span class="optional">Optional</span></label>'+
+    '<textarea id="'+id+'" maxlength="'+maxlength+'" '+
+    'placeholder="'+esc(placeholder)+'">'+esc(value)+
+    '</textarea></div>';
+}
+var supportDrafts={bug:null,feature:null};
+function openSupport(kind,opener,returnState){
+  returnState=returnState||{};
+  if(kind==='security'){
+    /* Private advisory link only — no prefilled details. */
+    trustSheet('Security issue','supportClose',
+      '<p class="trust-sub">Version '+
+      esc(window.APP_VERSION||'')+' · Private advisory</p>'+
+      '<ul class="trust-list">'+
+      '<li>Security and data-loss reports go through the '+
+      'private advisory, not a public issue.</li>'+
+      '<li>Describe the impact and app version. Diagnostics '+
+      'only if needed.</li>'+
+      '<li>Never send student data, a .cabackup, real Excel '+
+      'records or your PIN/security answer — on GitHub or '+
+      'LinkedIn.</li>'+
+      '<li>Bugs and features use GitHub issues. General '+
+      'contact is LinkedIn (About › LinkedIn). No support '+
+      'email.</li></ul>'+
+      '<div class="trust-actions">'+
+      '<a class="btn primary" target="_blank" '+
+      'rel="noopener noreferrer" href="'+SUPPORT_REPO+
+      '/security/advisories/new">Open private advisory</a>'+
+      '</div>',
+      opener||$('aboutSecurityIssueBtn'),
+      {focus:'supportClose'});
+    return;
+  }
+  var isBug=kind==='bug';
+  if(!isBug&&kind!=='feature') return;
+  /* Dirty draft survives close/reopen (in memory only). */
+  var form=returnState.form||supportDrafts[kind]||(isBug
+    ?{category:'',screen:'',severity:'',otherLabel:'',
+      what:'',expected:'',diagnostics:true}
+    :{need:'',workflow:'',otherLabel:'',problem:'',
+      workaround:''});
+  supportDrafts[kind]=form;
+  var otherSelected=isBug
+    ?form.category==='Other':form.need==='Other';
+  var body='<p class="trust-sub">Version '+
+    esc(window.APP_VERSION||'')+' · GitHub</p>'+
+    '<div class="support-form">'+
+    (isBug
+      ?supportChipGroup('category','Category',
+          SUPPORT_BUG_CATEGORIES,form.category,false)+
+        '<div class="field support-field" '+
+        'id="supportOtherField"'+(otherSelected?'':' hidden')+
+        '><label for="supportOtherLabel">Other category</label>'+
+        '<input type="text" id="supportOtherLabel" '+
+        'maxlength="60" placeholder="Short label" value="'+
+        esc(form.otherLabel)+'"></div>'+
+        supportChipGroup('screen','Screen',
+          SUPPORT_BUG_SCREENS,form.screen,true)+
+        supportChipGroup('severity','Severity',
+          SUPPORT_BUG_SEVERITIES,form.severity,false)+
+        supportTextField('supportWhat','What happened',
+          'Short version. No student names or rolls.',
+          form.what,500)+
+        supportTextField('supportExpected','Expected',
+          'What should have happened?',form.expected,300)+
+        '<div class="support-diag">'+
+        '<button class="switch-row" type="button" '+
+        'id="supportDiagnosticsToggle" role="switch" '+
+        'aria-checked="'+(form.diagnostics!==false)+'">'+
+        '<span class="switch-text">'+
+        '<span class="switch-title">Include diagnostics</span>'+
+        '<span class="switch-sub">Counts, app version, '+
+        'Android/WebView. No student data.</span></span>'+
+        '<span class="switch-track" aria-hidden="true"></span>'+
+        '</button></div>'+
+        '<p class="support-note support-warning" '+
+        'id="supportCrashWarning"'+
+        (form.category==='Crash/Data loss'?'':' hidden')+
+        '>Records lost or exposed? Use About › Security '+
+        'issue instead — private advisory, no details in a '+
+        'public issue.</p>'
+      :supportChipGroup('need','Need',
+          SUPPORT_FEATURE_NEEDS,form.need,false)+
+        '<div class="field support-field" '+
+        'id="supportOtherField"'+(otherSelected?'':' hidden')+
+        '><label for="supportOtherLabel">Other need</label>'+
+        '<input type="text" id="supportOtherLabel" '+
+        'maxlength="60" placeholder="Short label" value="'+
+        esc(form.otherLabel)+'"></div>'+
+        supportChipGroup('workflow','Workflow',
+          SUPPORT_FEATURE_WORKFLOWS,form.workflow,true)+
+        supportTextField('supportProblem','Problem',
+          'What goes wrong or takes too long? '+
+          'No student names or rolls.',form.problem,500)+
+        supportTextField('supportWorkaround','Workaround',
+          'How do you handle it today?',form.workaround,300))+
+    '<p class="support-note">'+(isBug
+      ?'Screenshot only with student names and rolls '+
+        'redacted. '
+      :'No student names, rolls or records. ')+
+    'Never attach a .cabackup, real Excel records or your '+
+    'PIN/security answer.</p>'+
+    '<p class="support-error" id="supportError" '+
+    'role="alert" hidden></p>'+
+    '<div class="trust-actions" style="margin-top:0">'+
+    '<a class="btn primary" id="supportContinue" '+
+    'target="_blank" rel="noopener noreferrer" href="'+
+    SUPPORT_REPO+'/issues/new/choose">'+
+    'Continue on GitHub</a>'+
+    '<button class="btn" type="button" '+
+    'id="supportCopyReport">Copy prepared report</button>'+
+    '</div>'+
+    '<p class="support-note">Continue opens GitHub with '+
+    'this report in the link, so GitHub receives the '+
+    'prefilled text when the page loads — before you '+
+    'submit. Review it there, or Copy prepared report to '+
+    'avoid opening that link. General contact via '+
+    'LinkedIn (About › LinkedIn); no support email.</p>'+
+    '</div>';
+  trustSheet(isBug?'Report a bug':'Suggest a feature',
+    'supportClose',body,
+    opener||$(isBug?'aboutReportBugBtn'
+      :'aboutSuggestFeatureBtn'),
+    {focus:returnState.focusId||'supportClose'});
+  function report(){
+    return isBug?buildBugReport(form)
+      :buildFeatureReport(form);
+  }
+  function validation(){
+    if(isBug&&!form.category)
+      return {message:'Choose a category.',
+        focus:'[data-support-group="category"]'};
+    if(!isBug&&!form.need)
+      return {message:'Choose a need.',
+        focus:'[data-support-group="need"]'};
+    if((isBug?form.category:form.need)==='Other'&&
+       !form.otherLabel.trim())
+      return {message:'Add a short label for Other.',
+        focus:'#supportOtherLabel'};
+    if(isBug&&!form.severity)
+      return {message:'Choose a severity.',
+        focus:'[data-support-group="severity"]'};
+    return null;
+  }
+  function valid(showError){
+    var problem=validation();
+    var error=$('supportError');
+    if(error){
+      error.hidden=!problem||!showError;
+      error.textContent=problem?problem.message:'';
+    }
+    if(problem&&showError){
+      var target=$('modalBox').querySelector(problem.focus);
+      if(target){
+        if(typeof focusWithoutScroll==='function')
+          focusWithoutScroll(target);
+        else target.focus();
+      }
+    }
+    return !problem;
+  }
+  function refresh(){
+    var other=$('supportOtherField');
+    if(other) other.hidden=
+      (isBug?form.category:form.need)!=='Other';
+    var warning=$('supportCrashWarning');
+    if(warning) warning.hidden=
+      form.category!=='Crash/Data loss';
+    var link=$('supportContinue');
+    if(link){
+      var url=valid(false)?report().url
+        :SUPPORT_REPO+'/issues/new/choose';
+      /* Overlong prefill URLs break on GitHub: fall back to
+         copying the prepared report instead of a dead link. */
+      link.dataset.tooLong=url.length>7500?'1':'';
+      link.href=url.length>7500
+        ?SUPPORT_REPO+'/issues/new/choose':url;
+    }
+  }
+  $('modalBox').querySelectorAll('[data-support-group]')
+    .forEach(function(chip){
+      chip.addEventListener('click',function(){
+        var group=chip.dataset.supportGroup;
+        var value=chip.dataset.supportValue;
+        /* Optional selectors toggle off; required ones stick. */
+        if((group==='screen'||group==='workflow')&&
+           form[group]===value) value='';
+        form[group]=value;
+        $('modalBox').querySelectorAll(
+          '[data-support-group="'+group+'"]')
+          .forEach(function(otherChip){
+            otherChip.setAttribute('aria-pressed',
+              String(otherChip.dataset.supportValue===value));
+          });
+        refresh();
+      });
+    });
+  [['supportOtherLabel','otherLabel'],
+   ['supportWhat','what'],['supportExpected','expected'],
+   ['supportProblem','problem'],
+   ['supportWorkaround','workaround']].forEach(function(pair){
+    var field=$(pair[0]); if(!field) return;
+    field.addEventListener('input',function(){
+      form[pair[1]]=field.value;
+      refresh();
+    });
+  });
+  var toggle=$('supportDiagnosticsToggle');
+  if(toggle) toggle.addEventListener('click',function(){
+    form.diagnostics=form.diagnostics===false;
+    toggle.setAttribute('aria-checked',
+      String(form.diagnostics));
+    refresh();
+  });
+  $('supportContinue').addEventListener('click',
+    function(event){
+      if(!valid(true)){ event.preventDefault(); return; }
+      refresh();
+      if(this.dataset.tooLong==='1'){
+        event.preventDefault();
+        toast('Report too long for a GitHub link — copy it instead');
+        copyPreparedReport(report().copyText,kind,opener,form);
+      }
+    });
+  $('supportCopyReport').addEventListener('click',
+    function(){
+      if(!valid(true)) return;
+      copyPreparedReport(report().copyText,kind,opener,form);
+    });
+  refresh();
+  if(returnState.scroll){
+    setTimeout(function(){
+      var box=$('modalBox');
+      if(box) box.scrollTop=returnState.scroll;
+    },60);
+  }
+}
+function openResponsibility(opener){
+  function section(title,text){
+    return '<div class="trust-section"><h3>'+esc(title)+
+      '</h3><p>'+esc(text)+'</p></div>';
+  }
+  trustSheet('Responsibility','responsibilityClose',
+    '<p class="trust-sub">Made by Muhammad Hammad · '+
+    'Public beta, as-is under GPL-3.0-only, no warranty</p>'+
+    section('Not an official app',
+      'This is not a university or department app. It does '+
+      'not decide eligibility or teacher acceptance; '+
+      'attendance decisions and disputes remain with you '+
+      'and your institution.')+
+    section('Your records, your check',
+      'Verify attendance, Excel, thresholds, calendar and '+
+      'backups before relying on or sharing them. Keep your '+
+      '.cabackup private and off-phone, and protect your '+
+      'device and edit PIN. Records are not tamper-proof '+
+      'or encrypted.')+
+    section('If the app loses data',
+      'App-caused data loss is the maker’s bug to own: '+
+      'investigate seriously, warn or stop the affected '+
+      'release if needed, help recovery from an existing '+
+      '.cabackup, snapshot or mirror where possible, fix '+
+      'the root cause, add a regression test, and disclose '+
+      'it honestly in What’s new and release notes. A '+
+      'verified app bug is never blamed on you.')+
+    section('What cannot be recovered',
+      'Records never backed up, a lost, stolen or reset '+
+      'phone without an off-phone .cabackup, data or '+
+      'backups you deleted, a backup sent to the wrong '+
+      'recipient, and a forgotten PIN plus security answer '+
+      'cannot be recreated. Routine off-phone backup, '+
+      'verification and device protection are yours. No '+
+      'academic or financial outcome is guaranteed, and '+
+      'liability stays within GPL no-warranty and '+
+      'applicable law.')+
+    section('Redress for verified app-caused loss',
+      'No monetary compensation, eligibility, teacher '+
+      'decision or record recreation is promised for this '+
+      'free GPL app. What the maker will provide: '+
+      'prompt acknowledgement and apology, recovery help '+
+      'from .cabackup, snapshots, mirror, Excel, screenshots '+
+      'or timetable reconstruction guidance, a priority '+
+      'fix, warning or withdrawal of the affected release '+
+      'if needed, and a public incident note with root '+
+      'cause and regression test in What’s new and on '+
+      'GitHub. Support is direct via GitHub or security '+
+      'advisory, without student data. If a paid version '+
+      'ever exists, its compensation and refund policy '+
+      'must be defined before charging.')+
+    section('Maker responsibility',
+      'Security and data-loss bugs are treated seriously, '+
+      'release notes stay honest, and official releases are '+
+      'signed. Report incidents, bugs or security issues '+
+      'on GitHub with diagnostics only — never student '+
+      'data. Fixes are best-effort, with no guaranteed '+
+      'timeline or support.'),
+    opener||$('aboutResponsibilityBtn'));
+}
+(function wireAboutTrust(){
+  var pairs=[['aboutWhatsNewBtn',openWhatsNew],
+    ['aboutPrivacyBtn',openPrivacyPolicy],
+    ['aboutTermsBtn',openTermsOfUse],
+    ['aboutLicenseBtn',openLicense],
+    ['aboutResponsibilityBtn',openResponsibility]];
+  [['aboutReportBugBtn','bug'],['aboutSuggestFeatureBtn','feature'],
+   ['aboutSecurityIssueBtn','security']].forEach(function(pair){
+    var btn=$(pair[0]);
+    if(btn) btn.addEventListener('click',function(){
+      openSupport(pair[1],btn);
+    });
+  });
+  pairs.forEach(function(pair){
+    var btn=$(pair[0]);
+    if(btn) btn.addEventListener('click',function(){
+      pair[1](btn);
+    });
+  });
+  var diag=$('aboutDiagnosticsBtn');
+  if(diag&&!diag._wired){
+    diag._wired=true;
+    diag.addEventListener('click',function(){
+      copyDiagnostics();
+    });
+  }
+})();
+var STORAGE_QUOTA_CHARS=5000000; /* typical browser/WebView quota */
+function storageBytes(){
+  var bytes=0;
+  try{
+    bytes+=(localStorage.getItem(STORAGE_KEY)||'').length;
+    bytes+=(localStorage.getItem(SNAPSHOT_KEY)||'').length;
+    bytes+=(localStorage.getItem(LEGACY_KEY)||'').length;
+    bytes+=(localStorage.getItem(CHECKSUM_KEY)||'').length;
+  }catch(e){}
+  return bytes;
+}
+function legacyCopyExists(){
+  try{ return !!localStorage.getItem(LEGACY_KEY); }catch(e){ return false; }
+}
+function fmtBytes(bytes){
+  if(bytes<1024) return bytes+' bytes';
+  if(bytes<1024*1024) return (bytes/1024).toFixed(1)+' KB';
+  return (bytes/(1024*1024)).toFixed(2)+' MB';
+}
+/* Change log view: newest first. Storage keeps the newest 1000
+   entries; the list shows 100 at a time so a long log stays light. */
+var changeLogShown=100;
+var CHANGE_LOG_VIA=Object.assign(Object.create(null),
+  {edit:'Edited', 'mark-all':'Mark all present',undo:'Undo',
+  delete:'Deleted',cancel:'Cancelled',convert:'Converted back',
+  'day-off':'Whole day off',details:'Lecture details',restore:'Restore',
+  'medical-leave':'Medical leave',recovery:'Recovery question',
+  bulk:'Bulk students',status:'Student status',
+  reactivate:'Reactivated','add-student':'Student added',
+  'edit-student':'Student edited'});
+function changeLogHTML(){
+  var log=changeLogList().slice().reverse();
+  var html='';
+  if(!log.length){
+    return html+'<p class="muted small" style="margin-top:8px">No changes logged.</p>';
+  }
+  var shown=log.slice(0,changeLogShown);
+  html+='<ul class="change-log">'+shown.map(function(e){
+    var lecture=(e.subject?e.subject:'Records')+
+      (e.date?' · '+fmtDate(e.date)+(e.time?' · '+fmtTime(e.time):''):'');
+    var main,change='';
+    if(e.kind==='mark'){
+      main=e.name||'Student';
+      change=' <span class="cl-change">'+esc(e.from||'—')+' to '+
+        '<span class="'+(e.to==='A'?'to-a':'to-p')+'">'+esc(e.to||'—')+'</span></span>';
+    }else{
+      main=e.detail||lecture;
+    }
+    var via=CHANGE_LOG_VIA[e.via]||'Edited';
+    var meta=[fmtDateTime(e.at)];
+    if(main!==lecture&&main.indexOf(lecture)<0) meta.push(lecture);
+    if(e.kind==='mark'&&e.roll) meta.push(e.roll);
+    if(main.toLowerCase().indexOf(via.toLowerCase())<0) meta.push(via);
+    return '<li><div class="cl-main">'+esc(main)+change+'</div>'+
+      '<div class="cl-meta">'+esc(meta.join(' \u00b7 '))+'</div></li>';
+  }).join('')+'</ul>';
+  if(log.length>shown.length)
+    html+='<p class="muted small">Showing the latest '+shown.length+' of '+
+      log.length+' entries.</p>'+
+      '<button class="btn small-btn soft" type="button" id="changeLogMoreBtn" style="margin-top:8px">Show more</button>';
+  else if(log.length>1)
+    html+='<p class="muted small">'+log.length+' entries.</p>';
+  return html;
+}
+/* Plain-language answer to "where is my data, is it really stored?" */
+function renderDataStatus(){
+  var body=$('dataStatusBody'); if(!body) return;
+  if(openPopupName!=='data'&&body.innerHTML) return;
+  var c=stateCounts(state), snaps=readSnapshots(), bytes=storageBytes();
+  var pct=isFinite(bytes)?Math.min(100,Math.max(0,Math.round(bytes/STORAGE_QUOTA_CHARS*100))):0;
+  var problem=integrityProblem||loadProblem||storageBroken;
+  var checkSvg=problem
+    ? '<span class="dr-bad"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4"/><path d="M12 17.5h.01"/></svg></span>'
+    : '<span class="dr-ok"><svg class="ic-svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg></span>';
+  var html='<p class="sheet-section data-section">Status</p>'+
+    '<div class="data-rows">'+
+    '<div class="data-row">'+checkSvg+'<span class="dr-label">'+
+      (storageBroken?'Save failed':problem?'Data check problem':'Data check OK')+'</span>'+
+      '<span class="dr-value">'+(state.settings.lastSavedAt?esc(new Date(state.settings.lastSavedAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})):'\u2014')+'</span></div>'+
+    '<div class="data-row"><span class="dr-ic">'+icon('users')+'</span><span class="dr-main"><span class="dr-label">Records</span>'+
+      '<span class="dr-sub">'+plural(c.students,'student')+' \u00b7 '+plural(c.subjects,'subject')+' \u00b7 '+plural(c.lectures,'lecture')+'</span></span></div>'+
+    '<div class="data-row"><span class="dr-ic">'+icon('save')+'</span><span class="dr-main"><span class="dr-label">Last backup</span>'+
+      '<span class="dr-sub">Save weekly, off-phone</span></span>'+
+      '<span class="dr-value">'+(state.settings.lastBackupAt?esc(new Date(state.settings.lastBackupAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})):'None yet')+'</span></div>'+
+    '<div class="data-row"><span class="dr-ic">'+icon('database')+'</span><span class="dr-label">Storage</span>'+
+      '<span class="dr-value">'+fmtBytes(bytes)+(bytes>STORAGE_QUOTA_CHARS*0.8?' \u00b7 nearly full':'')+'</span></div>'+
+    '</div>'+
+    '<p class="sheet-section data-section">Tools</p>'+
+    '<div class="data-rows">'+
+    '<button class="data-row" type="button" id="copyDiagnosticsRow" aria-label="Copy diagnostics"><span class="dr-ic">'+icon('copy')+'</span><span class="dr-main"><span class="dr-label">Copy diagnostics</span>'+
+      '<span class="dr-sub">Version, counts, errors \u00b7 No student data</span></span>'+
+      '<span class="dr-value" id="copyDiagnosticsValue"></span></button>'+
+    '<button class="data-row" type="button" id="changeLogRow" aria-label="Change log"><span class="dr-ic">'+icon('list')+'</span><span class="dr-main"><span class="dr-label">Change log</span>'+
+      '<span class="dr-sub">Edits to finished lectures</span></span>'+
+      '<span class="dr-value">'+changeLogList().length+'</span><span class="dr-chev" aria-hidden="true">\u203a</span></button>'+
+    '<button class="data-row" type="button" id="snapshotsRow" aria-label="Safety snapshots"><span class="dr-ic">'+icon('layers')+'</span><span class="dr-main"><span class="dr-label">Safety snapshots</span>'+
+      '<span class="dr-sub">Automatic copies on this phone</span></span>'+
+      '<span class="dr-value">'+snaps.length+'</span><span class="dr-chev" aria-hidden="true">\u203a</span></button>'+
+    (legacyCopyExists()
+      ? '<div class="data-row"><span class="dr-main"><span class="dr-label">Pre-update copy</span>'+
+        '<span class="dr-sub">Download as backup, or remove to free storage</span></span>'+
+        '<button class="btn small-btn soft" type="button" id="downloadLegacyBtn">Download</button>'+
+        '<button class="btn small-btn danger" type="button" id="removeLegacyBtn">Remove</button></div>'
+      : '')+
+    '</div>';
+  if(snapshotWriteError)
+    html+='<div class="notice warn" style="margin-top:12px"><strong>Snapshots could not be stored.</strong></div>';
+  body.innerHTML=html;
+  renderDangerZone();
+  var diagRow=$('copyDiagnosticsRow');
+  if(diagRow) diagRow.onclick=function(){
+    copyDiagnostics(function(){
+      var v=$('copyDiagnosticsValue');
+      if(v){ v.textContent='Copied \u2713';
+        setTimeout(function(){ if(v.isConnected) v.textContent=''; },2600); }
+    });
+  };
+  var aboutDiag=$('aboutDiagnosticsBtn');
+  if(aboutDiag&&!aboutDiag._wired){
+    aboutDiag._wired=true;
+    aboutDiag.onclick=function(){ copyDiagnostics(); };
+  }
+  var logRow=$('changeLogRow');
+  if(logRow) logRow.onclick=function(){
+    changeLogShown=100;
+    openModal(sheetHeadX('Change log','changeLogClose')+
+      '<div id="changeLogBody">'+changeLogHTML()+'</div>');
+    $('changeLogClose').onclick=closeModal;
+    var more=$('changeLogMoreBtn');
+    if(more) more.onclick=function(){
+      changeLogShown+=100;
+      $('changeLogBody').innerHTML=changeLogHTML();
+      var m2=$('changeLogMoreBtn');
+      if(m2) m2.onclick=more.onclick;
+    };
+  };
+  var snapRow=$('snapshotsRow');
+  if(snapRow) snapRow.onclick=function(){
+    var list=readSnapshots();
+    openModal(sheetHeadX('Safety snapshots','snapshotsClose')+
+      (list.length
+        ? '<div class="data-rows snapshot-list">'+list.map(function(sn){
+            var sc=snapshotCounts(sn);
+            return '<div class="data-row"><span class="dr-main">'+
+              '<span class="dr-label">'+esc(fmtDateTime(sn.savedAt))+
+              (sn.sealed?' \u00b7 Final':'')+'</span>'+
+              '<span class="dr-sub">'+(sc?plural(sc.lectures,'lecture')+
+                ' \u00b7 '+plural(sc.students,'student'):'Saved copy')+
+              '</span></span>'+
+              '<button class="btn small-btn soft" type="button" '+
+              'data-restore-snapshot="'+esc(sn.id)+'">Restore</button></div>';
+          }).join('')+'</div>'+
+          '<p class="sheet-footer">Restoring replaces current records. '+
+          'You will be asked first.</p>'
+        : '<p class="sheet-footer">None yet. Automatic copies appear here.</p>'));
+    $('snapshotsClose').onclick=closeModal;
+    $('modalBox').querySelectorAll('[data-restore-snapshot]').forEach(function(b){
+      b.addEventListener('click',function(){
+        confirmRestoreSnapshot(b.dataset.restoreSnapshot); });
+    });
+  };
+  var removeLegacyBtn=$('removeLegacyBtn');
+  if(removeLegacyBtn) removeLegacyBtn.onclick=function(){
+    confirmModal({title:'Remove the pre-update copy?',ok:'Remove copy',danger:true,
+      body:'Current records unchanged.',
+      onOk:function(){
+        if(recoveryLocked('deleted')) return;
+        try{ localStorage.removeItem(LEGACY_KEY); }catch(e){}
+        renderDataStatus();
+        toast('Pre-update copy removed');
+      }});
+  };
+  var legacyBtn=$('downloadLegacyBtn');
+  if(legacyBtn) legacyBtn.onclick=function(){
+    try{
+      sanitizeStoredLegacyCopy();
+      var raw=localStorage.getItem(LEGACY_KEY);
+      if(!raw){ toast('Copy no longer available'); return; }
+      var data=stripPinSecrets(JSON.parse(raw));
+      var backup={app:'cr-attendance',version:2,schemaVersion:2,
+        exportedAt:new Date().toISOString(),
+        counts:stateCounts(migrateState(
+          JSON.parse(JSON.stringify(data)))),
+        checksum:simpleHash(JSON.stringify(data)),data:data};
+      /* Same .cabackup wrapper as every new backup file; the
+         payload stays the v2 shape so it restores exactly.
+         Destination is explicit (chosen folder, or the Save
+         backup choice sheet) — never a silent Downloads write. */
+      var wrapped=wrapBackupObject(backup);
+      saveBackup({text:JSON.stringify(wrapped,null,2),
+        filename:'Class-Attendance-PreUpdate-Backup-'+
+          todayISO()+'.cabackup',
+        checksum:backup.checksum,counts:backup.counts});
+    }catch(e){ toast('Could not read copy','error'); }
+  };
+}
+/* ---------- Clear all data (Data status, destructive group) ----------
+   The clean-slate exit: counts + backup-first sheet, edit PIN when
+   one is set (Forgot PIN recovery available), then type CLEAR ALL
+   exactly. The wipe removes every semester/student/subject/lecture/
+   mark/medical period, teachers, change log, undo journal, browser
+   + native snapshots (incl. sealed), the native mirror, the
+   pre-update copy, UI state/drafts, preferences, haptics, the edit
+   PIN + recovery question/lockout, and the backup-folder grant
+   (native clearAllData). No safety snapshot, no undo — clean means
+   clean; the backup saved first is the rescue. Backup files already
+   saved outside the app (Downloads, chosen folder, Drive, WhatsApp)
+   are NOT deleted and must be removed by hand. Lands on the
+   first-run empty app (default Semester 1), no splash. */
+function renderDangerZone(){
+  var zone=$('dangerZone'); if(!zone) return;
+  zone.innerHTML='<div class="dz-group">'+
+    '<button class="dz-row" type="button" id="clearAllDataBtn">'+
+    icon('trash',20)+'<span>Clear all data</span></button></div>';
+  $('clearAllDataBtn').onclick=clearAllDataModal;
+}
+function clearAllCountsHTML(){
+  var c=stateCounts(state), snaps=readSnapshots().length;
+  return '<div class="bulk-counts">'+
+    '<div class="bc-row"><span>Semesters</span><strong>'+c.semesters+'</strong></div>'+
+    '<div class="bc-row"><span>Students</span><strong>'+c.students+'</strong></div>'+
+    '<div class="bc-row"><span>Subjects</span><strong>'+c.subjects+'</strong></div>'+
+    '<div class="bc-row"><span>Lectures</span><strong>'+c.lectures+'</strong></div>'+
+    '<div class="bc-row"><span>Safety snapshots</span><strong>'+snaps+'</strong></div>'+
+    '</div>';
+}
+function clearAllDataModal(){
+  if(recoveryLocked('deleted')) return;
+  openModal('<h2 id="modalTitle">Clear all data?</h2>'+
+    '<p class="muted">Everything on this phone. <strong>Cannot be undone.</strong></p>'+
+    clearAllCountsHTML()+
+    '<p class="muted small" style="margin-top:10px">Backups outside the app are not deleted.</p>'+
+    '<button class="btn soft block clear-backup-btn" type="button" id="clearAllBackup">Save backup first</button>'+
+    '<div class="actions">'+
+    '<button class="btn" type="button" id="clearAllCancel">Cancel</button>'+
+    '<button class="btn danger-soft" type="button" id="clearAllContinue">Continue</button></div>');
+  markConfirmSheet();
+  $('clearAllCancel').onclick=closeModal;
+  /* Backup first returns to this sheet: the modal stays open under
+     the share/download, exactly like the semester-delete sheet. */
+  $('clearAllBackup').onclick=function(){
+    var before=state.settings.lastBackupAt||0;
+    $('downloadBackupBtn').click();
+    var tries=0;
+    var timer=setInterval(function(){
+      tries++;
+      var btn=$('clearAllBackup');
+      if(!btn||tries>70){ clearInterval(timer); return; }
+      if((state.settings.lastBackupAt||0)>before){
+        btn.textContent='Backup saved \u2713';
+        clearInterval(timer);
+      }
+    },500);
+  };
+  $('clearAllContinue').onclick=function(){
+    if(state.settings.pinHash) clearAllPinModal();
+    else clearAllTypeModal();
+  };
+}
+function clearAllPinModal(){
+  openModal('<h2 id="modalTitle">Edit PIN to clear all data</h2>'+
+    '<p class="muted" style="margin-bottom:14px">Nothing deleted yet.</p>'+
+    '<div class="field"><label for="clearAllPin">Edit PIN</label>'+
+    '<input type="password" id="clearAllPin" inputmode="numeric" maxlength="6" autocomplete="off"></div>'+
+    '<p class="small" id="clearAllPinError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div style="margin:-4px 0 6px"><button class="link-btn" type="button" id="clearAllForgot">Forgot PIN?</button></div>'+
+    '<div class="actions"><button class="btn" type="button" id="clearAllPinCancel">Cancel</button>'+
+    '<button class="btn danger-soft" type="button" id="clearAllPinOk">Continue</button></div>');
+  markConfirmSheet();
+  $('clearAllPinCancel').onclick=closeModal;
+  $('clearAllForgot').onclick=function(){
+    forgotPinModal(function(){ clearAllTypeModal(); });
+  };
+  var tryPin=function(){
+    if(lockWaitSeconds()>0){
+      startThrottleCountdown('clearAllPinError',['clearAllPinOk']);
+      return;
+    }
+    verifyPinValue($('clearAllPin').value).then(function(ok){
+      if(ok){
+        clearLockFailures();
+        clearAllTypeModal();
+      }else{
+        haptic('error');
+        recordLockFailure();
+        var input=$('clearAllPin'); if(input) input.value='';
+        if(lockWaitSeconds()>0)
+          startThrottleCountdown('clearAllPinError',['clearAllPinOk']);
+        else $('clearAllPinError').textContent=
+          'Incorrect PIN.';
+        if(input) input.focus();
+      }
+    });
+  };
+  $('clearAllPinOk').onclick=tryPin;
+  $('clearAllPin').addEventListener('keydown',function(e){
+    if(e.key==='Enter') tryPin();
+  });
+  startThrottleCountdown('clearAllPinError',['clearAllPinOk']);
+  setTimeout(function(){ var i=$('clearAllPin'); if(i) i.focus(); },60);
+}
+function clearAllTypeModal(){
+  openModal('<h2 id="modalTitle">Clear all data</h2>'+
+    '<p class="muted">Cannot be undone. No snapshot kept.</p>'+
+    clearAllCountsHTML()+
+    '<div class="field"><label for="clearAllConfirm">Type CLEAR ALL to confirm</label>'+
+    '<input type="text" id="clearAllConfirm" placeholder="CLEAR ALL" autocomplete="off" autocapitalize="characters"></div>'+
+    '<p class="small" id="clearAllError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div class="actions"><button class="btn" type="button" id="clearAllTypeCancel">Cancel</button>'+
+    '<button class="btn danger" type="button" id="clearAllGo" disabled>Clear all data</button></div>');
+  markConfirmSheet();
+  $('clearAllTypeCancel').onclick=closeModal;
+  $('clearAllConfirm').addEventListener('input',function(){
+    $('clearAllGo').disabled=this.value!=='CLEAR ALL';
+    $('clearAllError').textContent='';
+  });
+  $('clearAllGo').onclick=function(){
+    if($('clearAllConfirm').value!=='CLEAR ALL'){
+      $('clearAllError').textContent=
+        'Type CLEAR ALL exactly.';
+      return;
+    }
+    doClearAllData();
+  };
+  setTimeout(function(){ var i=$('clearAllConfirm'); if(i) i.focus(); },60);
+}
+function doClearAllData(){
+  if(loadProblem||integrityProblem){
+    toast('Recovery needed — see warning at top','error');
+    return;
+  }
+  /* A pending mirror flush of the old records must never land after
+     the wipe and resurrect them. */
+  if(mirrorTimer){ clearTimeout(mirrorTimer); mirrorTimer=null; }
+  mirrorPendingJson=null; mirrorLastJson=null;
+  if(pendingBackup&&pendingBackup.timer) clearTimeout(pendingBackup.timer);
+  pendingBackup=null;
+  /* Fresh first-run state, saved and verified first: if this write
+     fails, the old records and snapshots are still exactly where
+     they were and the user can retry. */
+  var oldStateJson=snapshotStateJson();
+  state=migrateState(defaultState());
+  currentLectureId=null; initialLectureId=null; draftLecture=null; editUnlockUntil=0;
+  loadProblem=null; integrityProblem=null;
+  snapshotAttemptKey=null;
+  saveGuardBypass=true;
+  var saved=saveCommitted(false);
+  saveGuardBypass=false;
+  if(!saved){
+    if(oldStateJson) rollbackStateJson(oldStateJson);
+    closeModal(); renderAll();
+    toast('Not cleared — save backup, try again','error');
+    return;
+  }
+  /* Overwrite the native mirror with the fresh state immediately,
+     so even a bridge without clearAllData cannot resurrect records. */
+  mirrorNow(JSON.stringify(state));
+  /* Browser-side copies: snapshots, pre-update copy, UI state,
+     diagnostics errors. The preview-seed flag is set (not removed)
+     so the dummy preview class can never re-seed after a clear. */
+  try{ localStorage.removeItem(SNAPSHOT_KEY); }catch(e){}
+  try{ localStorage.removeItem(LEGACY_KEY); }catch(e){}
+  try{ localStorage.removeItem('cr-attendance-ui-v1'); }catch(e){}
+  try{ localStorage.removeItem('cr-attendance-errors-v1'); }catch(e){}
+  try{ localStorage.setItem('cr-attendance-preview-seed-v1','cleared'); }catch(e){}
+  try{ sessionStorage.removeItem('cr-attendance-restore-sim'); }catch(e){}
+  snapshotWriteError=false;
+  /* Native copies: snapshot files + sealed copies, mirror file,
+     backup-folder grant. Older bridges fall back to deleting each
+     snapshot and clearing the folder grant one by one. */
+  var nativeOk=true;
+  if(bridgeFn('clearAllData')){
+    try{
+      var r=callBridge('clearAllData');
+      if(r===false||r==='false') nativeOk=false;
+    }catch(e){ nativeOk=false; }
+  }else if(window.AndroidBridge){
+    try{
+      readNativeSnapshots().forEach(function(sn){
+        if(bridgeFn('deleteSnapshot'))
+          callBridge('deleteSnapshot',sn.nativeKey);
+        var sealed=/^semester-(.+)-final$/.exec(sn.nativeKey||'');
+        if(sealed&&bridgeFn('deleteSealedSnapshot'))
+          callBridge('deleteSealedSnapshot',sealed[1]);
+        if(/^sealed-[0-9a-f]{16}$/.test(sn.nativeKey||'')&&
+           bridgeFn('deleteSealedSnapshot'))
+          callBridge('deleteSealedSnapshot',sn.nativeKey);
+      });
+      if(bridgeFn('clearBackupFolder')) callBridge('clearBackupFolder');
+    }catch(e){ nativeOk=false; }
+  }
+  if(mirrorTimer){ clearTimeout(mirrorTimer); mirrorTimer=null; }
+  mirrorPendingJson=null; mirrorLastJson=null;
+  var snapsLeft=readSnapshots().length;
+  resetAfterClearAll();
+  if(nativeOk&&!snapsLeft){
+    toast('Data cleared');
+  }else{
+    toast('Cleared · '+plural(snapsLeft,'snapshot')+' left — clear again in Data status','error');
+  }
+}
+/* Clean context (UX state contract): fresh restore, new
+   semester and clear-all start with no stale selection, batch
+   ticks, stats target, search, filter, export choice, draft or
+   scroll from the records they replaced. A semester switch is
+   the partial form: entity-bound state clears, the CR's own
+   search/filter/sort choices stay. */
+function resetTransientContext(opts){
+  opts=opts||{};
+  if(typeof exitStudentSelect==='function') exitStudentSelect();
+  batchMode=false; batchSelected={}; lastBatchMatches=[];
+  if(typeof currentStudentStatsId!=='undefined')
+    currentStudentStatsId=null;
+  if(typeof currentSubjectStatsId!=='undefined')
+    currentSubjectStatsId=null;
+  if(typeof studentTrendSubjectId!=='undefined')
+    studentTrendSubjectId=null;
+  if(typeof studentForecastScope!=='undefined')
+    studentForecastScope=null;
+  quickPickId=null; quickPickTouched=false;
+  quickPickExplicitHeroKey=null;
+  rosterFilter='all'; changeLogShown=100;
+  warmedAtVersion={};
+  if(typeof formDrafts!=='undefined') formDrafts={};
+  if(typeof modalGuard!=='undefined') modalGuard=null;
+  if(typeof resetScrollMemory==='function') resetScrollMemory();
+  if(typeof lectureReturnOrigin!=='undefined')
+    lectureReturnOrigin=null;
+  if(opts.partial){
+    var attSel=$('studentAttSelect');
+    if(attSel) attSel.value='';
+    return;
+  }
+  addStudentsDraft={roll:'',name:'',joined:''};
+  if(typeof subjectDraft!=='undefined')
+    subjectDraft={name:'',instructor:''};
+  if(typeof subjectsSegment!=='undefined')
+    subjectsSegment='subjects';
+  if(typeof timetableView!=='undefined') timetableView='day';
+  if(typeof timetableDay!=='undefined')
+    timetableDay=new Date().getDay();
+  if(typeof timetableReturnOrigin!=='undefined')
+    timetableReturnOrigin=null;
+  prefDraft=null;
+  historyGroup='date';
+  if(typeof warningsFilter!=='undefined') warningsFilter='all';
+  if(typeof warningsSort!=='undefined') warningsSort='worst';
+  exportMode='instructor'; exportPreset='semester';
+  studentPreset='semester';
+  if(typeof uiScrollByContext!=='undefined') uiScrollByContext={};
+  ['studentSearch','subjectSearch','moreSearch','rosterSearch',
+   'historySearch','warningsSearch','studentAttSearch',
+   'markTopic','markInstructor','markTime'].forEach(function(id){
+    var el=$(id); if(el) el.value='';
+  });
+  ['historySubject','studentAttSelect','studentAttSubject',
+   'exportScope'].forEach(function(id){
+    var el=$(id); if(el) el.value='';
+  });
+  if(typeof renderMoreSearch==='function') renderMoreSearch();
+  if(typeof syncSearchClears==='function') syncSearchClears();
+}
+function resetAfterClearAll(){
+  resetTransientContext();
+  ['markTopic','markInstructor','markTime'].forEach(function(id){
+    var el=$(id); if(el) el.value='';
+  });
+  var markDate=$('markDate'); if(markDate) markDate.value=todayISO();
+  if(typeof markDateManual!=='undefined') markDateManual=false;
+  var marking=$('markingArea'); if(marking) marking.hidden=true;
+  var setup=$('setupCard'); if(setup) setup.hidden=false;
+  var today=$('todayCard'); if(today) today.hidden=false;
+  document.body.classList.remove('roster-open');
+  closeModal();
+  if(openPopupName) closePopup({all:true,restoreFocus:false,
+    restoreScroll:false});
+  showView('mark');
+  renderAll();
+  setAppScrollY(0);
+  renderSnapshotOffer();
+  /* closePopup/showView above persist UI state synchronously, which
+     would resurrect the pre-clear view/drafts after the key was
+     removed. Drop it again last; the next interaction persists only
+     the fresh first-run screen. */
+  if(typeof uiPersistTimer!=='undefined') clearTimeout(uiPersistTimer);
+  try{ localStorage.removeItem('cr-attendance-ui-v1'); }catch(e){}
+}
+function preserveEditPin(fromSettings,toSettings){
+  /* Throttle survives restore unconditionally — with or without
+     a PIN on this device, whatever the file carried. The stronger
+     of device/file wins, capped so a hostile file cannot lock
+     the owner out for longer than the real throttle allows. */
+  var nowMs=Date.now();
+  toSettings.lockFails=Math.max(
+    (fromSettings&&fromSettings.lockFails)||0,
+    Math.min(toSettings.lockFails||0,100));
+  toSettings.lockUntil=Math.max(
+    (fromSettings&&fromSettings.lockUntil)||0,
+    Math.min(toSettings.lockUntil||0,nowMs+300000));
+  toSettings.pinRecoveryFails=Math.max(
+    (fromSettings&&fromSettings.pinRecoveryFails)||0,
+    Math.min(toSettings.pinRecoveryFails||0,100));
+  toSettings.pinRecoveryUntil=Math.max(
+    (fromSettings&&fromSettings.pinRecoveryUntil)||0,
+    Math.min(toSettings.pinRecoveryUntil||0,nowMs+3600000));
+  if(fromSettings&&fromSettings.pinHash){
+    /* The PIN and its recovery question belong to this device, never
+       to the file being restored: whatever the file carried is
+       overwritten with this device's, including "none set". The
+       recovery lockout carries over too, so restoring a backup can
+       never reset the guessing throttle. */
+    toSettings.pinHash=fromSettings.pinHash;
+    toSettings.pinSalt=fromSettings.pinSalt;
+    toSettings.pinRecoveryQuestion=fromSettings.pinRecoveryQuestion||null;
+    toSettings.pinRecoveryAnswerHash=fromSettings.pinRecoveryAnswerHash||null;
+    toSettings.pinRecoveryAnswerSalt=fromSettings.pinRecoveryAnswerSalt||null;
+    toSettings.pinRecoveryQ1=fromSettings.pinRecoveryQ1||null;
+    toSettings.pinRecoveryA1Hash=fromSettings.pinRecoveryA1Hash||null;
+    toSettings.pinRecoveryA1Salt=fromSettings.pinRecoveryA1Salt||null;
+    toSettings.pinRecoveryQ2=fromSettings.pinRecoveryQ2||null;
+    toSettings.pinRecoveryA2Hash=fromSettings.pinRecoveryA2Hash||null;
+    toSettings.pinRecoveryA2Salt=fromSettings.pinRecoveryA2Salt||null;
+    toSettings.pinRecoveryPromptDismissed=
+      fromSettings.pinRecoveryPromptDismissed===true;
+  }
+}
+function confirmRestoreSnapshot(id){
+  var snap=readSnapshots().find(function(sn){return sn.id===id;});
+  if(!snap){ toast('Snapshot no longer available'); renderDataStatus(); return; }
+  var json=snapshotJson(snap);
+  /* Same hostile caps + full validation as a picked backup,
+     before any migration/counting: a damaged or crafted snapshot
+     is refused whole and current records stay untouched. */
+  if(!json||!validateJsonTextCaps(json)){
+    toast('Snapshot damaged — unchanged'); return;
+  }
+  var parsed;
+  try{ parsed=JSON.parse(json); }catch(e){ toast('Snapshot damaged — unchanged'); return; }
+  if(!validateParsedJsonCaps(parsed)||!validStateShape(parsed)||
+     (parsed.version&&parsed.version>3)||
+     !validateBackupData(parsed,{}).ok){
+    toast('Snapshot damaged — unchanged'); return;
+  }
+  var sc;
+  try{ sc=stateCounts(migrateState(JSON.parse(json))); }
+  catch(e){ toast('Snapshot damaged — unchanged'); return; }
+  var c=stateCounts(state);
+  confirmModal({title:'Restore this snapshot?',ok:'Replace my records',danger:true,
+    body:'<strong>'+esc(fmtDateTime(snap.savedAt))+'</strong> · '+esc(snap.label||'Daily')+
+      '<br>Snapshot: '+plural(sc.students,'student')+' · '+plural(sc.subjects,'subject')+' · '+plural(sc.lectures,'lecture')+
+      '<br>Current: '+plural(c.students,'student')+' · '+plural(c.subjects,'subject')+' · '+plural(c.lectures,'lecture')+
+      '<br>Replaces current records. Snapshot taken first. PIN unchanged.',
+    onOk:function(){ applyRestoredState(parsed,'Restored'); }});
+}
+function applyRestoredState(parsed,successMsg,stripPinFromFile){
+  var oldStateJson=snapshotStateJson();
+  var oldLoadProblem=loadProblem, oldIntegrity=integrityProblem;
+  var storedMain=null,storedChecksum=null,storedSnapshots=null;
+  try{
+    storedMain=localStorage.getItem(STORAGE_KEY);
+    storedChecksum=localStorage.getItem(CHECKSUM_KEY);
+    storedSnapshots=localStorage.getItem(SNAPSHOT_KEY);
+  }catch(e){}
+  var oldPersistedJson=lastPersistedJson;
+  var oldPersistedCounts=lastPersistedCounts;
+  function rollbackRestore(mirrorOk){
+    if(oldStateJson) rollbackStateJson(oldStateJson);
+    try{
+      if(storedMain===null) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY,storedMain);
+      if(storedChecksum===null)
+        localStorage.removeItem(CHECKSUM_KEY);
+      else localStorage.setItem(CHECKSUM_KEY,storedChecksum);
+      /* Snapshots are deliberately NOT rolled back: the verified
+         pre-restore snapshot stays as an extra safety copy. */
+    }catch(e){}
+    lastPersistedJson=oldPersistedJson;
+    lastPersistedCounts=oldPersistedCounts;
+    loadProblem=oldLoadProblem; integrityProblem=oldIntegrity;
+    currentLectureId=null; initialLectureId=null; draftLecture=null;
+    if(typeof renderAll==='function') renderAll();
+    renderSnapshotOffer();
+    toast(mirrorOk===false
+      ? 'Nothing was restored on screen — save a backup now before closing'
+      : 'Nothing was restored — records unchanged','error');
+    return false;
+  }
+  if(isLegacyFormat(parsed)){
+    try{ retainLegacyCopy(JSON.stringify(parsed)); }catch(e){}
+  }
+  /* Verified safety copy of what is being replaced, before
+     anything changes. If it cannot be saved and read back, the
+     restore aborts — never replace records without a way back. */
+  if(stateHasData(state)&&
+     !takeSnapshotVerified(JSON.stringify(state),'Before restore')){
+    toast('Nothing was restored — safety snapshot could not be saved. Save a backup first.','error');
+    return false;
+  }
+  var migrated;
+  try{ migrated=migrateState(parsed); }
+  catch(e){ return rollbackRestore(true); }
+  var oldSettings=state.settings;
+  var oldTeachers=state.teachers;
+  /* The directory is global and only ever grows: restoring (even an
+     old backup with no directory, seeded from its subjects) unions
+     with the teachers already learned on this device. */
+  try{ mergeTeachers(migrated,oldTeachers); }
+  catch(e){ return rollbackRestore(true); }
+  if(stripPinFromFile&&!oldSettings.pinHash){
+    /* A backup file must never install an edit PIN the CR did not
+       set on this device — and old backups' recovery fields are
+       ignored entirely (migration drops them). (Snapshots are this
+       device's own copies, so restoring one may legitimately bring
+       its edit PIN back.) */
+    migrated.settings.pinHash=null; migrated.settings.pinSalt=null;
+    migrated.settings.pinRecoveryQuestion=null;
+    migrated.settings.pinRecoveryAnswerHash=null;
+    migrated.settings.pinRecoveryAnswerSalt=null;
+    migrated.settings.pinRecoveryQ1=null;
+    migrated.settings.pinRecoveryA1Hash=null;
+    migrated.settings.pinRecoveryA1Salt=null;
+    migrated.settings.pinRecoveryQ2=null;
+    migrated.settings.pinRecoveryA2Hash=null;
+    migrated.settings.pinRecoveryA2Salt=null;
+    migrated.settings.pinRecoveryPromptDismissed=false;
+  }
+  preserveEditPin(oldSettings,migrated.settings);
+  /* The one-time edit-PIN notice is about this device's PIN: if it
+     was already shown here, an old snapshot/backup must not revive
+     it; and with no PIN left there is nothing to announce. */
+  if(oldSettings.editPinNoticeSeen){
+    migrated.settings.editPinNoticeSeen=true;
+    migrated.settings.editPinNoticePending=false;
+  }
+  if(!migrated.settings.pinHash) migrated.settings.editPinNoticePending=false;
+  /* Older backups carry no vibration preference — keep this device's. */
+  if(!(parsed&&parsed.settings&&typeof parsed.settings.haptics==='boolean'))
+    migrated.settings.haptics=oldSettings.haptics!==false;
+  migrated.settings.lastBackupAt=oldSettings.lastBackupAt||migrated.settings.lastBackupAt||null;
+  state=migrated;
+  currentLectureId=null; initialLectureId=null; draftLecture=null; editUnlockUntil=0;
+  /* The restore itself is logged on top of the restored log, so
+     replacing records can never quietly erase the evidence trail. */
+  var restoredCounts;
+  try{
+    restoredCounts=stateCounts(state);
+    auditEntry({kind:'restore',via:'restore',
+    detail:'Records restored ('+restoredCounts.students+' students, '+
+      restoredCounts.subjects+' subjects, '+restoredCounts.lectures+
+      ' lectures across '+restoredCounts.semesters+' semester'+
+      (restoredCounts.semesters===1?'':'s')+')'});
+  }catch(e){
+    return rollbackRestore(oldStateJson
+      ? mirrorNow(oldStateJson,true) : true);
+  }
+  var marking=$('markingArea'); if(marking) marking.hidden=true;
+  var setup=$('setupCard'); if(setup) setup.hidden=false;
+  var today=$('todayCard'); if(today) today.hidden=false;
+  document.body.classList.remove('roster-open');
+  loadProblem=null; integrityProblem=null; renderSnapshotOffer();
+  /* Suppress the daily snapshot inside this save (the verified
+     pre-restore snapshot is today's safety copy; rotation must
+     not evict it) and forbid quota snapshot-eviction: a quota
+     failure rolls the whole restore back, in memory and stored. */
+  snapshotAttemptKey=todayISO()+':'+state.lectures.length;
+  saveGuardBypass=true; saveNoEvictSnapshots=true;
+  var ok=false;
+  try{ ok=save(false); }catch(e){ ok=false; }
+  saveGuardBypass=false; saveNoEvictSnapshots=false;
+  if(!ok){
+    var mirrorBack=oldStateJson
+      ? mirrorNow(oldStateJson,true) : true;
+    return rollbackRestore(mirrorBack);
+  }
+  /* Fresh restore, clean context: no selection/batch/search/
+     draft/scroll from the replaced records; land Today top.
+     The first-run guide sheet opens over this landing. */
+  resetTransientContext();
+  if(typeof openPopupName!=='undefined'&&openPopupName)
+    closePopup({all:true,restoreFocus:false,restoreScroll:false});
+  if(typeof showView==='function') showView('mark');
+  if(typeof renderAll==='function') renderAll();
+  setAppScrollY(0);
+  if(typeof persistUiState==='function') persistUiState();
+  if(typeof renderToday==='function') renderToday();
+  toast(successMsg);
+  return true;
+}
+/* If the main copy was missing/damaged/empty but a snapshot exists,
+   say so loudly and offer the restore — never start empty silently. */

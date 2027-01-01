@@ -1,0 +1,1245 @@
+function wireRangePane(){
+  var d=rangeDraft();
+  [['rangeFrom','from'],['rangeTo','to'],
+   ['rangeOutsiders','outsiders'],['rangeExcluded','excluded'],
+   ['rangeNames','names']].forEach(function(pair){
+    var el=$(pair[0]); if(!el) return;
+    el.addEventListener('input',function(){
+      d[pair[1]]=el.value;
+      renderRangePreview(true);
+    });
+  });
+  var cancel=$('rangeCancel');
+  if(cancel) cancel.onclick=function(){
+    var done=addStudentsOnDone;
+    addStudentsIntercept=null; addStudentsOnDone=null;
+    closeModal(); if(done) done();
+  };
+  var save=$('rangeSave');
+  if(save) save.onclick=function(){
+    if(recoveryLocked('changed')) return;
+    var plan=renderRangePreview(true);
+    if(!plan||plan.errors.length||!plan.addable) return;
+    var ready=plan.entries.filter(function(e){
+      return !e.existing;
+    }).map(function(e){
+      return {roll:e.roll,name:e.name}; /* blank allowed: no fake name invented */
+    });
+    if(addStudentsIntercept){
+      var err=addStudentsIntercept(ready);
+      if(err){ $('rangeError').textContent=err; return; }
+      var doneI=addStudentsOnDone;
+      addStudentsIntercept=null; addStudentsOnDone=null;
+      addStudentsDraft.range=emptyRangeDraft();
+      closeModal(); if(doneI) doneI();
+      return;
+    }
+    var semesterHasPast=state.lectures.some(function(l){
+      return l.semesterId===state.selectedSemesterId&&
+        l.status!=='cancelled'&&l.date<=todayISO();
+    });
+    requireRetroPin('add these students',semesterHasPast,function(){
+      var snap=snapshotStateJson();
+      ready.forEach(function(r){
+        state.students.push(stampNewStudent({id:uid(),
+          personId:findPersonId(r.roll,r.name),
+          semesterId:state.selectedSemesterId,roll:r.roll,
+          name:r.name,status:'active',joinedDate:'',leftDate:'',
+          history:[],medicalLeaves:[]}));
+      });
+      if(semesterHasPast) auditEntry({kind:'student-added',
+        via:'roll-range',semesterId:state.selectedSemesterId,
+        date:todayISO(),detail:'Students added by roll range: '+
+          plural(ready.length,'student')+' ('+
+          ready.map(function(r){return r.roll;}).join(', ')+
+          ') — counted past lectures now include them'});
+      if(commitOrRollback(snap)===false){
+        toast('Students not saved — list kept','error'); return;
+      }
+      addStudentsDraft.range=emptyRangeDraft();
+      closeModal(); renderAll();
+      toast(plural(ready.length,'student')+' added');
+    });
+  };
+  renderRangePreview(false);
+}
+function addStudentsModal(mode,opts){
+  if(recoveryLocked('changed')) return;
+  opts=opts||{};
+  /* Rollover carry-forward (opts.intercept) only drafts the new
+     semester's list — it never writes the archived semester. */
+  if(isReadOnly()&&!opts.intercept){ toast('Archived semester — read only'); return; }
+  /* Defect 93: one Add students sheet, segmented switch only.
+     Empty class starts on Roll range; otherwise One by one. */
+  if(['single','range'].indexOf(mode)<0) mode=semesterStudents().length?'single':'range';
+  addStudentsIntercept=opts.intercept||null;
+  addStudentsOnDone=opts.onDone||null;
+  openModal('<h2 id="modalTitle">Add students</h2>'+
+    (!semesterStudents().length&&state.settings.rollFormatSet!==true
+      ? '<button class="backup-row" type="button" id="addRollFormatBtn">'+
+        '<span class="br-label">Roll format · '+
+        esc(rollPrefix()+rollExampleNumber(rollDigits()))+'</span>'+
+        '<span class="br-chev" aria-hidden="true">›</span></button>'
+      : '')+
+    '<div class="segmented" role="group" aria-label="How to add students">'+
+    '<button type="button" id="addModeRange" aria-pressed="'+(mode==='range')+'">Roll range</button>'+
+    '<button type="button" id="addModeSingle" aria-pressed="'+(mode==='single')+'">One by one</button></div>'+
+    '<div id="addPaneRange"'+(mode==='range'?'':' hidden')+'>'+rangeFieldsHTML()+'</div>'+
+    '<div id="addPaneSingle"'+(mode==='single'?'':' hidden')+'>'+
+    singleStudentFieldsHTML(null,addStudentsDraft)+'</div>',
+    {focus:mode==='range'?'addModeRange':'addModeSingle'});
+  $('modalBox').classList.add('add-students-sheet');
+  if(opts.onDone) setModalReturn(function(){
+    var done=addStudentsOnDone;
+    addStudentsIntercept=null; addStudentsOnDone=null;
+    if(done) done();
+  });
+  function setMode(next,dir){
+    if(['single','range'].indexOf(next)<0) return;
+    var changed=next!==mode;
+    mode=next;
+    $('addModeSingle').setAttribute('aria-pressed',String(next==='single'));
+    $('addModeRange').setAttribute('aria-pressed',String(next==='range'));
+    $('addPaneSingle').hidden=next!=='single';
+    $('addPaneRange').hidden=next!=='range';
+    /* both panes stay in the DOM, so typed input survives switching;
+       a field left focused inside the hidden pane is blurred so the
+       keyboard never floats over the other mode */
+    ['addPaneSingle','addPaneRange'].forEach(function(id){
+      var hp=$(id);
+      if(hp&&hp.hidden&&document.activeElement&&
+         hp.contains(document.activeElement))
+        document.activeElement.blur();
+    });
+    /* Swipe switches slide the incoming pane in from the swipe
+       side (the segmented thumb glides via the aria-pressed
+       observer); taps switch instantly, as before. */
+    if(changed&&dir&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      var pane=$(next==='range'?'addPaneRange':'addPaneSingle');
+      if(pane){
+        pane.classList.remove('add-pane-enter-next','add-pane-enter-prev');
+        void pane.offsetWidth;
+        var cls=dir==='next'?'add-pane-enter-next':'add-pane-enter-prev';
+        pane.classList.add(cls);
+        setTimeout(function(){ pane.classList.remove(cls); },340);
+      }
+    }
+  }
+  /* The sheet swipe handler (with the Export segment swipe) drives
+     mode switches through this hook; openModal/closeModal clear it,
+     so a swipe can never act on a sheet that is not this one. */
+  $('modalBox')._addStudentsMode={
+    get:function(){ return mode; },
+    set:setMode
+  };
+  $('addModeSingle').onclick=function(){ setMode('single'); };
+  $('addModeRange').onclick=function(){ setMode('range'); };
+  var rfBtn=$('addRollFormatBtn');
+  if(rfBtn) rfBtn.onclick=function(){
+    var keepMode=mode, keepIntercept=addStudentsIntercept,
+        keepDone=addStudentsOnDone;
+    rollFormatModal(function(){
+      addStudentsModal(keepMode,{intercept:keepIntercept,
+        onDone:keepDone});
+    });
+  };
+  wireRangePane();
+  wireSingleStudentForm(null,function(){
+    addStudentsDraft.roll=''; addStudentsDraft.name=''; addStudentsDraft.joined='';
+  },function(){
+    addStudentsDraft.roll=$('sfRoll').value;
+    addStudentsDraft.name=$('sfName').value;
+    addStudentsDraft.joined=$('sfJoined').value;
+  });
+  setMode(mode);
+}
+$('addStudentBtn').addEventListener('click',function(){ haptic('tick'); addStudentsModal(); });
+
+/* Rollover carry-forward line rules — one student per line, name and roll in either order.
+   The roll is always the full configured digits (or the full official roll):
+     Daniel 453            Muhammad Ali Raza 455
+     113 Fatima Noor       410 Daniel
+     Daniel 2026-SE-453    2026-SE-453 Daniel   (full roll, any case)
+   Short numbers (Daniel 45) and over-long ones (Daniel 10435) are
+   flagged in the preview, never expanded or saved.
+   Separators between name and number: space, tab (Excel paste), comma,
+   semicolon, or dash ("Daniel, 453", "Daniel - 453", "453, Daniel").
+   Extra spaces and blank lines are ignored. Anything ambiguous is flagged
+   in the preview with its line number instead of being guessed. */
+function escapeRegExp(s){ return String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+function rollTokenPattern(){
+  var parts=[], core=rollPrefix().trim().replace(/-+$/,'');
+  if(core) parts.push(escapeRegExp(core)+'-?\\d+'); /* 2026-SE453 / 2026-SE-453 */
+  parts.push('[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-\\d+'); /* any full roll, e.g. 2026-SE-453 */
+  parts.push('\\d+');                                /* bare number, e.g. 453 (validated below) */
+  return '(?:'+parts.join('|')+')';
+}
+/* Letter test without unicode property escapes (a parse-time
+   SyntaxError on never-updated Android 5/6 WebViews). Covers Latin,
+   Greek, Cyrillic, Hebrew, Arabic/Urdu, Devanagari, CJK, kana, Hangul. */
+function hasLetter(str){
+  return /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0900-\u097F\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/.test(String(str||''));
+}
+function cleanBulkName(s){
+  return cleanName(String(s||'').replace(/[\t;]+/g,' ')
+    .replace(/^[\s,;-]+/,'').replace(/[\s,;-]+$/,''));
+}
+function parseBulkLine(line,opts){
+  var origLine=String(line||'').trim();
+  var raw=origLine.replace(/"/g,'').replace(/^[,;\t\s]+/,'').replace(/[,;\t\s]+$/,'');
+  if(!raw) return null;
+  /* A pasted blob/paragraph is not a student. Without this guard the
+     roll pattern rescans a long unbroken run from every start
+     position (quadratic), and the live preview re-parses on every
+     input event — a 40k line froze the dialog for seconds. */
+  if(raw.length>200)
+    return {line:origLine,error:'This line is too long to be a student — check what was pasted.'};
+  /* skip a header row pasted from Excel, in either column order */
+  if(!/\d/.test(raw) && /roll/i.test(raw) && /name/i.test(raw)) return null;
+  /* Emails are not collected anymore. A pasted line that still has
+     one is flagged, never silently parsed into the name. */
+  if(/[^\s,;<>]+@[^\s,;<>]*/.test(raw))
+    return {line:origLine,error:'An email address was found — emails are not stored in this app. Remove it and keep just the name and roll.'};
+  var token=rollTokenPattern();
+  var sep='(?:\\s*[,;\\t]\\s*|\\s*-\\s*|\\s+)';
+  /* Full official roll anchors the line: its prefix year digits are
+     part of the roll, never an "extra number", and a name that
+     itself contains digits ("Dummy Student 429") is kept whole.
+     The app must never reject text it generated itself. */
+  var fullRoll='[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+';
+  var fullStart=raw.match(new RegExp('^('+fullRoll+')'+sep+'(.+)$','i'));
+  var fullEnd=fullStart?null:raw.match(new RegExp('^(.+?)'+sep+'('+fullRoll+')$','i'));
+  var fullToken=fullStart?fullStart[1]:fullEnd?fullEnd[2]:null;
+  var fullName=fullStart?fullStart[2]:fullEnd?fullEnd[1]:null;
+  if(fullToken&&hasLetter(fullToken)&&/\d/.test(fullToken)){
+    var fullParsed=parseRollInput(fullToken,null,opts);
+    var cleanedFullName=cleanBulkName(fullName);
+    if(!fullParsed.error&&cleanedFullName&&hasLetter(cleanedFullName))
+      return {line:origLine,roll:fullParsed.roll,
+        name:cleanedFullName,rollRaw:fullToken};
+  }
+  if(new RegExp('^'+token+'$','i').test(raw))
+    return {line:origLine,error:'No name found — write e.g. “Daniel '+rollExampleNumber(rollDigits())+'” or “'+rollExampleNumber(rollDigits())+' Daniel”.'};
+  var start=raw.match(new RegExp('^('+token+')'+sep+'(.+)$','i'));
+  var end=raw.match(new RegExp('^(.+?)'+sep+'('+token+')$','i'));
+  var rollRaw=null, nameRaw=null;
+  if(start&&end){
+    if(!hasLetter(start[2])&&!hasLetter(end[1]))
+      return {line:origLine,error:'No name found — write e.g. “Daniel '+rollExampleNumber(rollDigits())+'” or “'+rollExampleNumber(rollDigits())+' Daniel”.'};
+    return {line:origLine,error:'More than one number found — keep only the roll number, at the start or the end of the line.'};
+  }
+  if(start){ rollRaw=start[1]; nameRaw=start[2]; }
+  else if(end){ nameRaw=end[1]; rollRaw=end[2]; }
+  else if(!/\d/.test(raw))
+    return {line:origLine,error:'No roll number found — add it after the name, e.g. “Daniel '+rollExampleNumber(rollDigits())+'”.'};
+  else
+    return {line:origLine,error:'Could not read this line — put the roll number at the start or end, e.g. “Daniel '+rollExampleNumber(rollDigits())+'” or “'+rollExampleNumber(rollDigits())+' Daniel”.'};
+  var name=cleanBulkName(nameRaw);
+  if(!name||!hasLetter(name))
+    return {line:origLine,error:'No name found — write e.g. “Daniel '+rollExampleNumber(rollDigits())+'” or “'+rollExampleNumber(rollDigits())+' Daniel”.'};
+  if(/\d/.test(name))
+    return {line:origLine,error:'More than one number found — keep only the roll number, at the start or the end of the line.'};
+  var parsed=parseRollInput(rollRaw,null,opts);
+  if(parsed.error) return {line:origLine,error:parsed.error,name:name};
+  return {line:origLine,roll:parsed.roll,name:name,rollRaw:rollRaw};
+}
+/* Live preview: updates as the CR types/pastes, before anything is added. */
+/* Short Apple placeholder; roll search still matches 445 and the
+   full roll, the format itself lives in More → Preferences. */
+function renderRollPrefix(){
+  var search=$('studentSearch');
+  if(search) search.placeholder='Search students';
+}
+/* ---------- bulk select: archive / delete students ----------
+   Holding a student row (~450ms) enters Apple-style edit mode with
+   that student selected — there is no separate Select button: bare
+   circle/check rows, search preserved, Done top-right, count in
+   the subtitle, one Select all shown / Clear toolbar, and an
+   equal Archive | Delete bottom bar. Delete-all is Select all
+   shown then Delete — never a standalone duplicate action. Archive is the safe
+   default (inactive in this semester, past lectures + Excel exact,
+   reactivatable). Permanent delete is scoped to this semester only:
+   a student who also exists in an archived semester can never be
+   permanently deleted from here, so archived history is never
+   silently erased. History deletes need typed DELETE, a safety
+   snapshot first, the edit PIN when finished lectures are touched,
+   an audit entry with count + rolls, and a persistent undo. */
+var studentSelectMode=false, studentSelected={};
+/* History sentinel: entering selection mode pushes one entry, so
+   the Android back gesture / browser Back pops it and closes
+   selection mode instead of closing the app. Leaving by Cancel,
+   Archive, Delete, tab switch or any other path consumes the
+   sentinel (history.back with the pop swallowed), so no extra
+   back step is left behind. If a popup/picker entry sits above
+   the sentinel when selection ends (semester switch inside the
+   Semester popup, clear-all inside Data status), consuming it
+   then would pop the layer above, so it is marked orphaned and
+   consumed silently the moment that layer closes — still no
+   phantom back step. Selection mode is never persisted, so
+   state restore can never resurrect it. */
+var studentSelectSentinel=false, studentSelectOrphan=false,
+    studentSelectSuppressPop=0;
+function consumeStudentSelectEntries(n){
+  if(n<=0) return;
+  studentSelectSuppressPop+=n;
+  try{ history.go(-n); }
+  catch(e){ studentSelectSuppressPop-=n; }
+}
+function consumeOrphanStudentSelectSentinel(){
+  if(!studentSelectOrphan||studentSelectMode||openPopupName||
+     (window.pickerSheetOpen&&pickerSheetOpen())) return;
+  studentSelectOrphan=false;
+  consumeStudentSelectEntries(1);
+}
+window.consumeOrphanStudentSelectSentinel=
+  consumeOrphanStudentSelectSentinel;
+function exitStudentSelect(opts){
+  studentSelectMode=false; studentSelected={};
+  var view=$('view-students');
+  if(view) view.classList.remove('selecting');
+  if(!studentSelectSentinel&&!studentSelectOrphan) return;
+  var hadSentinel=studentSelectSentinel;
+  studentSelectSentinel=false;
+  if(opts&&opts.fromPop){
+    /* The back press consumed the sentinel. An older orphan below
+       it (rare stacked case) is top now — consume it silently. */
+    if(studentSelectOrphan){
+      studentSelectOrphan=false;
+      consumeStudentSelectEntries(1);
+    }
+    return;
+  }
+  if(openPopupName||(window.pickerSheetOpen&&pickerSheetOpen())){
+    if(hadSentinel) studentSelectOrphan=true;
+    return; /* below the top entry: cleaned when that layer closes */
+  }
+  var n=(hadSentinel?1:0)+(studentSelectOrphan?1:0);
+  studentSelectOrphan=false;
+  consumeStudentSelectEntries(n);
+}
+/* Exit selection and repaint the list in place: search text and
+   scroll position stay exactly as they were. */
+function exitStudentSelectToList(opts){
+  var y=(typeof appScrollY==='function')?appScrollY():0;
+  exitStudentSelect(opts);
+  renderStudents();
+  if(typeof setAppScrollY==='function') setAppScrollY(y);
+  if(typeof persistUiState==='function') persistUiState();
+}
+window.addEventListener('popstate',function(e){
+  if(studentSelectSuppressPop>0){
+    studentSelectSuppressPop--;
+    e.stopImmediatePropagation();
+    return;
+  }
+  if(!studentSelectMode||openPopupName) return;
+  e.stopImmediatePropagation();
+  if($('modalBackdrop').classList.contains('open')){
+    /* Bulk Archive/Delete sheet over selection: back closes the
+       sheet only, selection stays, sentinel re-pushed for the
+       next back press. */
+    closeModalAccidental();
+    try{ history.pushState({studentSelect:1},'');
+      studentSelectSentinel=true; }
+    catch(err){ studentSelectSentinel=false; }
+    return;
+  }
+  haptic('tick');
+  exitStudentSelectToList({fromPop:true});
+});
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Escape') return;
+  /* Picker (capture), modal and popup handlers run first and stop
+     the event; this layer only sees Escape with nothing above it. */
+  if(openPopupName||$('modalBackdrop').classList.contains('open')||
+     (window.pickerSheetOpen&&pickerSheetOpen())) return;
+  if(studentSelectMode){
+    e.preventDefault(); e.stopImmediatePropagation();
+    haptic('tick');
+    exitStudentSelectToList();
+    return;
+  }
+  var ae=document.activeElement;
+  if(ae&&(ae.id==='studentSearch'||ae.id==='rosterSearch')){
+    e.preventDefault(); ae.blur();
+  }
+});
+function selectedStudentIds(){
+  return Object.keys(studentSelected).filter(function(id){
+    return studentSelected[id];
+  });
+}
+/* Invert selection, shared by Students and Export batch: flip
+   exactly the shown/filtered ids — all shown becomes none,
+   none becomes all shown, partial flips — and never touch a
+   hidden student's tick. */
+function invertShownSelection(selected,shownIds){
+  shownIds.forEach(function(id){
+    if(selected[id]) delete selected[id];
+    else selected[id]=true;
+  });
+  return selected;
+}
+function selectedStudentRecords(){
+  var ids={};
+  selectedStudentIds().forEach(function(id){ ids[id]=true; });
+  return semesterStudents().filter(function(s){ return ids[s.id]; })
+    .sort(function(a,b){return rollCmp(a.roll,b.roll)||naturalCmp(a.name,b.name);});
+}
+/* Search-only normalisation: case, Latin accents, Arabic/Urdu
+   letter variants (ي/ی, ك/ک, ة/ہ…), harakat/tatweel, and
+   Arabic-Indic / Urdu digits all fold together, so a name or roll
+   typed either way finds the same student. Stored data untouched. */
+function searchNorm(s){
+  return String(s||'').toLowerCase()
+    .replace(/[\u0660-\u0669]/g,function(d){
+      return String(d.charCodeAt(0)-0x0660); })
+    .replace(/[\u06f0-\u06f9]/g,function(d){
+      return String(d.charCodeAt(0)-0x06f0); })
+    .normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[\u064b-\u065f\u0670\u0640]/g,'')
+    .replace(/\u064a/g,'\u06cc').replace(/\u0649/g,'\u06cc')
+    .replace(/\u0643/g,'\u06a9').replace(/\u0629/g,'\u06c1')
+    .replace(/\u06be/g,'\u06c1').replace(/\u0624/g,'\u0648')
+    .replace(/[\u0622\u0623\u0625]/g,'\u0627')
+    .replace(/\s+/g,' ').trim();
+}
+function studentMatchesSearch(s){
+  var q=searchNorm($('studentSearch').value);
+  if(!q) return true;
+  var name=searchNorm(s.name);
+  if(name.indexOf(q)>=0||rollMatches(s.roll,q)) return true;
+  var tokens=q.split(' ');
+  if(tokens.length<2) return false;
+  /* Token search: every token must hit the name (any order), the
+     roll number, or a roll segment — "Raza Ali", "Ali 445" and
+     "2026 SE 445" all land on the same student. */
+  var rollAlnum=searchNorm(s.roll).replace(/[^a-z0-9]/g,'');
+  return tokens.every(function(t){
+    if(name.indexOf(t)>=0||rollMatches(s.roll,t)) return true;
+    var ta=t.replace(/[^a-z0-9]/g,'');
+    return ta.length>=2&&rollAlnum.indexOf(ta)>=0;
+  });
+}
+/* The one Students list scope: browsing (no search) shows active
+   students only — medical leave is an active status, so those
+   students stay in the list with their subtitle. Searching reaches
+   every student in the semester, left/inactive included, so they
+   stay findable and manageable; clearing the search returns to the
+   active browse list. Always roll order — no sort/filter controls.
+   Selection "all shown" uses this exact scope, nothing wider. */
+function shownStudents(){
+  var q=$('studentSearch').value.trim();
+  var pool=q?semesterStudents():activeStudents();
+  return sortStudentDirectory(pool.filter(studentMatchesSearch));
+}
+function studentHasMedical(s){
+  if((s.medicalLeaves||[]).length) return true;
+  return state.lectures.some(function(l){
+    return l.semesterId===s.semesterId&&
+      (l.medical||[]).indexOf(s.n)>=0;
+  });
+}
+function studentInArchivedSemester(s){
+  if(!s.personId) return false;
+  return state.students.some(function(x){
+    if(x.id===s.id||x.personId!==s.personId||
+       x.semesterId===s.semesterId) return false;
+    var sem=state.semesters.find(function(y){return y.id===x.semesterId;});
+    return !!sem&&(sem.archived||sem.id!==state.currentSemesterId);
+  });
+}
+function bulkStudentStats(students){
+  var stats={total:students.length,active:0,inactive:0,history:0,
+    medical:0,blocked:0,statuses:{}};
+  students.forEach(function(s){
+    if(s.status==='active') stats.active++; else stats.inactive++;
+    stats.statuses[s.status]=(stats.statuses[s.status]||0)+1;
+    if(studentHasHistory(s.id)) stats.history++;
+    if(studentHasMedical(s)) stats.medical++;
+    if(studentInArchivedSemester(s)) stats.blocked++;
+  });
+  return stats;
+}
+function bulkCountsHTML(stats){
+  var statusText=Object.keys(stats.statuses).map(function(k){
+    return studentStatusLabel(k)+' '+stats.statuses[k];
+  }).join(' · ');
+  return '<div class="bulk-counts">'+
+    '<div class="bc-row"><span>Selected</span><strong>'+stats.total+'</strong></div>'+
+    '<div class="bc-row"><span>Status</span><strong>'+esc(statusText)+'</strong></div>'+
+    '<div class="bc-row"><span>With attendance history</span><strong>'+stats.history+'</strong></div>'+
+    '<div class="bc-row"><span>With medical leave / M</span><strong>'+stats.medical+'</strong></div>'+
+    (stats.blocked
+      ? '<div class="bc-row"><span>Also in an archived semester</span><strong>'+stats.blocked+'</strong></div>'
+      : '')+
+    '</div>';
+}
+function captureBulkBefore(students){
+  var lectures={};
+  state.lectures.forEach(function(l,i){
+    if(l.semesterId===state.selectedSemesterId)
+      lectures[l.id]={index:i,json:JSON.stringify(l),copy:deepCopy(l)};
+  });
+  return {
+    students:students.map(function(s){
+      return {index:state.students.indexOf(s),student:deepCopy(s)};
+    }),
+    lectures:lectures,
+    nextStudentN:state.settings.nextStudentN||1
+  };
+}
+function recordBulkUndo(action,before,students,stats){
+  var prior=[],priorIndex={};
+  state.lectures.forEach(function(l){
+    var b=before.lectures[l.id];
+    if(b&&b.json!==JSON.stringify(l)){
+      prior.push(b.copy); priorIndex[l.id]=b.index;
+    }
+  });
+  var postStudents={};
+  students.forEach(function(s){
+    var now=studentById(s.id);
+    postStudents[s.id]=now?simpleHash(JSON.stringify(now)):null;
+  });
+  var rolls=students.map(function(s){return s.roll;});
+  var op=recordUndo({kind:'bulkStudents',action:action,
+    semesterId:state.selectedSemesterId,
+    label:(action==='archive'?'Bulk archive ':'Bulk delete ')+
+      plural(students.length,'student'),
+    count:students.length,rolls:rolls,
+    priorStudents:before.students,prior:prior,
+    priorLectureIndex:priorIndex,postStudents:postStudents,
+    nextStudentN:before.nextStudentN});
+  auditEntry({kind:action==='archive'?'bulk-archive':'bulk-delete',
+    via:'bulk',semesterId:state.selectedSemesterId,
+    detail:(action==='archive'?'Bulk archive: ':'Bulk delete: ')+
+      plural(students.length,'student')+' ('+rolls.join(', ')+')'+
+      ' · '+stats.history+' with attendance history, '+
+      stats.medical+' with medical leave/M'+
+      (action==='archive'
+        ? ' · past lectures and Excel preserved, reactivatable'
+        : ' · permanent, this semester only')});
+  return op;
+}
+function bulkCommit(op,students,verb){
+  var ok=commitOrRollback(bulkCommit._snap);
+  bulkCommit._snap=null;
+  if(ok===true){
+    exitStudentSelect();
+    renderAll();
+    toastUndo(plural(students.length,'student')+' '+verb,op.id);
+  }else{
+    renderAll();
+    toast('Not saved — see warning','error');
+  }
+}
+function executeBulkArchive(ids){
+  if(recoveryLocked('changed')) return;
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var students=semesterStudents().filter(function(s){
+    return ids.indexOf(s.id)>=0;
+  }).sort(function(a,b){return rollCmp(a.roll,b.roll);});
+  var active=students.filter(function(s){return s.status==='active';});
+  if(!active.length){ toast('Already inactive'); return; }
+  requireRetroPin('archive these students',true,function(){
+    var fresh=semesterStudents().filter(function(s){
+      return ids.indexOf(s.id)>=0&&s.status==='active';
+    }).sort(function(a,b){return rollCmp(a.roll,b.roll);});
+    if(!fresh.length){ toast('Already inactive'); return; }
+    var stats=bulkStudentStats(fresh);
+    var before=captureBulkBefore(fresh);
+    bulkCommit._snap=snapshotStateJson();
+    fresh.forEach(function(s){
+      preserveStudentStatuses(s,function(){
+        s.status='inactive'; s.leftDate=todayISO();
+      });
+    });
+    var op=recordBulkUndo('archive',before,fresh,stats);
+    bulkCommit(op,fresh,'archived');
+  });
+}
+function executeBulkDelete(ids){
+  if(recoveryLocked('deleted')) return;
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var students=semesterStudents().filter(function(s){
+    return ids.indexOf(s.id)>=0&&!studentInArchivedSemester(s);
+  }).sort(function(a,b){return rollCmp(a.roll,b.roll);});
+  if(!students.length){
+    toast('Delete blocked — archive instead');
+    return;
+  }
+  var stats=bulkStudentStats(students);
+  var doDelete=function(){
+    if(recoveryLocked('deleted')) return;
+    /* Re-resolve: the PIN prompt sat between sheet and delete. */
+    var fresh=semesterStudents().filter(function(s){
+      return ids.indexOf(s.id)>=0&&!studentInArchivedSemester(s);
+    }).sort(function(a,b){return rollCmp(a.roll,b.roll);});
+    if(!fresh.length){ toast('Students no longer here'); return; }
+    var freshStats=bulkStudentStats(fresh);
+    if(freshStats.history){
+      var snapped=false;
+      try{
+        snapped=takeSnapshotVerified(JSON.stringify(state),'Before bulk delete');
+      }catch(e){}
+      if(!snapped){
+        toast('Snapshot failed — save backup first','error');
+        return;
+      }
+    }
+    var before=captureBulkBefore(fresh);
+    bulkCommit._snap=snapshotStateJson();
+    var ns={};
+    fresh.forEach(function(s){ ns[s.n]=true; });
+    state.lectures.forEach(function(l){
+      if(l.semesterId!==state.selectedSemesterId) return;
+      lectureLists(l);
+      ['absent','blank','skip','present','medical'].forEach(function(k){
+        l[k]=l[k].filter(function(n){ return !ns[n]; });
+      });
+      Object.keys(l.extra).forEach(function(k){
+        if(ns[k]) delete l.extra[k];
+      });
+      trimLecture(l);
+    });
+    var gone={};
+    fresh.forEach(function(s){ gone[s.id]=true; });
+    state.students=state.students.filter(function(s){ return !gone[s.id]; });
+    var op=recordBulkUndo('delete',before,fresh,freshStats);
+    saveGuardBypass=true;
+    bulkCommit(op,fresh,'deleted');
+    saveGuardBypass=false;
+  };
+  var protectedLectures=state.lectures.filter(function(l){
+    return l.semesterId===state.selectedSemesterId&&
+      isLectureProtected(l)&&students.some(function(s){
+        return statusIn(l,s)!==null;
+      });
+  });
+  var retroDelete=students.some(function(s){
+    return s.status==='active'||studentHasCountedPast(s)||
+      (s.joinedDate&&s.joinedDate<=todayISO())||
+      (s.leftDate&&s.leftDate<=todayISO())||
+      (s.medicalLeaves||[]).some(function(m){
+        return m.from<=todayISO(); });
+  });
+  requireRetroPin('delete these students permanently',retroDelete,
+    function(){
+      requireEditUnlock(protectedLectures,
+        'delete these students permanently',doDelete);
+    });
+}
+function openBulkConfirm(action){
+  if(recoveryLocked(action==='delete'?'deleted':'changed')) return;
+  if(isReadOnly()){ toast('Archived semester — read only'); return; }
+  var students=selectedStudentRecords();
+  if(!students.length){ toast('Select a student'); return; }
+  var stats=bulkStudentStats(students);
+  var sem=selectedSemester();
+  var all=students.length===semesterStudents().length;
+  var ids=students.map(function(s){return s.id;});
+  if(action==='archive'){
+    if(!stats.active){ toast('Already inactive'); return; }
+    openModal('<h2 id="modalTitle">Archive '+
+      (all?'all ':'')+plural(stats.active,'student')+'?</h2>'+
+      '<p class="muted">Leave the Students list. Attendance and Excel unchanged. Reactivate anytime.</p>'+
+      bulkCountsHTML(stats)+
+      (stats.inactive
+        ? '<p class="muted small" style="margin-top:10px">'+
+          plural(stats.inactive,'student')+' already inactive — unchanged.</p>'
+        : '')+
+      '<div class="actions">'+
+      '<button class="btn primary" type="button" id="bulkArchiveGo">Archive selected</button>'+
+      '<button class="btn" type="button" id="bulkCancel">Cancel</button></div>');
+    markConfirmSheet();
+    $('bulkCancel').onclick=closeModal;
+    $('bulkArchiveGo').onclick=function(){
+      closeModal(); executeBulkArchive(ids);
+    };
+    return;
+  }
+  var deletable=students.filter(function(s){
+    return !studentInArchivedSemester(s);
+  });
+  var delStats=bulkStudentStats(deletable);
+  var needType=delStats.history>0;
+  openModal('<h2 id="modalTitle">Delete '+
+    (all?'all ':'')+plural(students.length,'student')+'?</h2>'+
+    '<p class="muted">Permanent. Marks and medical periods removed from '+
+    esc(sem?sem.name:'this semester')+'.</p>'+
+    bulkCountsHTML(stats)+
+    (stats.blocked
+      ? '<p class="muted small" style="margin-top:10px"><strong>'+
+        plural(stats.blocked,'student')+' blocked</strong> — also in an '+
+        'archived semester. Archive instead'+
+        (deletable.length
+          ? ', or delete only the other '+plural(deletable.length,'student')+'.'
+          : '.')+'</p>'
+      : '<p class="muted small" style="margin-top:10px">'+
+        (needType
+          ? 'Safety snapshot first — delete stops if it cannot save. Undo available.'
+          : 'No attendance history.')+'</p>')+
+    (needType&&deletable.length
+      ? '<div class="field"><label for="bulkDeleteConfirm">Type DELETE to confirm</label>'+
+        '<input type="text" id="bulkDeleteConfirm" placeholder="DELETE" autocomplete="off" autocapitalize="characters"></div>'
+      : '')+
+    '<p class="small" id="bulkDeleteError" role="alert" style="color:var(--absent);font-weight:700;min-height:20px"></p>'+
+    '<div class="actions">'+
+    '<button class="btn primary" type="button" id="bulkArchiveInstead">Archive selected</button>'+
+    (deletable.length
+      ? '<button class="btn danger" type="button" id="bulkDeleteGo"'+
+        (needType?' disabled':'')+'>'+
+        (stats.blocked
+          ? 'Delete '+plural(deletable.length,'student')+' permanently'
+          : 'Delete permanently')+'</button>'
+      : '')+
+    '<button class="btn" type="button" id="bulkCancel">Cancel</button></div>');
+  markConfirmSheet();
+  $('bulkCancel').onclick=closeModal;
+  $('bulkArchiveInstead').onclick=function(){
+    closeModal(); executeBulkArchive(ids);
+  };
+  var confirmInput=$('bulkDeleteConfirm');
+  if(confirmInput){
+    confirmInput.addEventListener('input',function(){
+      $('bulkDeleteGo').disabled=
+        this.value.trim().toUpperCase()!=='DELETE';
+      $('bulkDeleteError').textContent='';
+    });
+  }
+  var goBtn=$('bulkDeleteGo');
+  if(goBtn) goBtn.onclick=function(){
+    if(needType&&$('bulkDeleteConfirm').value.trim().toUpperCase()!=='DELETE'){
+      $('bulkDeleteError').textContent=
+        'Type DELETE exactly.';
+      return;
+    }
+    var delIds=deletable.map(function(s){return s.id;});
+    closeModal(); executeBulkDelete(delIds);
+  };
+}
+function studentCheckHTML(s){
+  var on=!!studentSelected[s.id];
+  return '<button class="student-check" type="button" data-select-student="'+
+    s.id+'" aria-pressed="'+on+'" aria-label="'+
+    (on?'Deselect ':'Select ')+esc(s.name)+' ('+esc(s.roll)+')">'+
+    '<span class="sc-circle" aria-hidden="true">'+
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m5 12.5 4.5 4.5L19 7"/></svg>'+
+    '</span></button>';
+}
+var studentSelectScrollY=0;
+function toggleStudentSelected(id){
+  if(studentSelected[id]) delete studentSelected[id];
+  else studentSelected[id]=true;
+  haptic('tick');
+  /* Patch only this row + counts: no list rebuild, no scroll
+     movement, first tap always lands. */
+  var on=!!studentSelected[id];
+  document.querySelectorAll(
+    '#view-students [data-select-student="'+id+'"]')
+    .forEach(function(b){
+      b.setAttribute('aria-pressed',String(on));
+      var st=studentById(id);
+      if(st) b.setAttribute('aria-label',
+        (on?'Deselect ':'Select ')+st.name+' ('+st.roll+')');
+    });
+  paintStudentSelect();
+  if(typeof persistUiState==='function') persistUiState();
+}
+function paintStudentSelect(){
+  var total=semesterStudents().length;
+  var canSelect=!isReadOnly()&&total>0;
+  if(!canSelect&&studentSelectMode) exitStudentSelect();
+  /* Prune selections from another semester / deleted students. */
+  var valid={};
+  semesterStudents().forEach(function(s){ valid[s.id]=true; });
+  Object.keys(studentSelected).forEach(function(id){
+    if(!valid[id]) delete studentSelected[id];
+  });
+  var count=selectedStudentIds().length;
+  syncHeaderAdd();
+  $('studentSelectTools').hidden=!studentSelectMode;
+  $('studentSelectBar').hidden=!studentSelectMode;
+  $('view-students').classList.toggle('selecting',studentSelectMode);
+  document.body.classList.toggle('student-selecting',studentSelectMode);
+  /* Header selection state: Students title stays, the subtitle
+     slot becomes the count, Done replaces + and Help. Leaving
+     selection collapses the subtitle again — Students carries
+     no semester line (that context is Today-only). */
+  var helpBtn=$('helpBtn');
+  if(helpBtn) helpBtn.hidden=studentSelectMode||currentView==='mark'||currentView==='more';
+  if(typeof paintHeaderSubtitle==='function') paintHeaderSubtitle();
+  var shownCount=shownStudents().length;
+  $('studentSelectFiltered').textContent=
+    'Select all shown ('+shownCount+')';
+  $('studentSelectFiltered').disabled=!shownCount;
+  $('studentSelectInvert').disabled=!shownCount;
+  $('studentArchiveSelected').disabled=!count;
+  $('studentDeleteSelected').disabled=!count;
+  $('studentSelectClear').disabled=!count;
+  /* Persistent bulk undo: newest bulk action in this semester. */
+  var ops=undoOpsList(), latest=null;
+  for(var i=ops.length-1;i>=0;i--){
+    if(ops[i].kind==='bulkStudents'&&
+       ops[i].semesterId===state.selectedSemesterId){ latest=ops[i]; break; }
+  }
+  var row=$('bulkUndoRow');
+  if(latest&&!isReadOnly()&&!studentSelectMode){
+    row.hidden=false;
+    row.innerHTML='<span class="bur-text">'+
+      plural(latest.count||0,'student')+' '+
+      (latest.action==='archive'?'archived':'deleted')+
+      ' in bulk</span>'+
+      '<button class="link-btn" type="button" id="bulkUndoBtn">Undo</button>';
+    $('bulkUndoBtn').onclick=function(){ performUndo(latest.id); };
+  }else{
+    row.hidden=true; row.innerHTML='';
+  }
+}
+function enterStudentSelect(id){
+  if(isReadOnly()||!semesterStudents().length) return false;
+  if(!studentSelectSentinel){
+    try{ history.pushState({studentSelect:1},'');
+      studentSelectSentinel=true; }
+    catch(e){ studentSelectSentinel=false; }
+  }
+  studentSelectMode=true;
+  studentSelected={};
+  if(id) studentSelected[id]=true;
+  haptic('tick');
+  var y=(typeof appScrollY==='function')?appScrollY():0;
+  renderStudents();
+  if(typeof setAppScrollY==='function') setAppScrollY(y);
+  return true;
+}
+/* Hold a student row to enter selection mode (that student checked).
+   Same gesture discipline as the roster long-press: progress fill
+   after a 120ms tap grace, fires once at ~450ms, movement/scroll/
+   swipe cancels, and the release click is swallowed so it never
+   toggles the just-selected student back off or opens Edit/Status.
+   Keyboard equivalent: focus a row, press S (rows are focusable);
+   Shift+click a row also enters selection on desktop. */
+(function(){
+  var view=$('view-students');
+  var press=null, suppressClickUntil=0;
+  function fadeFill(row){
+    if(!row||!row.classList||!row.classList.contains('pressing')) return;
+    row.classList.remove('pressing');
+    row.classList.add('press-fade');
+    setTimeout(function(){ row.classList.remove('press-fade'); },280);
+  }
+  function endPress(cancelled){
+    if(!press) return;
+    clearTimeout(press.timer); clearTimeout(press.visualTimer);
+    fadeFill(press.row);
+    if(press.fired||press.moved||cancelled){
+      suppressClickUntil=Date.now()+400;
+      suppressSwipeUntil=Date.now()+30;
+    }
+    press=null;
+  }
+  function killPress(){
+    if(!press||press.fired||press.moved) return;
+    clearTimeout(press.timer); clearTimeout(press.visualTimer);
+    fadeFill(press.row);
+    press.moved=true;
+  }
+  view.addEventListener('pointerdown',function(e){
+    if(studentSelectMode||isReadOnly()||e.button>0||press) return;
+    if(e.isPrimary===false) return;
+    var ctl=e.target.closest?
+      e.target.closest('button,input,select,textarea,a'):null;
+    if(ctl) return;
+    var row=e.target.closest?e.target.closest('[data-student-row]'):null;
+    if(!row) return;
+    suppressClickUntil=0;
+    row.classList.remove('pressing','press-fade');
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,
+      studentId:row.dataset.studentRow,row:row,fired:false,moved:false,
+      visualTimer:setTimeout(function(){
+        if(press&&press.row===row&&!press.fired&&!press.moved)
+          row.classList.add('pressing');
+      },120),
+      timer:setTimeout(function(){
+        if(!press||press.fired||press.moved) return;
+        press.fired=true;
+        suppressClickUntil=Infinity;
+        suppressSwipeUntil=Infinity;
+        fadeFill(press.row);
+        enterStudentSelect(press.studentId);
+      },450)};
+  });
+  view.addEventListener('pointermove',function(e){
+    if(!press||press.fired||press.moved||e.pointerId!==press.id) return;
+    var dx=e.clientX-press.x, dy=e.clientY-press.y;
+    if((Math.abs(dx)>6&&Math.abs(dx)>Math.abs(dy)*0.6)||
+       Math.abs(dy)>10||Math.hypot(dx,dy)>14) killPress();
+  });
+  document.addEventListener('scroll',function(){
+    if(press&&!press.fired) killPress();
+  },true);
+  document.addEventListener('pointerup',function(e){
+    if(press&&e.pointerId===press.id) endPress(false);
+  },true);
+  document.addEventListener('pointercancel',function(e){
+    if(press&&e.pointerId===press.id) endPress(true);
+  },true);
+  window.addEventListener('blur',function(){ endPress(true); });
+  view.addEventListener('contextmenu',function(e){
+    if(e.target.closest&&e.target.closest('[data-student-row]'))
+      e.preventDefault();
+  });
+  view.addEventListener('selectstart',function(e){
+    if(e.target.closest&&e.target.closest('[data-student-row]'))
+      e.preventDefault();
+  });
+  document.addEventListener('pointerdown',function(){
+    if(!press) suppressClickUntil=0;
+  },true);
+  document.addEventListener('click',function(e){
+    if(Date.now()<suppressClickUntil){
+      suppressClickUntil=0;
+      e.preventDefault(); e.stopPropagation();
+    }
+  },true);
+  /* Shift+click (desktop) and S on a focused row (keyboard). */
+  view.addEventListener('click',function(e){
+    if(studentSelectMode||isReadOnly()||!e.shiftKey) return;
+    var ctl=e.target.closest?
+      e.target.closest('button,input,select,textarea,a'):null;
+    if(ctl) return;
+    var row=e.target.closest?e.target.closest('[data-student-row]'):null;
+    if(row) enterStudentSelect(row.dataset.studentRow);
+  });
+  view.addEventListener('keydown',function(e){
+    if(studentSelectMode||isReadOnly()) return;
+    if(e.key!=='s'&&e.key!=='S') return;
+    if(e.metaKey||e.ctrlKey||e.altKey) return;
+    var row=e.target.closest?e.target.closest('[data-student-row]'):null;
+    if(!row||e.target!==row) return;
+    e.preventDefault();
+    enterStudentSelect(row.dataset.studentRow);
+  });
+})();
+$('studentSelectDone').addEventListener('click',function(){
+  haptic('tick');
+  exitStudentSelectToList();
+});
+$('studentSelectFiltered').addEventListener('click',function(){
+  /* Exactly the shown students — a selection made under an earlier
+     search never rides along unseen. */
+  studentSelected={};
+  shownStudents().forEach(function(s){ studentSelected[s.id]=true; });
+  haptic('tick');
+  var y=appScrollY(); renderStudents(); setAppScrollY(y);
+});
+$('studentSelectInvert').addEventListener('click',function(){
+  var shown=shownStudents();
+  if(!shown.length) return;
+  var y=appScrollY();
+  invertShownSelection(studentSelected,
+    shown.map(function(s){ return s.id; }));
+  haptic('tick');
+  renderStudents();
+  setAppScrollY(y);
+});
+$('studentSelectClear').addEventListener('click',function(){
+  studentSelected={}; haptic('tick'); renderStudents();
+});
+$('studentArchiveSelected').addEventListener('click',function(){
+  openBulkConfirm('archive');
+});
+$('studentDeleteSelected').addEventListener('click',function(){
+  openBulkConfirm('delete');
+});
+
+/* ---------- STUDENT STATS ----------
+   Tap a Students row for a read-only proof page.
+   Eligibility is per subject, so no overall % sits on the row or
+   headlines the page: the lowest subject leads, overall is small
+   context, and subject bars / trend / insights carry the detail.
+   Every number comes from studentAttendanceData() — the same
+   counted-status oracle as Warnings and the student Excel — so
+   cancelled, blank, medical leave, and lectures before joining /
+   after leaving can never make this page disagree with a sheet.
+   Edit and Status live behind the bare ellipsis; archive/delete
+   stay in long-press selection. */
+var currentStudentStatsId=null;
+var studentTrendSubjectId=null;
+var studentForecastScope=null;
+function fmtDayMonth(iso){
+  if(!iso) return '';
+  var p=iso.split('-'); if(p.length!==3) return iso;
+  var d=new Date(+p[0],+p[1]-1,+p[2]);
+  var out=d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+  if(+p[0]!==new Date().getFullYear()) out+=' '+p[0];
+  return out;
+}
+function studentStatusText(student){
+  var med=student.status==='active'?medicalLeaveOn(student,todayISO()):null;
+  if(med) return 'Medical leave till '+fmtDayMonth(med.to);
+  var label=studentStatusLabel(student.status);
+  if(student.status!=='active'&&student.leftDate)
+    return label+' '+fmtDayMonth(student.leftDate);
+  return label;
+}
+function studentPctClass(present,held){
+  if(!held) return 'is-none';
+  if(isBelowEligibility(present,held)) return 'is-red';
+  if(isWarningLevel(present,held)) return 'is-amber';
+  return '';
+}
+function studentOverallData(student){
+  return studentAttendanceData(student,{from:'',to:''},'');
+}
+/* ---------- stats graphs (student page + subject sheet) ----------
+   Apple Health language, inline SVG only, no chart library: flat
+   monochrome with semantic red/amber, one eligibility marker per
+   chart at the configured value, text equivalents in aria-labels. */
+function ssBarClass(present,held){
+  if(!held) return '';
+  if(isBelowEligibility(present,held)) return ' is-red';
+  if(isWarningLevel(present,held)) return ' is-amber';
+  return '';
+}
+/* Thin rounded bar; length is the %. Thresholds are drawn once
+   across the whole chart, never ticked per row. */
+function ssBarHTML(present,held){
+  var w=held>0?Math.max(0,Math.min(100,present/held*100)):0;
+  return '<div class="ss-bar" aria-hidden="true"><i class="'+
+    ssBarClass(present,held).trim()+'" style="width:'+
+    w.toFixed(1)+'%"></i></div>';
+}
+/* One honest trend line: a point per real lecture, straight
+   segments between points (no smooth curve inventing values
+   between lectures, no area fill), dashed eligibility line at
+   the configured %, explicit 0-100% scale with axis labels, and
+   a direct Latest/Current end label. Absent dots red, medical
+   dots grey (student); below-eligibility lectures red (subject).
+   points: [{pct:0..1,date,kind}]; markAll = subject class trend.
+   opts.endWord: 'Latest' (subject) | 'Current' (student). */
+function statsTrendSVG(points,ariaLabel,markAll,opts){
+  opts=opts||{};
+  var rules=attendanceRules(), elig=rules.eligibility/100;
+  var W=320,H=178,L=38,R=12,T=26,B=18;
+  var pw=W-L-R, ph=H-T-B;
+  function x(i){
+    return points.length<2?L+pw/2:L+pw*i/(points.length-1);
+  }
+  function y(pct){
+    var v=Math.max(0,Math.min(1,pct));
+    return T+ph*(1-v);
+  }
+  function n(v){ return Math.round(v*10)/10; }
+  var d=points.map(function(pt,i){
+    return (i?'L':'M')+n(x(i))+','+n(y(pt.pct));
+  }).join(' ');
+  var out='<svg class="stats-trend" viewBox="0 0 '+W+' '+H+'" role="img" '+
+    'aria-label="'+esc(ariaLabel)+'">';
+  /* Scale: 100% top, 0% bottom, eligibility dashed between. */
+  out+='<line class="chart-grid" x1="'+L+'" y1="'+n(y(1))+
+    '" x2="'+(W-R)+'" y2="'+n(y(1))+'"/>'+
+    '<line class="chart-grid" x1="'+L+'" y1="'+n(y(0))+
+    '" x2="'+(W-R)+'" y2="'+n(y(0))+'"/>'+
+    '<text class="chart-axis-label" x="'+(L-5)+'" y="'+
+    n(y(1)+4)+'" text-anchor="end">100%</text>'+
+    '<text class="chart-axis-label" x="'+(L-5)+'" y="'+
+    n(y(0)+4)+'" text-anchor="end">0%</text>';
+  out+='<line class="chart-threshold" x1="'+L+'" y1="'+n(y(elig))+
+    '" x2="'+(W-R)+'" y2="'+n(y(elig))+'"/>'+
+    '<text class="chart-threshold-label" x="'+(L-5)+'" y="'+
+    n(y(elig)+4)+'" text-anchor="end">'+rules.eligibility+'%</text>';
+  out+='<path class="chart-line" d="'+d+'"/>';
+  points.forEach(function(pt,i){
+    var cls='', r=2.2;
+    if(markAll){
+      if(pt.pct<elig){ cls=' is-absent'; r=3.5; }
+    }else if(pt.kind==='A'){ cls=' is-absent'; r=3.5; }
+    else if(pt.kind==='M'){ cls=' is-medical'; r=3.5; }
+    out+='<circle class="chart-dot'+cls+'" cx="'+n(x(i))+'" cy="'+
+      n(y(pt.pct))+'" r="'+r+'"/>';
+  });
+  var last=points[points.length-1];
+  if(last){
+    out+='<circle class="chart-dot" cx="'+n(x(points.length-1))+
+      '" cy="'+n(y(last.pct))+'" r="4"/>';
+    out+='<text class="chart-end-label" x="'+(W-R)+'" y="'+
+      n(y(last.pct)+(y(last.pct)<T+20?22:-12))+'" text-anchor="end">'+
+      esc(opts.endWord||'Latest')+' '+pctText(last.pct)+'</text>';
+  }
+  return out+'</svg>';
+}
+/* Direct legend under every trend: what the line, dots and dashed
+   line mean, in labels — never a training paragraph. */
+function trendLegendHTML(kind){
+  var rules=attendanceRules();
+  var items=kind==='subject'
+    ? ['<span class="lg"><span class="lg-line"></span>Lecture attendance</span>',
+       '<span class="lg"><span class="lg-dot is-absent"></span>Below '+
+         rules.eligibility+'%</span>',
+       '<span class="lg"><span class="lg-dash"></span>'+
+         rules.eligibility+'% eligibility</span>']
+    : ['<span class="lg"><span class="lg-line"></span>Cumulative attendance</span>',
+       '<span class="lg"><span class="lg-dot is-absent"></span>Absent</span>',
+       '<span class="lg"><span class="lg-dot is-medical"></span>Medical leave</span>',
+       '<span class="lg"><span class="lg-dash"></span>'+
+         rules.eligibility+'% eligibility</span>'];
+  return '<div class="chart-legend" aria-hidden="true">'+
+    items.join('')+'</div>';
+}
+/* Students list is roll order, always — search by name or roll is
+   the only way to narrow it; per-subject % lives on the stats page. */
+function sortStudentDirectory(list){
+  return list.slice().sort(function(a,b){
+    return rollCmp(a.roll,b.roll)||naturalCmp(a.name,b.name);
+  });
+}
+function studentDirectoryRowHTML(student,rollCounts){
+  var flags='';
+  if(!isValidRoll(student.roll)) flags+=' · check roll';
+  if(rollCounts[rollKey(student.roll)]>1) flags+=' · duplicate roll';
+  return '<li class="list-item student-directory-row'+
+    (studentSelectMode?' selectable':'')+'"'+
+    (studentSelectMode?' data-select-row="'+student.id+'"'
+      :' data-student-row="'+student.id+'" tabindex="0" role="button"'+
+        (isReadOnly()?'':' aria-keyshortcuts="s"')+
+        ' aria-label="View stats for '+esc(student.name)+', '+
+        esc(student.roll)+', '+esc(studentStatusText(student))+'.'+
+        (isReadOnly()?'':' Hold, or press S, to select.')+'"')+'>'+
+    '<div class="grow"><div class="title">'+esc(student.name)+'</div>'+
+    '<div class="muted small"><span class="roll-nowrap">'+
+    esc(student.roll)+'</span> · '+
+    esc(studentStatusText(student))+flags+'</div></div>'+
+    /* Subtle chevron = tap row for stats. Selection mode replaces
+       it with the selection check/circle in the same spot; a row
+       tap then toggles selection instead of opening stats. */
+    (studentSelectMode?studentCheckHTML(student)
+      :'<span class="student-row-chev" aria-hidden="true">›</span>')+
+    '</li>';
+}
+function studentStatsData(student){
+  var data=studentOverallData(student);
+  var byId={}, subjects=[];
+  (data.subjects||[]).forEach(function(g){ byId[g.id]=g; });
+  semesterSubjects().forEach(function(sub){
+    if(sub.archived&&!byId[sub.id]) return;
+    var g=byId[sub.id]||{id:sub.id,name:sub.name,instructor:sub.instructor,
+      present:0,absent:0,medical:0,cancelled:0,held:0,pct:null,below:false};
+    subjects.push({id:sub.id,name:subjectNameText(sub),
+      instructor:sub.instructor,
+      present:g.present,absent:g.absent,medical:g.medical,
+      cancelled:g.cancelled||0,held:g.held,
+      pct:g.held>0?g.present/g.held:null,
+      below:isBelowEligibility(g.present,g.held)});
+    delete byId[sub.id];
+  });
+  /* A subject deleted after lectures were marked still has a record
+     to prove; its lecture snapshot name/instructor carries the row. */
+  Object.keys(byId).forEach(function(id){
+    var g=byId[id];
+    subjects.push({id:g.id,name:g.name,
+      instructor:g.instructor,
+      present:g.present,absent:g.absent,medical:g.medical,
+      cancelled:g.cancelled||0,held:g.held,
+      pct:g.held>0?g.present/g.held:null,
+      below:isBelowEligibility(g.present,g.held)});
+  });
+  subjects.sort(function(a,b){
+    if(!a.held&&!b.held) return naturalCmp(a.name,b.name);
+    if(!a.held) return 1;
+    if(!b.held) return -1;
+    var cross=a.present*b.held-b.present*a.held;
+    if(cross) return cross;
+    return (b.held-a.held)||naturalCmp(a.name,b.name);
+  });
+  var rules=attendanceRules();
+  /* At risk = the Warnings rule: at/below the warning % in a
+     subject once the minimum held lectures count in it. */
+  var atRiskSubjects=subjects.filter(function(g){
+    return g.held>=rules.minLectures&&isWarningLevel(g.present,g.held);
+  });
+  var lowest=subjects.filter(function(g){ return g.held>0; })[0]||null;
+  var heldRows=(data.rows||[]).filter(function(r){
+    return r.status==='P'||r.status==='A'||r.status==='M';
+  }).slice().reverse();
+  /* Current present streak across subjects, newest first: medical
+     leave is excused, so it neither counts nor breaks the streak. */
+  var streak=0;
+  for(var i=0;i<heldRows.length;i++){
+    if(heldRows[i].status==='P') streak++;
+    else if(heldRows[i].status==='A') break;
+  }
+  var lastAbsent=heldRows.filter(function(r){
+    return r.status==='A';
+  })[0]||null;
+  return {data:data,subjects:subjects,lowest:lowest,
+    atRiskSubjects:atRiskSubjects,risk:atRiskSubjects[0]||null,
+    heldRows:heldRows,streak:streak,lastAbsent:lastAbsent};
+}
+/* Cumulative Present ÷ (Present + Absent) after each held lecture
+   in one subject, chronological. Medical leave gets a marker at
+   the unchanged cumulative % (skipped before the first counted
+   lecture, when there is no % yet); cancelled/blank/join-left
+   never reach data.rows as P/A/M, so they cannot enter here. */
+function studentTrendPoints(stats,subjectId){
+  var present=0,held=0,points=[];
+  (stats.data.rows||[]).forEach(function(r){
+    var lec=r.lecture;
+    if((lec.subjectId||lec.subjectName)!==subjectId) return;
+    if(r.status==='P'){ present++; held++; }
+    else if(r.status==='A'){ held++; }
+    else if(r.status==='M'){
+      if(held>0) points.push({pct:present/held,date:lec.date,kind:'M'});
+      return;
+    }else return;
+    points.push({pct:present/held,date:lec.date,kind:r.status});
+  });
+  return points;
+}
+function studentLectureRowHTML(row){
+  var lec=row.lecture;
+  var cls=row.status==='P'?'is-present':row.status==='A'?'is-absent':'is-medical';
+  /* Recent/all lecture rows open that lecture — the roster's
+     ellipsis then carries Edit lecture / Cancel / Delete, and
+     Back returns to this exact stats page and scroll. */
+  return '<li class="list-item student-lecture-row" '+
+    'style="padding:0">'+
+    '<button class="student-lecture-open" type="button" '+
+    'data-student-lecture="'+esc(lec.id)+'" aria-label="Open lecture '+
+    esc(lectureNameText(lec))+', '+esc(fmtDate(lec.date))+', '+
+    esc(row.label)+'">'+
+    '<span class="student-lecture-date">'+esc(fmtDayMonth(lec.date))+'</span>'+
+    '<span class="grow"><span class="title">'+esc(lectureNameText(lec))+'</span></span>'+
+    '<span class="student-lecture-status '+cls+'">'+esc(row.label)+'</span>'+
+    '<span class="student-row-chev" aria-hidden="true">›</span>'+
+    '</button></li>';
+}
+function wireStudentLectureRows(body){
+  if(!body) return;
+  body.querySelectorAll('[data-student-lecture]')
+    .forEach(function(b){
+      b.addEventListener('click',function(){
+        openLecture(b.dataset.studentLecture,b);
+        showView('mark');
+      });
+    });
+}
+function syncStatsCollapse(popup){
+  if(!popup) return;
+  var body=popup.querySelector('.popup-body');
+  if(!body){ popup.classList.remove('stats-collapsed'); return; }
+  /* Compact centre title only once the large title has fully
+     scrolled under the solid header — measured from the title
+     itself, so a wrapped two-line name can never sit doubled
+     with its compact copy, and neither state leaves the page
+     without its name. */
+  var name=body.querySelector(
+    '.student-stats-name,.subject-stats-name');
+  var collapsed;
+  if(name&&body.scrollTop>0){
+    collapsed=name.getBoundingClientRect().bottom<=
+      body.getBoundingClientRect().top+6;
+  }else collapsed=body.scrollTop>56;
+  popup.classList.toggle('stats-collapsed',collapsed);
+}

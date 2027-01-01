@@ -2,7 +2,11 @@
 
 ## Supported versions
 
-The latest public beta is supported. Older private betas are not.
+The latest stable release is supported. v2.9.9-beta was the
+public beta and is superseded by v3.0.1; older betas are not
+supported. Beta users install v3.0.1 manually once over the
+beta (it has no updater); stable updates then arrive in
+More → Updates.
 
 ## Reporting
 
@@ -15,14 +19,31 @@ with student records.
 
 ## Security model, honestly
 
-- v2.9.9-beta requests **zero Android permissions** and has no
-  internet access, account, analytics or server. (v2.8.24-beta was
-  held NO-GO by strict QA and superseded; see
-  [docs/QA_AUDIT-v2.8.24.md](docs/QA_AUDIT-v2.8.24.md).)
+- v3.0.1 requests exactly five Android permissions for the
+  native updater: INTERNET, ACCESS_NETWORK_STATE,
+  RECEIVE_BOOT_COMPLETED, POST_NOTIFICATIONS and
+  REQUEST_INSTALL_PACKAGES. No account, analytics or server.
+  The WebView cannot network; only native code checks GitHub
+  stable releases and downloads the verified update file.
+  Checks run daily in the background, including while the app
+  is closed, and resume after reboot. Normal alerts can be
+  turned off and normal updates offer Later only (reminder in
+  3 days, no skip); crucial safety updates still check in the
+  background, cannot be skipped, remind daily and keep their
+  banner until installed — but marking, viewing, backup and
+  export are never blocked. Wi-Fi downloads
+  automatically; mobile data asks first unless allowed.
+- Update trust does not rely on GitHub alone: package, newer
+  versionCode, exact size, SHA-256, pinned signing certificate,
+  minSdk and permission allowlist are verified before Android's
+  installer opens. Bad files are deleted. A verified backup in
+  the chosen folder is required before install.
 - Records are stored app-private on the device. Android cloud
   backup and device-to-device transfer exclude them
   (`allowBackup="false"`, full-backup and data-extraction rules).
-- Nothing is uploaded automatically and nothing is written to
+- No student records are uploaded. Update checks send no names,
+  rolls, subjects, teachers or marks. Nothing else is uploaded
+  automatically and nothing is written to
   shared storage automatically. Automatic backup goes only to a
   folder the user chose; saving to Downloads is a manual,
   explicit tap (Android 10+), automatic pruning touches only
@@ -78,4 +99,4 @@ the wrong recipient, and a forgotten PIN plus security answer
 cannot be recreated. Redress is acknowledgement, recovery help,
 priority fix and public incident note — no monetary compensation,
 eligibility, teacher decision or record recreation is promised
-for this free GPL public beta.
+for this free GPL app.

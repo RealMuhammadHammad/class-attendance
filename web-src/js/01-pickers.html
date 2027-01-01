@@ -1,0 +1,736 @@
+<script>
+/* ================================================================
+   Custom pickers — every selection, date and time in the app is
+   one of these Apple sheets; no native select/date/time control
+   exists anywhere. A picker field is a plain <button> that keeps
+   the old control's id and value contract (.value get/set,
+   .options, .innerHTML of <option>s, .disabled, input/change
+   events), so all existing logic, validation and UI-state
+   restore work unchanged. The sheet lives in its own overlay
+   above modals, so opening a picker inside a form never destroys
+   the form underneath. Backdrop, Escape, Android/browser Back
+   and Cancel all close without changing the value.
+   ================================================================ */
+(function(){
+'use strict';
+if(window.__crUnsupported)throw new Error('Unsupported WebView');
+var CHEV='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m8 9 4-4 4 4"/><path d="m8 15 4 4 4-4"/></svg>';
+/* Field icon says what the field is: calendar for dates, clock
+   for times, up/down chevron only for selections. */
+var CAL='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18"/><path d="M8 3v4M16 3v4"/></svg>';
+var CLOCK='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>';
+function pickerIcon(kind){
+  return kind==='date'?CAL:kind==='time'?CLOCK:CHEV;
+}
+var CHECK='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 12.5 5 5L20 6.5"/></svg>';
+var MONTHS=['January','February','March','April','May','June','July',
+  'August','September','October','November','December'];
+var MONTHS_S=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep',
+  'Oct','Nov','Dec'];
+var DAYS_S=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+function escP(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function decodeEntities(s){
+  var t=document.createElement('textarea'); t.innerHTML=s; return t.value;
+}
+function pad2(n){ return String(n).padStart(2,'0'); }
+function isoOf(y,m,d){ return y+'-'+pad2(m+1)+'-'+pad2(d); }
+function todayISO(){ var d=new Date();
+  return isoOf(d.getFullYear(),d.getMonth(),d.getDate()); }
+function parseISO(v){
+  var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v||''); if(!m) return null;
+  var y=+m[1],mo=+m[2]-1,d=+m[3],dt=new Date(y,mo,d);
+  if(dt.getFullYear()!==y||dt.getMonth()!==mo||dt.getDate()!==d) return null;
+  return {y:y,m:mo,d:d};
+}
+function fmtDateShort(v){ var p=parseISO(v); if(!p) return '';
+  return p.d+' '+MONTHS_S[p.m]+' '+p.y; }
+function fmtDateLong(v){ var p=parseISO(v); if(!p) return '';
+  return DAYS_S[new Date(p.y,p.m,p.d).getDay()]+', '+fmtDateShort(v); }
+function parseTime(v){
+  var m=/^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(v||''); if(!m) return null;
+  var h=+m[1],mi=+m[2];
+  if(h>23||mi>59) return null;
+  return {h:h,m:mi};
+}
+function fmtTimeShort(v){ var p=parseTime(v); if(!p) return '';
+  var suf=p.h>=12?'PM':'AM',h12=p.h%12===0?12:p.h%12;
+  return h12+':'+pad2(p.m)+' '+suf; }
+function tick(){ if(typeof window.haptic==='function') window.haptic('tick'); }
+
+/* Field markup for templates: pf(id,kind,value,{label,placeholder,
+   options,rangeWith,rangeRole,cls,disabled}) */
+window.pf=function(id,kind,value,opts){
+  opts=opts||{};
+  var attrs=' type="button" class="picker-field'+(opts.cls?' '+opts.cls:'')+
+    '" id="'+escP(id)+'" data-picker="'+kind+'" aria-haspopup="dialog"';
+  if(opts.label) attrs+=' data-label="'+escP(opts.label)+'"';
+  if(opts.placeholder) attrs+=' data-placeholder="'+escP(opts.placeholder)+'"';
+  if(opts.options) attrs+=' data-options="'+escP(opts.options)+'"';
+  if(opts.rangeWith) attrs+=' data-range-with="'+escP(opts.rangeWith)+'"'+
+    ' data-range-role="'+escP(opts.rangeRole||'from')+'"';
+  if(value) attrs+=' data-value="'+escP(value)+'"';
+  if(opts.disabled) attrs+=' disabled';
+  return '<button'+attrs+'><span class="pf-value"></span>'+
+    '<span class="pf-chev" aria-hidden="true">'+pickerIcon(kind)+'</span></button>';
+};
+
+function parseOptions(html){
+  var out=[],group='',re=/<optgroup[^>]*label="([^"]*)"[^>]*>|<\/optgroup>|<option([^>]*)>([^<]*)<\/option>/g,m;
+  while((m=re.exec(html||''))){
+    if(m[1]!==undefined){ group=decodeEntities(m[1]); continue; }
+    if(m[0]==='</optgroup>'){ group=''; continue; }
+    var attrs=m[2]||'';
+    var vm=/value="([^"]*)"/.exec(attrs);
+    out.push({
+      value:decodeEntities(vm?vm[1]:decodeEntities(m[3])),
+      label:decodeEntities(m[3]).trim(),
+      group:group,
+      selected:/\bselected\b/.test(attrs)
+    });
+  }
+  return out;
+}
+function serializeOptions(list){
+  return list.map(function(o){
+    return '<option value="'+escP(o.value)+'"'+
+      (o.selected?' selected':'')+'>'+escP(o.label)+'</option>';
+  }).join('');
+}
+
+function fieldLabel(el){
+  if(el.dataset.label) return el.dataset.label;
+  var lab=el.id&&document.querySelector('label[for="'+el.id+'"]');
+  if(lab) return lab.textContent.replace(/\s*\(optional\)\s*/g,'').trim();
+  return el.getAttribute('aria-label')||'Choose';
+}
+
+function paintField(el){
+  var st=el._picker,span=el.querySelector('.pf-value');
+  if(!span) return;
+  var text='',placeholder=false;
+  if(st.kind==='select'){
+    var cur=st.options.filter(function(o){ return o.value===st.value; })[0];
+    text=cur?cur.label:'';
+    if(!text){ text=el.dataset.placeholder||'Choose'; placeholder=true; }
+  }else if(st.kind==='date'){
+    text=fmtDateShort(st.value);
+    if(!text){ text=el.dataset.placeholder||'Choose date'; placeholder=true; }
+  }else{
+    text=fmtTimeShort(st.value);
+    if(!text){ text=el.dataset.placeholder||'Choose time'; placeholder=true; }
+  }
+  span.textContent=text;
+  el.title=placeholder?'':text;
+  span.classList.toggle('pf-placeholder',placeholder);
+  el.setAttribute('aria-label',fieldLabel(el)+': '+
+    (placeholder?'not set':(st.kind==='date'?fmtDateLong(st.value):text)));
+}
+
+function setValue(el,v,fromOptions){
+  var st=el._picker;
+  v=v==null?'':String(v);
+  if(st.kind==='date') st.value=parseISO(v)?v:'';
+  else if(st.kind==='time'){
+    var p=parseTime(v); st.value=p?pad2(p.h)+':'+pad2(p.m):'';
+  }else{
+    if(st.options.some(function(o){ return o.value===v; })){
+      st.value=v; st.pending=null;
+    }else if(!st.options.length&&!fromOptions){
+      /* Set before options exist (state restore): remember it and
+         apply when the options arrive, like the CR left it. */
+      st.pending=v; st.value=v;
+    }else{ st.value=''; st.pending=null; }
+    st.options.forEach(function(o){ o.selected=o.value===st.value; });
+  }
+  paintField(el);
+}
+function setOptions(el,html){
+  var st=el._picker;
+  st.options=parseOptions(html);
+  /* An option explicitly marked selected in the new list wins over
+     the field's stale value (semester rollover rebuilds the list
+     with the new semester selected); a pending restore value
+     still wins over both. */
+  var marked=st.options.filter(function(o){ return o.selected; })[0];
+  var want=st.pending!=null?st.pending:(marked?marked.value:st.value);
+  if(st.options.some(function(o){ return o.value===want; })){
+    st.value=want;
+  }else{
+    st.value=st.options.length?st.options[0].value:'';
+  }
+  st.pending=null;
+  st.options.forEach(function(o){ o.selected=o.value===st.value; });
+  paintField(el);
+}
+
+window.initPickers=function(root){
+  (root||document).querySelectorAll('[data-picker]').forEach(function(el){
+    if(el._picker) return;
+    var kind=el.dataset.picker;
+    el._picker={kind:kind,value:'',options:[],pending:null};
+    if(!el.querySelector('.pf-value')){
+      el.innerHTML='<span class="pf-value"></span>'+
+        '<span class="pf-chev" aria-hidden="true">'+pickerIcon(kind)+'</span>';
+    }else{
+      /* Static markup ships an empty or chevron icon slot; paint
+         the icon for this field's kind (calendar/clock/chevron). */
+      var chev=el.querySelector('.pf-chev');
+      if(chev) chev.innerHTML=pickerIcon(kind);
+    }
+    Object.defineProperty(el,'value',{
+      configurable:true,
+      get:function(){ return el._picker.value; },
+      set:function(v){ setValue(el,v); }
+    });
+    Object.defineProperty(el,'options',{
+      configurable:true,
+      get:function(){
+        return el._picker.options.map(function(o){
+          return {value:o.value,text:o.label,label:o.label,
+            selected:o.value===el._picker.value};
+        });
+      }
+    });
+    Object.defineProperty(el,'selectedIndex',{
+      configurable:true,
+      get:function(){
+        return el._picker.options.findIndex(function(o){
+          return o.value===el._picker.value; });
+      },
+      set:function(i){
+        var o=el._picker.options[i];
+        setValue(el,o?o.value:'');
+      }
+    });
+    Object.defineProperty(el,'innerHTML',{
+      configurable:true,
+      get:function(){
+        return kind==='select'?serializeOptions(el._picker.options)
+          :el.querySelector('.pf-value').textContent;
+      },
+      set:function(html){
+        if(kind==='select') setOptions(el,html);
+        else paintField(el);
+      }
+    });
+    el.addEventListener('click',function(){
+      if(el.disabled) return;
+      openPicker(el);
+    });
+    if(el.dataset.options){
+      /* Static fields may declare value|Label,value|Label; the
+         picker core speaks <option> HTML, so translate once here
+         or the value never matches and paintField shows Choose. */
+      var rawOpts=el.dataset.options;
+      if(rawOpts.indexOf('<option')<0&&rawOpts.indexOf('|')>=0){
+        rawOpts=rawOpts.split(',').map(function(pair){
+          var i=pair.indexOf('|');
+          return '<option value="'+escP(pair.slice(0,i))+'">'+
+            escP(pair.slice(i+1))+'</option>';
+        }).join('');
+      }
+      setOptions(el,rawOpts);
+    }
+    if(el.dataset.value) setValue(el,el.dataset.value);
+    paintField(el);
+  });
+};
+
+/* ---------------- sheet overlay ---------------- */
+var backdrop=null,sheet=null,openField=null,returnFocus=null;
+var suppressPop=false,pushedEntry=false;
+function ensureSheet(){
+  if(backdrop) return;
+  backdrop=document.createElement('div');
+  backdrop.className='picker-backdrop';
+  backdrop.hidden=true;
+  backdrop.innerHTML='<div class="picker-sheet" role="dialog" '+
+    'aria-modal="true" aria-labelledby="pickerTitle"></div>';
+  document.body.appendChild(backdrop);
+  sheet=backdrop.querySelector('.picker-sheet');
+  backdrop.addEventListener('click',function(e){
+    if(e.target===backdrop) closePicker();
+  });
+  /* Document-level while open: Escape closes the sheet (never the
+     form under it) wherever focus happens to be. */
+  document.addEventListener('keydown',function(e){
+    if(!openField) return;
+    if(e.key==='Escape'){ e.preventDefault(); e.stopPropagation();
+      closePicker(); return; }
+    if(e.key!=='Tab') return;
+    var focusables=sheet.querySelectorAll(
+      'button:not([disabled]),input,[tabindex="0"]');
+    if(!focusables.length) return;
+    var first=focusables[0],last=focusables[focusables.length-1];
+    if(e.shiftKey&&document.activeElement===first){
+      e.preventDefault(); last.focus();
+    }else if(!e.shiftKey&&document.activeElement===last){
+      e.preventDefault(); first.focus();
+    }
+  },true);
+}
+window.pickerSheetOpen=function(){ return !!openField; };
+function openPicker(el){
+  ensureSheet();
+  openField=el;
+  returnFocus=el;
+  document.body.classList.add('picker-open');
+  backdrop.hidden=false;
+  /* One history entry so Android/browser Back closes the sheet,
+     not the popup or modal underneath. */
+  try{ history.pushState({picker:1},''); pushedEntry=true; }
+  catch(e){ pushedEntry=false; }
+  var kind=el._picker.kind;
+  if(kind==='select') buildSelectSheet(el);
+  else if(kind==='date') buildDateSheet(el);
+  else buildTimeSheet(el);
+  requestAnimationFrame(function(){
+    /* Rapid close before this frame wins: never reopen a sheet
+       whose field is already gone. */
+    if(openField===el) backdrop.classList.add('open');
+  });
+}
+function closePicker(fromPop){
+  if(!openField) return;
+  var field=openField;
+  openField=null;
+  backdrop.classList.remove('open');
+  document.body.classList.remove('picker-open');
+  setTimeout(function(){
+    if(!openField){ backdrop.hidden=true; sheet.innerHTML=''; }
+  },240);
+  if(pushedEntry&&!fromPop){
+    suppressPop=true;
+    try{ history.back(); }catch(e){ suppressPop=false; }
+  }
+  pushedEntry=false;
+  if(window.consumeOrphanStudentSelectSentinel)
+    window.consumeOrphanStudentSelectSentinel();
+  if(returnFocus&&returnFocus.isConnected){
+    try{ returnFocus.focus({preventScroll:true}); }
+    catch(e){ try{ returnFocus.focus(); }catch(err){} }
+  }
+  returnFocus=null;
+  return field;
+}
+window.closePickerSheet=function(){ closePicker(); };
+window.addEventListener('popstate',function(e){
+  if(suppressPop){
+    suppressPop=false;
+    e.stopImmediatePropagation();
+    return;
+  }
+  if(openField){
+    e.stopImmediatePropagation();
+    closePicker(true);
+  }
+});
+function commit(el,value){
+  var changed=el._picker.value!==value;
+  setValue(el,value);
+  closePicker();
+  if(changed){
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+}
+function sheetHead(title,sub){
+  return '<h2 class="picker-title" id="pickerTitle">'+escP(title)+'</h2>'+
+    (sub?'<p class="picker-sub">'+escP(sub)+'</p>':'');
+}
+function focusSheet(el){
+  setTimeout(function(){ if(el) el.focus(); },60);
+}
+
+/* ---------------- selection sheet ---------------- */
+function buildSelectSheet(el){
+  var st=el._picker,title=fieldLabel(el);
+  /* Defect 83: Sheet subject picker stays compact. Search only
+     for a long subject list, and never autofocus it (that opened
+     the keyboard and turned the sheet into a full-screen
+     occupier); focus lands on the selected row instead. */
+  var compactSubject=el.id==='sheetSubjectTop';
+  var searchable=compactSubject?st.options.length>16
+    :st.options.length>8;
+  var selected=st.options.filter(function(o){
+    return o.value===st.value; })[0];
+  var sub=''; /* defect147: title once, no duplicate value/count subtitle */
+  sheet.classList.add('picker-select-sheet');
+  sheet.classList.toggle('picker-compact-subject',compactSubject);
+  var html=sheetHead(title,sub)+
+    (searchable?'<div class="picker-search"><input type="search" '+
+      'id="pickerSearch" placeholder="Search '+escP(title.toLowerCase())+
+      '" autocomplete="off" aria-label="Search '+escP(title)+'"></div>':'')+
+    '<div class="picker-list pick-list" role="radiogroup" aria-label="'+
+      escP(title)+'"></div>'+
+    '<button class="pick-cancel-btn" type="button" id="pickerCancel">'+
+      'Cancel</button>';
+  sheet.innerHTML=html;
+  var list=sheet.querySelector('.picker-list');
+  function renderList(q){
+    q=(q||'').trim().toLowerCase();
+    var rows='',lastGroup=null,shown=0;
+    st.options.forEach(function(o){
+      if(q&&o.label.toLowerCase().indexOf(q)<0) return;
+      shown++;
+      if(o.group&&o.group!==lastGroup){
+        rows+='<p class="picker-group">'+escP(o.group)+'</p>';
+        lastGroup=o.group;
+      }
+      var parts=o.label.split(' — ');
+      var name=parts[0],sub=parts.slice(1).join(' — ');
+      var selected=o.value===st.value;
+      rows+='<button class="pick-row" type="button" role="radio" '+
+        'aria-checked="'+(selected?'true':'false')+'" data-pick-value="'+
+        escP(o.value)+'"><span class="pick-main">'+
+        '<span class="pick-name">'+escP(name)+'</span>'+
+        (sub?'<span class="pick-sub">'+escP(sub)+'</span>':'')+
+        '</span><span class="pick-radio" aria-hidden="true">'+CHECK+
+        '</span></button>';
+    });
+    list.innerHTML=rows||'<p class="picker-empty">No matches.</p>';
+    list.querySelectorAll('[data-pick-value]').forEach(function(row){
+      row.addEventListener('click',function(){
+        tick(); commit(el,row.dataset.pickValue);
+      });
+    });
+  }
+  renderList('');
+  sheet.querySelector('#pickerCancel').onclick=function(){ closePicker(); };
+  var search=sheet.querySelector('#pickerSearch');
+  if(search) search.addEventListener('input',function(){
+    renderList(search.value);
+  });
+  list.addEventListener('keydown',function(e){
+    if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return;
+    var rows=[].slice.call(list.querySelectorAll('.pick-row'));
+    var i=rows.indexOf(document.activeElement);
+    if(i<0) return;
+    e.preventDefault();
+    var next=rows[(i+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length];
+    if(next) next.focus();
+  });
+  var current=list.querySelector('[aria-checked="true"]')||
+    list.querySelector('.pick-row');
+  /* Never autofocus search: no keyboard until the user taps it. */
+  focusSheet(current);
+  if(current) setTimeout(function(){
+    /* List-internal only: never scroll the page behind. */
+    var lr=list.getBoundingClientRect(),
+        cr=current.getBoundingClientRect();
+    if(cr.top<lr.top||cr.bottom>lr.bottom)
+      list.scrollTop+=cr.top-lr.top-8;
+  },70);
+}
+
+/* ---------------- calendar sheet ---------------- */
+function buildDateSheet(el){
+  sheet.classList.remove('picker-select-sheet');
+  var st=el._picker,title=fieldLabel(el);
+  var cur=parseISO(st.value)||parseISO(todayISO());
+  var view={y:cur.y,m:cur.m};
+  var pair=null;
+  if(el.dataset.rangeWith){
+    var pairEl=document.getElementById(el.dataset.rangeWith);
+    if(pairEl&&pairEl._picker) pair=pairEl._picker.value;
+  }
+  var rangeFrom='',rangeTo='';
+  if(pair||st.value){
+    if(el.dataset.rangeRole==='to'){
+      rangeFrom=pair||st.value; rangeTo=st.value||pair;
+    }else{
+      rangeFrom=st.value||pair; rangeTo=pair||st.value;
+    }
+    if(rangeFrom>rangeTo){ var t=rangeFrom; rangeFrom=rangeTo; rangeTo=t; }
+  }
+  sheet.innerHTML=sheetHead(title)+
+    '<div class="cal-head">'+
+      '<button class="cal-nav" type="button" id="calPrev" '+
+        'aria-label="Previous month"><svg width="20" height="20" '+
+        'viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
+        'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '+
+        'aria-hidden="true"><path d="m14.5 5.5-6 6.5 6 6.5"/></svg></button>'+
+      '<p class="cal-month" id="calMonth" aria-live="polite"></p>'+
+      '<button class="cal-nav" type="button" id="calNext" '+
+        'aria-label="Next month"><svg width="20" height="20" '+
+        'viewBox="0 0 24 24" fill="none" stroke="currentColor" '+
+        'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '+
+        'aria-hidden="true"><path d="m9.5 5.5 6 6.5-6 6.5"/></svg></button>'+
+    '</div>'+
+    '<div class="cal-week" aria-hidden="true"><span>Mo</span><span>Tu</span>'+
+      '<span>We</span><span>Th</span><span>Fr</span><span>Sa</span>'+
+      '<span>Su</span></div>'+
+    '<div class="cal-grid" id="calGrid" role="grid" aria-label="'+
+      escP(title)+' calendar"></div>'+
+    '<div class="picker-actions">'+
+      (st.value?'<button class="picker-btn picker-clear" type="button" id="calClear">'+
+        'Clear</button>':'')+
+      '<button class="picker-btn" type="button" id="pickerCancel">'+
+        'Cancel</button>'+
+      '<button class="picker-btn" type="button" id="calToday">Today</button>'+
+    '</div>';
+  var grid=sheet.querySelector('#calGrid');
+  var monthEl=sheet.querySelector('#calMonth');
+  function render(focusIso){
+    monthEl.textContent=MONTHS[view.m]+' '+view.y;
+    var first=new Date(view.y,view.m,1);
+    var startOffset=(first.getDay()+6)%7; /* Monday first */
+    var start=new Date(view.y,view.m,1-startOffset);
+    var today=todayISO(),html='';
+    for(var i=0;i<42;i++){
+      var d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i);
+      var iso=isoOf(d.getFullYear(),d.getMonth(),d.getDate());
+      var cls='cal-day';
+      if(d.getMonth()!==view.m) cls+=' is-outside';
+      if(iso===today) cls+=' is-today';
+      if(iso===st.value) cls+=' is-selected';
+      if(rangeFrom&&iso>rangeFrom&&iso<rangeTo) cls+=' is-in-range';
+      if(rangeFrom&&(iso===rangeFrom||iso===rangeTo)&&iso!==st.value)
+        cls+=' is-range-end';
+      html+='<button class="'+cls+'" type="button" role="gridcell" '+
+        'data-cal-date="'+iso+'" aria-label="'+fmtDateLong(iso)+
+        (iso===today?', today':'')+'"'+
+        (iso===st.value?' aria-selected="true"':'')+'>'+
+        d.getDate()+'</button>';
+    }
+    grid.innerHTML=html;
+    grid.querySelectorAll('[data-cal-date]').forEach(function(btn){
+      btn.addEventListener('click',function(){
+        tick(); commit(el,btn.dataset.calDate);
+      });
+    });
+    if(focusIso){
+      var target=grid.querySelector('[data-cal-date="'+focusIso+'"]');
+      if(target) target.focus();
+    }
+  }
+  function moveMonth(delta,focusIso){
+    view.m+=delta;
+    while(view.m<0){ view.m+=12; view.y--; }
+    while(view.m>11){ view.m-=12; view.y++; }
+    render(focusIso);
+  }
+  sheet.querySelector('#calPrev').onclick=function(){ moveMonth(-1); };
+  sheet.querySelector('#calNext').onclick=function(){ moveMonth(1); };
+  sheet.querySelector('#calToday').onclick=function(){
+    tick(); commit(el,todayISO());
+  };
+  var clear=sheet.querySelector('#calClear');
+  if(clear) clear.onclick=function(){ commit(el,''); };
+  sheet.querySelector('#pickerCancel').onclick=function(){ closePicker(); };
+  grid.addEventListener('keydown',function(e){
+    var btn=document.activeElement;
+    if(!btn||!btn.dataset||!btn.dataset.calDate) return;
+    var delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e.key];
+    if(delta===undefined) return;
+    e.preventDefault();
+    var p=parseISO(btn.dataset.calDate);
+    var d=new Date(p.y,p.m,p.d+delta);
+    var iso=isoOf(d.getFullYear(),d.getMonth(),d.getDate());
+    if(d.getMonth()!==view.m||d.getFullYear()!==view.y){
+      view={y:d.getFullYear(),m:d.getMonth()};
+      render(iso);
+    }else{
+      var target=grid.querySelector('[data-cal-date="'+iso+'"]');
+      if(target) target.focus();
+    }
+  });
+  var touchX=null;
+  grid.addEventListener('touchstart',function(e){
+    touchX=e.touches[0].clientX;
+  },{passive:true});
+  grid.addEventListener('touchend',function(e){
+    if(touchX===null) return;
+    var dx=e.changedTouches[0].clientX-touchX;
+    touchX=null;
+    if(Math.abs(dx)>56) moveMonth(dx<0?1:-1);
+  },{passive:true});
+  render();
+  var selected=grid.querySelector('.is-selected')||
+    grid.querySelector('.is-today');
+  focusSheet(selected);
+}
+
+/* ---------------- time wheel sheet ----------------
+   Endless hour/minute wheels (Spark, 27 Dec): repeated cycles
+   recenter silently. AM/PM is a two-state column only (AM, PM);
+   crossing 12 flips it. No alternating AM/PM column. */
+function buildTimeSheet(el){
+  sheet.classList.remove('picker-select-sheet');
+  var st=el._picker,title=fieldLabel(el);
+  var cur=parseTime(st.value)||{h:9,m:0};
+  var minutes=[];
+  for(var m=0;m<60;m+=5) minutes.push(m);
+  if(minutes.indexOf(cur.m)<0){
+    minutes.push(cur.m); minutes.sort(function(a,b){ return a-b; });
+  }
+  var state={
+    hour:cur.h%12===0?12:cur.h%12,
+    minute:cur.m,
+    ampm:cur.h>=12?'PM':'AM'
+  };
+  var CYCLES=7, MID=3;
+  function wheelHTML(id,label,items,format,cycles){
+    var repeated=[];
+    for(var c=0;c<(cycles||CYCLES);c++) repeated=repeated.concat(items);
+    return '<div class="wheel-col'+(id==='wheelAmpm'?' wheel-ampm':'')+'"><div class="wheel" id="'+id+'" '+
+      'tabindex="0" role="listbox" aria-label="'+label+'">'+
+      '<div class="wheel-pad" aria-hidden="true"></div>'+
+      repeated.map(function(v){
+        return '<button class="wheel-item" type="button" role="option" '+
+          'tabindex="-1" data-wheel-value="'+v+'">'+format(v)+'</button>';
+      }).join('')+
+      '<div class="wheel-pad" aria-hidden="true"></div></div></div>';
+  }
+  var hours=[]; for(var h=1;h<=12;h++) hours.push(h);
+  sheet.innerHTML=sheetHead(title)+
+    '<div class="wheels">'+
+      '<div class="wheel-band" aria-hidden="true"></div>'+
+      wheelHTML('wheelHour','Hour',hours,function(v){ return v; })+
+      '<div class="wheel-sep" aria-hidden="true">:</div>'+
+      wheelHTML('wheelMinute','Minute',minutes,function(v){ return pad2(v); })+
+      wheelHTML('wheelAmpm','AM or PM',['AM','PM'],function(v){ return v; },1)+
+    '</div>'+
+    '<div class="picker-actions">'+
+      (st.value?'<button class="picker-btn picker-clear" type="button" id="timeClear">'+
+        'Clear</button>':'')+
+      '<button class="picker-btn" type="button" id="pickerCancel">'+
+        'Cancel</button>'+
+      '<button class="picker-btn is-primary" type="button" id="timeDone">'+
+        'Done</button>'+
+    '</div>';
+  var ITEM_H=40;
+  var ampmWheel=null;
+  function flipAmpm(){
+    state.ampm=state.ampm==='AM'?'PM':'AM';
+    if(ampmWheel) ampmWheel.sync();
+  }
+  function wireWheel(id,key,parse,baseCount){
+    var wheel=sheet.querySelector('#'+id);
+    var items=[].slice.call(wheel.querySelectorAll('.wheel-item'));
+    function indexOfValue(v){
+      if(key==='ampm') return v==='PM'?1:0;
+      for(var i=MID*baseCount;i<(MID+1)*baseCount;i++)
+        if(String(parse(items[i].dataset.wheelValue))===String(v))
+          return i;
+      return MID*baseCount;
+    }
+    function paint(idx){
+      items.forEach(function(item,i){
+        var dist=Math.abs(i-idx);
+        item.classList.toggle('is-selected',i===idx);
+        item.setAttribute('aria-selected',i===idx?'true':'false');
+        item.style.opacity=dist===0?'1':dist===1?'.55':'.3';
+      });
+    }
+    function scrollToIdx(idx,smooth){
+      try{ wheel.scrollTo({top:idx*ITEM_H,
+        behavior:smooth?'smooth':'auto'}); }
+      catch(e){ wheel.scrollTop=idx*ITEM_H; }
+      paint(idx);
+    }
+    var raf=0, prevValue=state[key];
+    wheel.addEventListener('scroll',function(){
+      if(raf) return;
+      raf=requestAnimationFrame(function(){
+        raf=0;
+        var idx=Math.max(0,Math.min(items.length-1,
+          Math.round(wheel.scrollTop/ITEM_H)));
+        var v=parse(items[idx].dataset.wheelValue);
+        if(state[key]!==v){
+          if(key==='hour'){
+            var fwd=(prevValue===11&&v===12)||
+              (prevValue===12&&v===1);
+            var back=(prevValue===1&&v===12)||
+              (prevValue===12&&v===11);
+            if(fwd||back) flipAmpm();
+          }
+          state[key]=v; prevValue=v; tick();
+        }
+        paint(idx);
+        /* Silent recenter near either end: same value, middle
+           cycle, so the wheel never runs out. */
+        if(key!=='ampm'&&(idx<baseCount||idx>items.length-baseCount-1)){
+          var center=indexOfValue(state[key]);
+          wheel.scrollTop=center*ITEM_H;
+          paint(center);
+        }
+      });
+    },{passive:true});
+    items.forEach(function(item,i){
+      item.addEventListener('click',function(){ scrollToIdx(i,true); });
+    });
+    wheel.addEventListener('keydown',function(e){
+      if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return;
+      e.preventDefault();
+      var idx=indexOfValue(state[key])+(e.key==='ArrowDown'?1:-1);
+      if(key==='ampm') idx=Math.max(0,Math.min(1,idx));
+      var v=parse(items[idx].dataset.wheelValue);
+      if(key==='hour'&&((state.hour===11&&v===12)||
+          (state.hour===12&&v===1)||(state.hour===1&&v===12)||
+          (state.hour===12&&v===11))) flipAmpm();
+      state[key]=v; prevValue=v;
+      scrollToIdx(indexOfValue(v),true);
+    });
+    return {
+      init:function(){ scrollToIdx(indexOfValue(state[key]),false); },
+      sync:function(){
+        prevValue=state[key];
+        scrollToIdx(indexOfValue(state[key]),false);
+      }
+    };
+  }
+  var wheels=[
+    wireWheel('wheelHour','hour',Number,hours.length),
+    wireWheel('wheelMinute','minute',Number,minutes.length),
+    wireWheel('wheelAmpm','ampm',String,2)
+  ];
+  ampmWheel=wheels[2];
+  sheet.querySelector('#pickerCancel').onclick=function(){ closePicker(); };
+  var clear=sheet.querySelector('#timeClear');
+  if(clear) clear.onclick=function(){ commit(el,''); };
+  sheet.querySelector('#timeDone').onclick=function(){
+    var h24=state.hour%12+(state.ampm==='PM'?12:0);
+    tick();
+    commit(el,pad2(h24)+':'+pad2(state.minute));
+  };
+  requestAnimationFrame(function(){
+    wheels.forEach(function(w){ w.init(); });
+  });
+  focusSheet(sheet.querySelector('#wheelHour'));
+}
+
+/* Smart end time everywhere: moving a start past (or to) the
+   end pushes the end one hour after the start, so a 9 AM class
+   can never offer a 12 AM end. Save still validates. */
+document.addEventListener('change',function(e){
+  var el=e.target;
+  if(!el||!el.id) return;
+  var pairs={ttStart:'ttEnd',elTime:'elEndTime',
+    markTime:'markEndTime'};
+  var endId=pairs[el.id];
+  if(!endId&&/Start$/.test(el.id))
+    endId=el.id.replace(/Start$/,'End');
+  if(!endId) return;
+  var endEl=document.getElementById(endId);
+  if(!endEl) return;
+  function mins(v){
+    var m=/^(\d{1,2}):(\d{2})$/.exec(v||'');
+    return m?(+m[1])*60+(+m[2]):null;
+  }
+  var sMin=mins(el.value), eMin=mins(endEl.value);
+  if(sMin!==null&&(eMin===null||eMin<=sMin)){
+    var next=Math.min(23*60+59,sMin+60);
+    var hh=String(Math.floor(next/60)).padStart(2,'0');
+    var mm=String(next%60).padStart(2,'0');
+    endEl.value=hh+':'+mm;
+    endEl.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+},true);
+
+initPickers(document);
+})();
+</script>
+
